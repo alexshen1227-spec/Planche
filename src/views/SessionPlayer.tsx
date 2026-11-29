@@ -2769,6 +2769,9 @@ export function SessionPlayer({
           (currentStepForExercise(state, l.exerciseId) !== undefined || isFilmable(l.exerciseId)),
       )
     const blocking = logs.filter((log) => setNeedsProgressionFormEvidence(log, state))
+    // A filmed hold at the bar with no answer at all: the one thing standing between it and the unlock, said plainly
+    // beside Save. The general note below once was all there was, and a 22s tuck at a 20s bar was saved unanswered.
+    const unansweredAtBar = blocking.find((log) => Boolean(log.clipKey ?? log.form?.clipKey) && log.form?.confirmed !== true)
     const unreviewedFilmed = logs.filter((log) => {
       const hasClip = Boolean(log.clipKey ?? log.form?.clipKey)
       if (!hasClip || log.kind !== 'hold' || log.section !== 'main' || !isFilmable(log.exerciseId)) return false
@@ -2921,7 +2924,12 @@ export function SessionPlayer({
           rows={2}
           className="mt-4 w-full resize-none rounded-inner border border-line bg-surface p-4 text-body text-ink outline-none placeholder:text-ink3 focus:border-accent"
         />
-        {logs.some((log) => setNeedsProgressionFormEvidence(log, state)) ? (
+        {unansweredAtBar ? (
+          <p className="mt-4 rounded-control border border-accent/30 bg-accent-soft px-4 py-3 text-center text-footnote text-ink" role="status">
+            Your {fmtHold(unansweredAtBar.value)} {(EXERCISE_BY_ID[unansweredAtBar.exerciseId]?.name ?? 'hold').toLowerCase()} reached
+            the bar, but it has no answer yet. Answer it above: it can unlock your next step only once you do.
+          </p>
+        ) : blocking.length > 0 ? (
           <p className="mt-4 rounded-control border border-accent/30 bg-accent-soft px-4 py-3 text-center text-footnote text-ink">
             This unlock-level hold will still save as a PR, but mastery needs both your confirmed Clean rating and a
             passing filmed form check. True flight skills also need your no-foot-support confirmation. One isolated

@@ -224,6 +224,13 @@ export function autoFromResult(res: PoseFormResult, analysedSec: number, analyse
   }
 }
 
+/** The athlete's answers, in the order the buttons show them. */
+const RATING_CHOICES: [FormRating, string][] = [
+  ['clean', 'Clean'],
+  ['slipped', 'Slipped'],
+  ['broke', 'Broke down'],
+]
+
 let opCounter = 0
 
 /**
@@ -643,19 +650,8 @@ export function FormCheckRow({
       <div className="text-[13px] font-semibold text-ink" id={`rating-${clipKey ?? exerciseId}`}>
         How did {setLabel ?? 'that set'} look?
       </div>
-      {!confirmedByHuman && rating ? (
-        <p className="mt-1 text-[11.5px] font-medium text-accent-text" role="status">
-          Camera suggestion only — tap your answer below to confirm or correct it.
-        </p>
-      ) : null}
       <div className="mt-2 flex gap-2" role="group" aria-labelledby={`rating-${clipKey ?? exerciseId}`}>
-        {(
-          [
-            ['clean', 'Clean'],
-            ['slipped', 'Slipped'],
-            ['broke', 'Broke down'],
-          ] as [FormRating, string][]
-        ).map(([id, label]) => (
+        {RATING_CHOICES.map(([id, label]) => (
           <button
             key={id}
             onClick={() => {
@@ -679,18 +675,32 @@ export function FormCheckRow({
               if (id === 'clean') setIssues([])
             }}
             aria-pressed={confirmedByHuman && rating === id}
-            className={`min-h-11 flex-1 rounded-xl border py-2 text-[13px] font-medium transition ${
+            className={`min-h-11 flex-1 rounded-xl border py-2 text-[13px] font-medium leading-tight transition ${
               rating === id
                 ? confirmedByHuman
                   ? 'border-transparent bg-accent text-on-accent'
-                  : 'border-accent/60 bg-accent-soft text-accent-text'
+                  : // The camera's pick is not an answer, so it must not look like one. Highlighted, it read as
+                    // already tapped: a 22s tuck at the bar was saved with no answer, and again in its later review.
+                    'border-dashed border-accent bg-raised text-ink'
                 : 'border-line bg-raised text-ink2 hover:text-ink'
             }`}
           >
             {label}
+            {rating === id && !confirmedByHuman ? (
+              <span aria-hidden="true" className="mt-0.5 block text-[10.5px] font-medium text-accent-text">
+                camera’s pick
+              </span>
+            ) : null}
           </button>
         ))}
       </div>
+      {!confirmedByHuman && rating ? (
+        <p className="mt-2 rounded-lg bg-accent-soft px-2.5 py-2 text-[12px] leading-relaxed text-ink" role="status">
+          {rating === 'clean'
+            ? 'Not answered yet: Clean is the camera’s pick, not yours. Tap your answer — the hold counts toward progression only once you do.'
+            : `Not answered yet: ${RATING_CHOICES.find(([id]) => id === rating)?.[1]} is the camera’s pick, not yours. Tap your answer.`}
+        </p>
+      ) : null}
       {needsManualReplayReview && clipAvailable && rating === 'clean' && confirmedByHuman ? (
         <div className="mt-3 rounded-xl border border-line bg-raised p-3">
           <p className="text-[12.5px] leading-relaxed text-ink2">

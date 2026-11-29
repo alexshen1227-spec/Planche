@@ -19,6 +19,15 @@ export interface ChangeEntry {
 export const CHANGELOG: ChangeEntry[] = [
   {
     date: '2026-11-28',
+    title: 'The camera’s pick no longer looks like your answer',
+    area: 'camera',
+    notes: [
+      'After the camera checks a filmed hold, its pick (usually Clean) now has a dashed outline and a “camera’s pick” label, with “Not answered yet” under the buttons. It used to be highlighted like an answer you had already tapped, so it was easy to move on without answering. A hold counts toward your next step only once you tap your own answer.',
+      'If a filmed hold reached your step’s bar and has no answer yet, the end of the session now says so just above Save session.',
+    ],
+  },
+  {
+    date: '2026-11-28',
     title: 'Rate a filmed hold after the session, and see it unlock',
     area: 'camera',
     notes: [

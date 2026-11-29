@@ -60,7 +60,16 @@ it('unlocks the step when a saved hold is rated later from its clip, and says so
 
   fireEvent.click(await screen.findByRole('button', { name: 'Review set' }))
   const dialog = await screen.findByRole('dialog', { name: 'Review a saved set' })
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Clean' }))
+  // The camera's pick is not an answer, and must not look like one: highlighted, it read as already tapped.
+  const clean = within(dialog).getByRole('button', { name: 'Clean' })
+  expect(clean.getAttribute('aria-pressed')).toBe('false')
+  expect(clean.className.split(/\s+/)).not.toContain('bg-accent-soft')
+  expect(clean.className.split(/\s+/)).not.toContain('bg-accent')
+  expect(clean.textContent).toContain('camera’s pick')
+  expect(within(dialog).getByText(/^Not answered yet: Clean is the camera’s pick, not yours\./)).toBeTruthy()
+  fireEvent.click(clean)
+  expect(within(dialog).queryByText(/^Not answered yet/)).toBeNull()
+  expect(clean.getAttribute('aria-pressed')).toBe('true')
   // Clean alone: the camera cannot see whether the feet touched, so nothing opens yet.
   const feet = await within(dialog).findByRole('button', { name: 'Feet stayed off the floor' })
   expect(step()).toBe('tuck')

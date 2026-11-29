@@ -1307,3 +1307,9 @@ across on its own. The PNG icons come from `scripts/make-icons.mjs`.
   → `rebuildDerivedState`), so it can open a step or close one; the gallery
   announces both (`unlockChanges`, as a session does). Pinned on the real
   screen in `ClipGallery.test.tsx` and at the reducer in `barCredit.test.ts`.
+- The camera's pick is drawn as a suggestion, never like an answer: dashed
+  outline, “camera's pick”, “Not answered yet” under the buttons
+  (`FormCheckRow`, `RATING_CHOICES`). Highlighted, it read as already tapped
+  and a 22s tuck at the bar was saved unanswered, then missed again in its
+  later review. The summary names an unanswered filmed hold at the bar beside
+  Save (`unansweredAtBar`, `views/summaryAnswer.test.tsx`).
