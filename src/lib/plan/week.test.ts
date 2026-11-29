@@ -505,7 +505,8 @@ describe('the week plan holds its rules for athletes nobody designed for', () =>
         }
       }
     }
-  })
+  // About 8s alone; 25–60s beside the full parallel suite, past the default limit before any change here.
+  }, 120_000)
 })
 
 describe('the week plan keeps shared recovery, the minutes and the athlete’s own days, for athletes nobody designed for', () => {

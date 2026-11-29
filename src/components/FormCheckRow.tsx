@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AutoForm, FormCheck, FormIssue, FormRating } from '../types'
+import type { AutoForm, FormCheck, FormIssue, FormRating, SetLog } from '../types'
 import { EXERCISE_BY_ID } from '../data/exercises'
 import { getClipBlob } from '../lib/clips'
 import {
@@ -18,6 +18,7 @@ import {
   athleteConfirmationPrompt,
   athleteConfirmed,
   cleanEvidence,
+  creditShortfall,
   hasArmFault,
   isReviewOnly,
   passesProgressionFormCheck,
@@ -247,6 +248,7 @@ export function FormCheckRow({
   videoInterval,
   onVideoInterval,
   setLabel,
+  set,
 }: {
   clipKey: string | null
   exerciseId: string
@@ -280,6 +282,8 @@ export function FormCheckRow({
    * is ambiguous — on the summary, below other sets' lines.
    */
   setLabel?: string
+  /** The set being rated, so the row can say what its evidence earns toward progression and why. */
+  set?: SetLog
 }) {
   // Whether a *person* has answered for this set. Kept apart from the
   // displayed rating, because the camera's suggestion pre-fills that rating —
@@ -533,6 +537,13 @@ export function FormCheckRow({
   }
 
   const progressionFormPassed = passesProgressionFormCheck(value, exerciseId)
+  // What this hold's evidence earns, read off the set itself: the camera's clean seconds alone cannot say, because
+  // only the filmed part of the counted hold is credited.
+  const shortfall = set
+    ? creditShortfall({ ...set, form: value }, exerciseId)
+    : value?.auto?.cleanSeconds !== undefined && value.auto.cleanSeconds + 0.05 < creditedHoldSec
+      ? { reason: 'unverified' as const, creditSec: value.auto.cleanSeconds, lateStartSec: 0 }
+      : null
   const progressionCameraIssues = value?.auto ? progressionRelevantIssues(value.auto) : []
   // A bend the camera did see settles the arms; asking the athlete to vouch
   // for a lockout it has just measured as bent would be asking for a false tap.
@@ -764,8 +775,14 @@ export function FormCheckRow({
           role="status"
         >
           {progressionFormPassed
-            ? value?.auto?.cleanSeconds !== undefined && value.auto.cleanSeconds + 0.05 < creditedHoldSec
-              ? `Evidence complete — ${value.auto.cleanSeconds.toFixed(1)}s of this hold count toward progression before the sustained breakdown.`
+            ? shortfall
+              ? shortfall.reason === 'breakdown'
+                ? `Evidence complete — ${shortfall.creditSec.toFixed(1)}s of this hold count toward progression, up to where the camera saw the position break down.`
+                : shortfall.reason === 'late-start'
+                  ? `Evidence complete — ${shortfall.creditSec.toFixed(1)}s of this hold count toward progression. Only filmed time counts, and recording started ${shortfall.lateStartSec.toFixed(1)}s after Go.`
+                  : shortfall.reason === 'footage-ended'
+                    ? `Evidence complete — ${shortfall.creditSec.toFixed(1)}s of this hold count toward progression. Only filmed time counts, and the recording ended before the hold did.`
+                    : `Evidence complete — ${shortfall.creditSec.toFixed(1)}s of this hold count toward progression: the part the camera verified.`
               : progressionCameraIssues.length === 1
                 ? 'Progression evidence complete — your Clean rating plus one isolated camera flag.'
                 : needsArmsConfirmation

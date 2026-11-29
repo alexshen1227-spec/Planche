@@ -1295,3 +1295,10 @@ across on its own. The PNG icons come from `scripts/make-icons.mjs`.
   `arms` flag, ≤1 secondary flag, elbows seen) + flight confirmation on true
   flight skills + the athlete's lockout confirmation wherever the elbows are
   read coarsely. Don't weaken these to make a test pass.
+- Progression credit is in tenths, rounded down (`progressionCredit`): raw
+  subtraction (8.7 − 0.7 = 7.999999999999999) once left holds verified at
+  exactly the bar a hair under it while the Path showed "8s / 8s".
+  `barCredit.test.ts` films a clean hold at the bar on every road through the
+  real judge, rates and confirms it like the row, and saves it through the
+  engine; `creditShortfall` says why a hold counts for less than its time
+  (only filmed time counts — a late start is not a breakdown).

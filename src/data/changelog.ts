@@ -18,6 +18,15 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    date: '2026-11-28',
+    title: 'A hold verified at the bar always unlocks',
+    area: 'camera',
+    notes: [
+      'A filmed hold the camera verified at exactly your step’s bar could miss the unlock by a rounding error too small to see, while the Path showed you at the bar. It now unlocks. Verified time is counted in tenths of a second and rounded down, so the Path never shows you at the bar before you are there.',
+      'When only part of a hold counts toward progression, the rating now says why. Only filmed time counts, so a recording that started after Go or stopped before the hold ended is named as that, instead of being called a breakdown.',
+    ],
+  },
+  {
     date: '2026-11-27',
     title: 'Quick log shows its exercise list again',
     area: 'app',

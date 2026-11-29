@@ -243,6 +243,7 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
               clipKey={reviewing}
               exerciseId={reviewOwner.set.exerciseId}
               creditedHoldSec={reviewOwner.set.value}
+              set={reviewOwner.set}
               analysisWindowSec={countedClipWindow(reviewOwner.set).lengthSec}
               analysisWindowStartSec={countedClipWindow(reviewOwner.set).startSec}
               videoInterval={videoInterval}

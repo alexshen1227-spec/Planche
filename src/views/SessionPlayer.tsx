@@ -1911,6 +1911,7 @@ export function SessionPlayer({
         clipKey={log.clipKey ?? log.form?.clipKey ?? null}
         exerciseId={log.exerciseId}
         creditedHoldSec={log.value}
+        set={log}
         // A video-timed hold is analysed over exactly its marked stretch; a
         // stopwatch hold from the clip's start, less any late recording start.
         analysisWindowSec={analysedSec}

@@ -511,6 +511,17 @@ export function isQualifyingSet(set: SetLog, exerciseId: string): boolean {
 }
 
 /**
+ * Credit is kept in tenths of a second — the resolution holds are logged and judged at — and rounded down, never
+ * up past what was verified. The tolerance is for binary arithmetic only: 8.7 − 0.7 is 7.999999999999999, so a
+ * hold the camera verified at exactly an 8s bar, filmed from 0.7s after Go, read just under the bar and did not
+ * unlock while every screen showed "8s / 8s verified". Rounded to the nearest tenth instead, a 19.96s overlap
+ * showed as the 20s bar it had not reached.
+ */
+function tenthsDown(sec: number): number {
+  return Math.max(0, Math.floor(sec * 10 + 1e-6) / 10)
+}
+
+/**
  * Camera analysis can see a hold start clean and then break down. Keep the
  * honest PR, but only credit the clean portion toward progression. Older
  * evidence has no cleanSeconds field and retains its historical value.
@@ -519,7 +530,7 @@ export function progressionCredit(set: SetLog, exerciseId: string): number {
   if (!isQualifyingSet(set, exerciseId)) return 0
   const auto = set.form?.auto
   const cameraClean = auto?.cleanSeconds
-  if (cameraClean === undefined) return set.value
+  if (cameraClean === undefined) return tenthsDown(set.value)
   // The camera vouches for a stretch of the clip, not for a number of
   // seconds. Credit is the part of the hold's counted stretch that the
   // verified stretch covers: a hold re-timed to a disjoint stretch of the clip
@@ -533,7 +544,35 @@ export function progressionCredit(set: SetLog, exerciseId: string): number {
     0,
     Math.min(verifiedTo, counted.startSec + counted.lengthSec) - Math.max(verifiedFrom, counted.startSec),
   )
-  return Math.min(set.value, overlap)
+  return tenthsDown(Math.min(set.value, overlap))
+}
+
+/**
+ * Why a hold that passed the progression check earns less than its logged time, or nothing when it earns all of
+ * it. Only filmed, verified time counts, so a hold can come up short without anything breaking down: the recording
+ * started after Go (`late-start`), or the footage ended before the hold did (`footage-ended`). The rating row once
+ * blamed "the sustained breakdown" for every shortfall, so an athlete whose camera started late was told their hold
+ * had broken down when the camera had seen it clean throughout.
+ */
+export interface CreditShortfall {
+  reason: 'breakdown' | 'late-start' | 'footage-ended' | 'unverified'
+  creditSec: number
+  lateStartSec: number
+}
+
+export function creditShortfall(set: SetLog, exerciseId: string): CreditShortfall | null {
+  const credit = progressionCredit(set, exerciseId)
+  const auto = set.form?.auto
+  if (credit <= 0 || !auto || credit + 0.05 >= tenthsDown(set.value)) return null
+  const lateStartSec = set.timing?.method === 'video' ? 0 : Math.max(0, set.recordingOffsetSec ?? 0)
+  const reason = sawBreakdown(auto)
+    ? 'breakdown'
+    : lateStartSec > 0
+      ? 'late-start'
+      : unfilmedAfterCleanFilm(auto) > 0
+        ? 'footage-ended'
+        : 'unverified'
+  return { reason, creditSec: credit, lateStartSec }
 }
 
 /**
