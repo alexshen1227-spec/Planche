@@ -9,7 +9,7 @@ import { draftConflictLine, draftContents, EXTRA_SESSION_LINE, leftOutLine, open
 import { adaptOpenDraft, conservative, draftItemFromPlan, FINISHER_LABEL, latestPartialToday, loadDraft, QUICK_LOG_NAME, resumePartial, saveDraft, type GymDraft } from '../../lib/gym/draft'
 import { AFTER_OPENER_WARM_UP_MIN, gymToday, MIN_GYM_MINUTES, skillFamily, skillRequest, soreJoints } from '../../lib/plan/planner'
 import { weekForChoice } from '../../lib/plan/currentWeek'
-import { dayStage, gymPlaceLine, gymPreset, openerLine, remainingLifts, resolveGymPlace, steerInput, type GymEntry, type GymPreset } from '../../lib/plan/screens'
+import { dayStage, gymPlaceLine, gymPreset, openerLine, remainingLifts, resolveGymPlace, steerInput, trainedToday, type GymEntry, type GymPreset } from '../../lib/plan/screens'
 import { usePlanClock } from '../../lib/plan/usePlanClock'
 import { useDayMarks, useNextBlock } from '../../lib/plan/nextBlock'
 import { useTodayChoice } from '../../lib/plan/todayChoice'
@@ -49,7 +49,7 @@ export function GymHub({
 }: { preset?: GymEntry | null; onPresetUsed?: () => void; startWorkout?: (request: WorkoutRequest) => void; onWorkoutChange?: (open: boolean) => void } = {}) {
   const { state, dispatch } = useStore()
   const gym = state.gym
-  const preset = entry && !('resumeSessionId' in entry) ? entry : null
+  const preset = entry && 'focus' in entry ? entry : null
   const youth = conservative(state.profile)
   // Today as every screen plans it (today's choice included), keyed on the
   // calendar day so a screen left open past midnight plans the new day.
@@ -82,11 +82,12 @@ export function GymHub({
   const remembered = useNextBlock<GymPreset>(todayKey)
   const stage = dayStage(state, today, Date.now(), marks)
   const finished = stage === 'done'
+  const endedAtRest = marks.ended && !trainedToday(state)
   const partial = finished ? latestPartialToday(gym?.sessions) : undefined
   // The opener is saved and the lifts are what is left: no second opener, and the lifts keep the minutes the day planned.
   const liftsNext = stage === 'lifts-next'
   const [editingLifts, setEditingLifts] = useState(false)
-  const [pending, setPending] = useState<{ empty: boolean; preset?: GymPreset; resumeSessionId?: string; keepOpen?: boolean; replanId?: string } | null>(null)
+  const [pending, setPending] = useState<{ empty: boolean; preset?: GymPreset; resumeSessionId?: string; keepOpen?: boolean; openDraftId?: string; replanId?: string } | null>(null)
   const remaining = liftsNext && !editingLifts ? remainingLifts(today, remembered, choice.placeId) : null
   const block = pending?.preset ?? preset ?? remaining
   const skipOpener = choice.skipOpener
@@ -101,6 +102,7 @@ export function GymHub({
     return () => onWorkoutChange?.(false)
   }, [running, onWorkoutChange])
   const [replacing, setReplacing] = useState<GymDraft | null>(null)
+  const [discarding, setDiscarding] = useState<GymDraft | null>(null)
   const [resumable, setResumable] = useState<GymDraft | null>(() => loadDraft(state.epoch))
   // What is open is whatever storage holds now: read again when the player closes (a saved session clears it) and when
   // another tab changes it. It was read once at mount, so a finished session was still "open" beside "today: done".
@@ -118,7 +120,7 @@ export function GymHub({
   // athlete said today that they are somewhere else. Home being active is not a pick.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const source = pending?.resumeSessionId ? gym?.sessions.find((s) => s.id === pending.resumeSessionId) : undefined
-  const fixedPlace = source?.locationId ?? pending?.preset?.placeId ?? preset?.placeId
+  const fixedPlace = (pending?.keepOpen ? resumable?.locationId : undefined) ?? source?.locationId ?? pending?.preset?.placeId ?? preset?.placeId
   const where = useMemo(() => (gym ? resolveGymPlace(state, Date.now(), { plannedId: block?.placeId, pickedId: fixedPlace ?? choice.placeId }) : undefined), [state, gym, block?.placeId, fixedPlace, choice.placeId, todayKey, clock])
   const location = where?.place
 
@@ -140,6 +142,13 @@ export function GymHub({
     ? gymToday(state, { now: Date.now(), minutes, focus, location, skipOpener: true }) : withOpener,
     [withOpener, skipOpener, state, gym, minutes, focus, location])
   const resolvedFocus: GymFocus | undefined = block?.focus ?? coach?.focus
+  // A saved opener or a shortcut can predate the latest set. Read catch-up
+  // eligibility again at the current location before building the remaining lifts.
+  const currentCatchUp = useMemo(() => {
+    if (!gym || !location || !resolvedFocus || sore.joints.length) return undefined
+    if (coach?.focus === resolvedFocus) return coach.catchUp
+    return gymToday(state, { now: Date.now(), minutes, focus: resolvedFocus, location }).catchUp
+  }, [gym, location, resolvedFocus, sore, coach, state, minutes, todayKey, clock])
   const limits = block ?? coach
   const offeredOpener = startWorkout && !liftsNext && !block ? withOpener?.opener : undefined
   const opener = skipOpener ? undefined : offeredOpener
@@ -156,7 +165,7 @@ export function GymHub({
             minutes: liftMinutes,
             focus: resolvedFocus,
             musclesOff: limits.musclesOff,
-            avoidJoints: [...new Set([...limits.avoidJoints, ...sore.joints])],
+            avoidJoints: [...new Set([...(limits.avoidJoints ?? []), ...sore.joints])],
             volumeFactor: limits.volumeFactor,
             // Straight after the opener, the lifts need only a short warm-up of their own.
             warmUpMin,
@@ -167,11 +176,12 @@ export function GymHub({
             ...(gym.prefs ? { goals: gym.prefs.goals } : {}),
             // The athlete's priorities and the week's: the muscles it leaves furthest under target, and the ones it has far past it.
             ...steerInput(limits, gym.prefs?.musclesPriority),
+            catchUp: currentCatchUp,
             now: Date.now(),
           })
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [gym, location, liftMinutes, resolvedFocus, youth, limits, warmUpMin, capacity, sore, regenerated],
+    [gym, location, liftMinutes, resolvedFocus, youth, limits, warmUpMin, capacity, sore, regenerated, currentCatchUp],
   )
   const records = useMemo(() => (gym ? gymRecords(gym.sessions, location?.id) : {}), [gym, location?.id])
   const ratedCount = gym ? Object.keys(gym.ratings).filter((id) => GYM_EXERCISE_BY_ID[id]).length : 0
@@ -203,6 +213,7 @@ export function GymHub({
       youth,
       ...(goals ? { goals } : {}),
       ...steerInput(limits ?? {}, gym.prefs?.musclesPriority),
+      catchUp: gymToday(state, { now, minutes: budget, focus: day, location: place }).catchUp,
       now,
     })
     if (!built.fits) return null
@@ -246,10 +257,29 @@ export function GymHub({
       : 'Today’s plan was regenerated with the current workout builder.', 'info')
   }
 
+  const discardOpen = (expected: GymDraft) => {
+    setDiscarding(null)
+    const latest = loadDraft(state.epoch)
+    if (gymWriterBusy() || JSON.stringify(latest) !== JSON.stringify(expected)) {
+      setResumable(latest)
+      pushToast('This workout is open elsewhere or has changed. Resume it to review its latest sets.', 'info')
+      return
+    }
+    saveDraft(null)
+    setResumable(null)
+  }
+
   // A session planned on the Today card asks the pain check, then starts.
   useEffect(() => {
     if (!entry || !gym || !location) return
     onPresetUsed?.()
+    if ('openDraftId' in entry) {
+      const open = loadDraft(state.epoch)
+      if (open?.id !== entry.openDraftId) pushToast('The open workout changed. Check your latest workouts here.', 'info')
+      else if (open.stopReport) setRunning(open)
+      else setPending({ empty: false, keepOpen: true, openDraftId: open.id })
+      return
+    }
     setPending('resumeSessionId' in entry ? { empty: false, resumeSessionId: entry.resumeSessionId } : { empty: false, preset: entry })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry])
@@ -289,6 +319,11 @@ export function GymHub({
       dispatch({ type: 'RECORD_SYMPTOM', event: { at: Date.now(), joints: 'good', source: 'check-in' } })
     }
     const open = loadDraft(state.epoch)
+    if (pending.openDraftId && open?.id !== pending.openDraftId) {
+      setPending(null)
+      pushToast('That workout has closed or changed. Check your latest workouts here.', 'info')
+      return
+    }
     const refreshOpen = open && !pending.keepOpen && !pending.resumeSessionId && !pending.empty &&
       (pending.replanId === open.id || (!pending.replanId && outdatedGymPlan(open))) &&
       canReplanGym(open, location.id, Date.now())
@@ -373,7 +408,7 @@ export function GymHub({
       if (!builds(replanned)) {
         setPending(null)
         pushToast(
-          `No lifts today: with your ${joints.map((j) => j.replace('-', ' ')).join(' and ')} kept out, nothing at ${location.name} builds two movements in ${p.minutes} minutes. Your skill work is saved; the lifts rest today.`,
+          `With your ${joints.map((j) => j.replace('-', ' ')).join(' and ')} kept out, no two lifts fit at ${location.name} in ${p.minutes} minutes.${liftsNext ? ' Your skill work is saved.' : ''}`,
           'info',
         )
         return
@@ -413,11 +448,13 @@ export function GymHub({
           musclesOff,
           ...(gym.prefs ? { goals: gym.prefs.goals } : {}),
           ...steerInput(replanned ?? (p ? p : (coach ?? {})), gym.prefs?.musclesPriority),
+          catchUp: kind === 'none' && !avoidJoints.length && !previous ? currentCatchUp : undefined,
           now: Date.now(),
         })
     setPending(null)
-    if (refreshOpen && !built?.items.length) {
-      pushToast('No exercises fit the updated plan here. Your open workout is still available.', 'info')
+    if (!pending.empty && !built?.items.length) {
+      pushToast(refreshOpen ? 'No exercises fit the updated plan here. Your open workout is still available.'
+        : `No exercises fit this session at ${location.name}. Choose another focus or place, or use Quick log.`, 'info')
       return
     }
     const fresh: GymDraft = {
@@ -476,14 +513,8 @@ export function GymHub({
             <Button
               variant="secondary"
               aria-label={`Discard the open ${resumable.name} session`}
-              onClick={() => {
-                setResumable(null)
-                try {
-                  localStorage.removeItem('planchelab.gymDraft')
-                } catch {
-                  // Nothing to clear.
-                }
-              }}
+              onClick={() => resumable.items.some((it) => it.sets.some((s) => s.done)) || resumable.notes?.trim()
+                ? setDiscarding(resumable) : discardOpen(resumable)}
             >
               Discard it
             </Button>
@@ -541,15 +572,15 @@ export function GymHub({
         {finished && !again ? (
           <div className="mt-3 rounded-inner border border-line bg-raised p-3">
             {partial ? <PartialWorkout session={partial} onContinue={() => setPending({ empty: false, resumeSessionId: partial.id })} /> : <p className="text-footnote text-ink2">
-              <span className="font-semibold text-ink">Today: done</span> — today’s main session is in, and nothing more is planned.
+              {endedAtRest ? 'You ended training for today.' : <><span className="font-semibold text-ink">Today: done</span> — today’s main session is in, and nothing more is planned.</>}
             </p>}
-            <button onClick={() => setAgain(true)} aria-label="Train again: an extra gym session today" className="mt-1 min-h-11 text-footnote font-medium text-accent-text">
+            <button onClick={() => setAgain(true)} aria-label={endedAtRest ? 'Train again today' : 'Train again: an extra gym session today'} className="mt-1 min-h-11 text-footnote font-medium text-accent-text">
               Train again
             </button>
           </div>
         ) : (
         <>
-        {finished && again ? <p className="mt-3 rounded-control bg-raised p-3 text-footnote text-ink2">{EXTRA_SESSION_LINE}</p> : null}
+        {finished && again && !endedAtRest ? <p className="mt-3 rounded-control bg-raised p-3 text-footnote text-ink2">{EXTRA_SESSION_LINE}</p> : null}
         {sore.joints.length ? (
           <p className="mt-3 rounded-control bg-raised p-3 text-footnote text-ink2">
             Keeping load off your {sore.joints.map((j) => j.replace('-', ' ')).join(' and ')} — you reported {sore.joints.length > 1 ? 'them' : 'it'}{' '}
@@ -625,7 +656,7 @@ export function GymHub({
                     <span className="block text-caption text-ink3">{it.suggestion.why}</span>
                   </span>
                   <span className="shrink-0 text-right text-footnote tnum text-ink2">
-                    {it.sets} × {countWord(ex, prescribedCount(it.plan, it.suggestion))}
+                    {it.sets} × {countWord(ex, prescribedCount(it.plan, it.suggestion))}{ex.unilateral ? ' each side' : ''}
                     <br />
                     {it.suggestion.kg !== undefined || ex.load === 'bodyweight' ? formatLoad(it.suggestion.kg, unitFor(ex, location), ex) : 'Pick a weight'}
                   </span>
@@ -647,7 +678,7 @@ export function GymHub({
                   : `Nothing to program for this focus with what ${location.name} has. Add equipment, pick another focus, or use Quick log to choose your own exercises.`}
           </p>
         )}
-        {plan?.dropped.length ? <p className="mt-2 text-caption text-ink3">{leftOutLine(plan.dropped, plan.cappedAt ?? liftMinutes, opener?.minutes)}</p> : null}
+        {plan?.dropped.length ? <p className="mt-2 text-caption text-ink3">{leftOutLine(plan.dropped, plan.cappedAt ?? liftMinutes, opener?.minutes, plan.setLimit)}</p> : null}
         {plan?.notes.map((n) => (
           <p key={n} className="mt-2 text-caption text-ink2">
             {n}
@@ -738,6 +769,16 @@ export function GymHub({
       </Sheet>
       <Sheet open={ratingsOpen} onClose={() => setRatingsOpen(false)} label="Exercise ratings">
         {ratingsOpen && <ExerciseRatings location={location} />}
+      </Sheet>
+      <Sheet open={discarding !== null} onClose={() => setDiscarding(null)} label="Discard open workout">
+        {discarding && <>
+          <h2 className="text-title3 font-semibold">Discard this {discarding.name} workout?</h2>
+          <p className="mt-2 text-footnote text-ink2">Discarding removes the sets and notes in this draft. Resume the workout to save them to your history.</p>
+          <div className="mt-3 flex gap-2">
+            <Button onClick={() => setDiscarding(null)}>Keep workout</Button>
+            <Button variant="secondary" onClick={() => discardOpen(discarding)}>Discard draft</Button>
+          </div>
+        </>}
       </Sheet>
       <Sheet open={historyOf !== null} onClose={() => setHistoryOf(null)} label="Exercise history">
         {historyOf ? <ExerciseHistory exerciseId={historyOf} /> : null}

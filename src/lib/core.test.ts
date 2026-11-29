@@ -1695,10 +1695,12 @@ describe('stage-specific planche lean programming', () => {
     stepId: AppState['stepId'],
     dayType: 'build' | 'technique' = 'build',
     sessionMinutes = 60,
+    sessions: Session[] = [],
   ) {
+    const base = state(stepId)
     const athlete = {
-      ...state(stepId),
-      settings: { ...state(stepId).settings, sessionMinutes },
+      ...base, sessions,
+      settings: { ...base.settings, sessionMinutes },
     }
     const plan = {
       ...buildPlan(athlete, Date.now()),
@@ -1825,10 +1827,22 @@ describe('stage-specific planche lean programming', () => {
     },
   )
 
+  it('keeps the main hold and straight-arm work with one scalable press for a new Foundations athlete', () => {
+    const { blocks } = generatedWorkout('foundations')
+    expect(blocks.find((b) => b.role === 'skill')?.exerciseId).toBe('ppp-hold')
+    const presses = blocks.filter((b) => b.role === 'press' || b.role === 'pressing')
+    expect(presses).toEqual([expect.objectContaining({ exerciseId: 'knee-pushup', sets: 2, target: { kind: 'reps', reps: 5 } })])
+    expect(blocks.some((b) => b.role === 'straight-arm')).toBe(true)
+  })
+
   it.each(['foundations', 'lean', 'frog', 'tuck', 'advtuck', 'oneleg', 'straddle', 'full'] as const)(
     'builds a complete session at %s: key hold, its push-up version, pressing and straight-arm work',
     (stepId) => {
-      const workout = generatedWorkout(stepId)
+      const at = Date.now() - 3 * DAY
+      const history = stepId === 'foundations' ? [session(stepId, [
+        log('pushup', 16, { at, kind: 'reps', section: 'strength' }),
+      ], { startedAt: at, workoutKind: 'auto' })] : []
+      const workout = generatedWorkout(stepId, 'build', 60, history)
       const roles = workout.blocks.map((block) => block.role)
       const key = workout.blocks.find((block) => block.role === 'skill')!
       const press = workout.blocks.find((block) => block.role === 'press')!

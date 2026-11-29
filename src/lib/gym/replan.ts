@@ -19,8 +19,10 @@ import { partnerIndex, restoreSetRest } from './pairedSets'
  * by a compound; no muscle past its session ceiling on any day; at most two exercises of one pattern; one finisher a
  * lift; trunk work after the compounds; the time fit reads the order the session runs in; a lift a stall set aside
  * is not another lift's back-off; and a day that cannot have a movement it is named for says why.
+ * 6: rows and vertical pulls have their own slots on mixed days, with the main actions first on introductory visits.
+ * 7: an equipped split can include a small, labelled catch-up for a muscle with a real gap in the log.
  */
-export const GYM_PLAN_REVISION = 5
+export const GYM_PLAN_REVISION = 7
 
 export function untouchedGymPlan(draft: GymDraft): boolean {
   return !!focusFromName(draft.name) && !draft.edited && draft.resumeFrom === undefined && !draft.stopReport &&

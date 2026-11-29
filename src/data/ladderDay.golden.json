@@ -3,7 +3,7 @@
   "id": "auto-foundations-build-balanced",
   "name": "Foundations · Balanced",
   "focus": "Moderate sets at your working target — the reliable default. Baseline session — start controlled so the coach can learn your current capacity.",
-  "minutes": 40,
+  "minutes": 32,
   "kind": "auto",
   "blocks": [
    {
@@ -69,28 +69,16 @@
     "note": "Come down at the target call, or sooner at the first loss of shape. Quality over seconds."
    },
    {
-    "exerciseId": "pushup",
-    "sets": 3,
+    "exerciseId": "knee-pushup",
+    "sets": 2,
     "target": {
      "kind": "reps",
-     "reps": 8
+     "reps": 5
     },
     "restSec": 90,
     "section": "strength",
     "role": "press",
-    "note": "Push-up version of this step. The pressing twin of this step."
-   },
-   {
-    "exerciseId": "pppu",
-    "sets": 3,
-    "target": {
-     "kind": "reps",
-     "reps": 6
-    },
-    "restSec": 90,
-    "section": "strength",
-    "role": "pressing",
-    "note": "Bent-arm pressing in the lean — the same lean every rep, shoulders past the hands at the top and the bottom."
+    "note": "Start with knee push-ups to find a set you can repeat with control. Two sets of ten controlled knee push-ups on two separate days can bring a single floor push-up back into the plan."
    },
    {
     "exerciseId": "scap-pushup",
@@ -139,6 +127,9 @@
   "strategy": "balanced",
   "baseTargetSec": 15,
   "purpose": "Practise pseudo planche plank at a working dose, then build the pressing and straight-arm strength behind it.",
+  "adjustments": [
+   "Start with knee push-ups to find a set you can repeat with control."
+  ],
   "skills": [
    "planche"
   ],
@@ -150,7 +141,7 @@
   "id": "auto-foundations-build-balanced",
   "name": "Foundations · Balanced",
   "focus": "Moderate sets at your working target — the reliable default. Baseline session — start controlled so the coach can learn your current capacity.",
-  "minutes": 40,
+  "minutes": 32,
   "kind": "auto",
   "blocks": [
    {
@@ -216,28 +207,16 @@
     "note": "Come down at the target call, or sooner at the first loss of shape. Quality over seconds."
    },
    {
-    "exerciseId": "pushup",
-    "sets": 3,
+    "exerciseId": "knee-pushup",
+    "sets": 2,
     "target": {
      "kind": "reps",
-     "reps": 8
+     "reps": 5
     },
     "restSec": 90,
     "section": "strength",
     "role": "press",
-    "note": "Push-up version of this step. The pressing twin of this step."
-   },
-   {
-    "exerciseId": "pppu",
-    "sets": 3,
-    "target": {
-     "kind": "reps",
-     "reps": 6
-    },
-    "restSec": 90,
-    "section": "strength",
-    "role": "pressing",
-    "note": "Bent-arm pressing in the lean — the same lean every rep, shoulders past the hands at the top and the bottom."
+    "note": "Start with knee push-ups to find a set you can repeat with control. Two sets of ten controlled knee push-ups on two separate days can bring a single floor push-up back into the plan."
    },
    {
     "exerciseId": "scap-pushup",
@@ -286,6 +265,9 @@
   "strategy": "balanced",
   "baseTargetSec": 15,
   "purpose": "Practise pseudo planche plank at a working dose, then build the pressing and straight-arm strength behind it.",
+  "adjustments": [
+   "Start with knee push-ups to find a set you can repeat with control."
+  ],
   "skills": [
    "planche"
   ],
@@ -390,7 +372,7 @@
   "baseTargetSec": 15,
   "purpose": "Practise pseudo planche plank at a working dose, then build the pressing and straight-arm strength behind it.",
   "adjustments": [
-   "Left out to fit 20 minutes: hollow body hold, scapula push-up sets (the warm-up primer stays), pseudo planche push-up and push-up. They come back on a full-length day."
+   "Left out to fit 20 minutes: hollow body hold, scapula push-up sets (the warm-up primer stays) and knee push-up. They come back on a full-length day."
   ],
   "skills": [
    "planche"
@@ -1329,7 +1311,7 @@
   "id": "auto-fl-hang-build-balanced",
   "name": "Front lever foundations · Balanced",
   "focus": "Moderate sets at your working target — the reliable default. Baseline session — start controlled so the coach can learn your current capacity.",
-  "minutes": 34,
+  "minutes": 36,
   "kind": "auto",
   "blocks": [
    {
@@ -1379,8 +1361,8 @@
     "skill": "frontlever"
    },
    {
-    "exerciseId": "pullup",
-    "sets": 3,
+    "exerciseId": "band-assisted-pull-up",
+    "sets": 2,
     "target": {
      "kind": "reps",
      "reps": 5
@@ -1388,7 +1370,20 @@
     "restSec": 90,
     "section": "strength",
     "role": "press",
-    "note": "Full range, no swing. The pulling strength the lever is built on. The pulling twin of this step.",
+    "note": "Choose enough help for smooth reps. After two sets of eight on two separate days, the coach can offer one strict rep.",
+    "skill": "frontlever"
+   },
+   {
+    "exerciseId": "band-seated-row",
+    "sets": 2,
+    "target": {
+     "kind": "reps",
+     "reps": 8
+    },
+    "restSec": 90,
+    "section": "strength",
+    "role": "pressing",
+    "note": "No gymnastic rings on your equipment list — seated band row instead.",
     "skill": "frontlever"
    },
    {
@@ -1454,6 +1449,9 @@
    }
   ],
   "purpose": "Practise active hang at a working dose, then build the pulling strength behind it.",
+  "adjustments": [
+   "Ring Row needs gymnastic rings, so seated band row is used instead."
+  ],
   "skills": [
    "frontlever"
   ],
@@ -1471,7 +1469,7 @@
   "id": "auto-fl-hang-build-balanced",
   "name": "Front lever foundations · Balanced",
   "focus": "Moderate sets at your working target — the reliable default. Baseline session — start controlled so the coach can learn your current capacity.",
-  "minutes": 34,
+  "minutes": 36,
   "kind": "auto",
   "blocks": [
    {
@@ -1521,8 +1519,8 @@
     "skill": "frontlever"
    },
    {
-    "exerciseId": "pullup",
-    "sets": 3,
+    "exerciseId": "band-assisted-pull-up",
+    "sets": 2,
     "target": {
      "kind": "reps",
      "reps": 5
@@ -1530,7 +1528,20 @@
     "restSec": 90,
     "section": "strength",
     "role": "press",
-    "note": "Full range, no swing. The pulling strength the lever is built on. The pulling twin of this step.",
+    "note": "Choose enough help for smooth reps. After two sets of eight on two separate days, the coach can offer one strict rep.",
+    "skill": "frontlever"
+   },
+   {
+    "exerciseId": "band-seated-row",
+    "sets": 2,
+    "target": {
+     "kind": "reps",
+     "reps": 8
+    },
+    "restSec": 90,
+    "section": "strength",
+    "role": "pressing",
+    "note": "No gymnastic rings on your equipment list — seated band row instead.",
     "skill": "frontlever"
    },
    {
@@ -1596,6 +1607,9 @@
    }
   ],
   "purpose": "Practise active hang at a working dose, then build the pulling strength behind it.",
+  "adjustments": [
+   "Ring Row needs gymnastic rings, so seated band row is used instead."
+  ],
   "skills": [
    "frontlever"
   ],
@@ -1666,7 +1680,7 @@
     "skill": "frontlever"
    },
    {
-    "exerciseId": "pullup",
+    "exerciseId": "band-assisted-pull-up",
     "sets": 2,
     "target": {
      "kind": "reps",
@@ -1675,7 +1689,7 @@
     "restSec": 90,
     "section": "strength",
     "role": "press",
-    "note": "Full range, no swing. The pulling strength the lever is built on. The pulling twin of this step.",
+    "note": "Choose enough help for smooth reps. After two sets of eight on two separate days, the coach can offer one strict rep.",
     "skill": "frontlever"
    },
    {
@@ -1704,7 +1718,7 @@
   ],
   "purpose": "Practise active hang at a working dose, then build the pulling strength behind it.",
   "adjustments": [
-   "Left out to fit 20 minutes: hanging knee raise, hollow body hold and scapular pull sets (the warm-up primer stays). They come back on a full-length day."
+   "Left out to fit 20 minutes: hanging knee raise, hollow body hold, scapular pull sets (the warm-up primer stays) and seated band row. They come back on a full-length day."
   ],
   "skills": [
    "frontlever"
@@ -1816,15 +1830,15 @@
     "skill": "frontlever"
    },
    {
-    "exerciseId": "pullup",
+    "exerciseId": "band-assisted-pull-up",
     "sets": 2,
     "target": {
      "kind": "reps",
-     "reps": 6
+     "reps": 5
     },
     "restSec": 90,
     "section": "strength",
-    "note": "Bent-arm pulling strength behind the lever. Full range.",
+    "note": "Choose enough help for smooth reps. After two sets of eight on two separate days, the coach can offer one strict rep.",
     "role": "pressing",
     "skill": "frontlever"
    },
@@ -1988,15 +2002,15 @@
     "skill": "frontlever"
    },
    {
-    "exerciseId": "pullup",
+    "exerciseId": "band-assisted-pull-up",
     "sets": 2,
     "target": {
      "kind": "reps",
-     "reps": 6
+     "reps": 5
     },
     "restSec": 90,
     "section": "strength",
-    "note": "Bent-arm pulling strength behind the lever. Full range.",
+    "note": "Choose enough help for smooth reps. After two sets of eight on two separate days, the coach can offer one strict rep.",
     "role": "pressing",
     "skill": "frontlever"
    },
@@ -2175,7 +2189,7 @@
   ],
   "purpose": "Practise one-leg front lever at a working dose, then build the pulling strength behind it.",
   "adjustments": [
-   "Left out to fit 20 minutes: advanced tuck front lever, hanging leg raise, hollow body hold, front lever negative, pull-up, band-assisted front lever and tuck front lever row. They come back on a full-length day."
+   "Left out to fit 20 minutes: advanced tuck front lever, hanging leg raise, hollow body hold, front lever negative, band-assisted pull-up, band-assisted front lever and tuck front lever row. They come back on a full-length day."
   ],
   "skills": [
    "frontlever"
@@ -2286,21 +2300,21 @@
     "skill": "frontlever"
    },
    {
-    "exerciseId": "pullup",
-    "sets": 3,
+    "exerciseId": "band-assisted-pull-up",
+    "sets": 2,
     "target": {
      "kind": "reps",
-     "reps": 8
+     "reps": 5
     },
     "restSec": 90,
     "section": "strength",
-    "note": "Bent-arm pulling strength behind the lever. Full range.",
+    "note": "Choose enough help for smooth reps. After two sets of eight on two separate days, the coach can offer one strict rep.",
     "role": "pressing",
     "skill": "frontlever"
    },
    {
     "exerciseId": "fl-negative",
-    "sets": 2,
+    "sets": 3,
     "target": {
      "kind": "reps",
      "reps": 3
@@ -2465,21 +2479,21 @@
     "skill": "frontlever"
    },
    {
-    "exerciseId": "pullup",
-    "sets": 3,
+    "exerciseId": "band-assisted-pull-up",
+    "sets": 2,
     "target": {
      "kind": "reps",
-     "reps": 8
+     "reps": 5
     },
     "restSec": 90,
     "section": "strength",
-    "note": "Bent-arm pulling strength behind the lever. Full range.",
+    "note": "Choose enough help for smooth reps. After two sets of eight on two separate days, the coach can offer one strict rep.",
     "role": "pressing",
     "skill": "frontlever"
    },
    {
     "exerciseId": "fl-negative",
-    "sets": 2,
+    "sets": 3,
     "target": {
      "kind": "reps",
      "reps": 3
@@ -2646,7 +2660,7 @@
   ],
   "purpose": "Practise front lever at a working dose, then build the pulling strength behind it.",
   "adjustments": [
-   "Left out to fit 20 minutes: straddle front lever, hanging leg raise, hollow body hold, front lever negative, pull-up and advanced tuck front lever row. They come back on a full-length day."
+   "Left out to fit 20 minutes: straddle front lever, hanging leg raise, hollow body hold, front lever negative, band-assisted pull-up and advanced tuck front lever row. They come back on a full-length day."
   ],
   "skills": [
    "frontlever"
@@ -4189,7 +4203,7 @@
     "restSec": 90,
     "section": "strength",
     "role": "press",
-    "note": "90° push-up line. Pressing in a forward lean — the base every later rung leans further into. One set of 10 full reps — filmed, rated Clean and checked on the replay — opens the next rung.",
+    "note": "90° push-up line. Pressing in a forward lean — the base every later rung leans further into. One set of 10 full reps — filmed, rated Clean and checked on the replay — meets this rep standard. The next rung also needs tuck 90° hold on your hold road.",
     "skill": "ninety"
    },
    {
@@ -4353,7 +4367,7 @@
     "restSec": 90,
     "section": "strength",
     "role": "press",
-    "note": "90° push-up line. Pressing in a forward lean — the base every later rung leans further into. One set of 10 full reps — filmed, rated Clean and checked on the replay — opens the next rung.",
+    "note": "90° push-up line. Pressing in a forward lean — the base every later rung leans further into. One set of 10 full reps — filmed, rated Clean and checked on the replay — meets this rep standard. The next rung also needs tuck 90° hold on your hold road.",
     "skill": "ninety"
    },
    {
@@ -5600,8 +5614,8 @@
     "skill": "flag"
    },
    {
-    "exerciseId": "pullup",
-    "sets": 3,
+    "exerciseId": "band-assisted-pull-up",
+    "sets": 2,
     "target": {
      "kind": "reps",
      "reps": 5
@@ -5609,7 +5623,7 @@
     "restSec": 90,
     "section": "strength",
     "role": "press",
-    "note": "The top arm’s job in a flag is a pull: full range, no swing. Strength work for this step.",
+    "note": "Choose enough help for smooth reps. After two sets of eight on two separate days, the coach can offer one strict rep.",
     "skill": "flag"
    },
    {
@@ -5627,7 +5641,7 @@
    },
    {
     "exerciseId": "side-plank",
-    "sets": 2,
+    "sets": 4,
     "target": {
      "kind": "hold",
      "sec": 20
@@ -5742,8 +5756,8 @@
     "skill": "flag"
    },
    {
-    "exerciseId": "pullup",
-    "sets": 3,
+    "exerciseId": "band-assisted-pull-up",
+    "sets": 2,
     "target": {
      "kind": "reps",
      "reps": 5
@@ -5751,7 +5765,7 @@
     "restSec": 90,
     "section": "strength",
     "role": "press",
-    "note": "The top arm’s job in a flag is a pull: full range, no swing. Strength work for this step.",
+    "note": "Choose enough help for smooth reps. After two sets of eight on two separate days, the coach can offer one strict rep.",
     "skill": "flag"
    },
    {
@@ -5769,7 +5783,7 @@
    },
    {
     "exerciseId": "side-plank",
-    "sets": 2,
+    "sets": 4,
     "target": {
      "kind": "hold",
      "sec": 20
@@ -5911,7 +5925,7 @@
   ],
   "purpose": "Practise supported flag hold at a working dose, then build the pressing and pulling strength behind it.",
   "adjustments": [
-   "Left out to fit 20 minutes: hollow body hold, side plank, pike push-up and pull-up. They come back on a full-length day."
+   "Left out to fit 20 minutes: hollow body hold, side plank, pike push-up and band-assisted pull-up. They come back on a full-length day."
   ],
   "skills": [
    "flag"
@@ -5997,15 +6011,15 @@
     "skill": "flag"
    },
    {
-    "exerciseId": "pullup",
+    "exerciseId": "band-assisted-pull-up",
     "sets": 2,
     "target": {
      "kind": "reps",
-     "reps": 6
+     "reps": 5
     },
     "restSec": 90,
     "section": "strength",
-    "note": "Pulling strength for the top arm. Full range.",
+    "note": "Choose enough help for smooth reps. After two sets of eight on two separate days, the coach can offer one strict rep.",
     "role": "pressing",
     "skill": "flag"
    },
@@ -6154,15 +6168,15 @@
     "skill": "flag"
    },
    {
-    "exerciseId": "pullup",
+    "exerciseId": "band-assisted-pull-up",
     "sets": 2,
     "target": {
      "kind": "reps",
-     "reps": 6
+     "reps": 5
     },
     "restSec": 90,
     "section": "strength",
-    "note": "Pulling strength for the top arm. Full range.",
+    "note": "Choose enough help for smooth reps. After two sets of eight on two separate days, the coach can offer one strict rep.",
     "role": "pressing",
     "skill": "flag"
    },
@@ -6338,7 +6352,7 @@
   ],
   "purpose": "Practise one-leg flag at a working dose, then build the pressing and pulling strength behind it.",
   "adjustments": [
-   "Left out to fit 20 minutes: tuck flag, hanging side knee raise, side plank, flag negative and pull-up. They come back on a full-length day."
+   "Left out to fit 20 minutes: tuck flag, hanging side knee raise, side plank, flag negative and band-assisted pull-up. They come back on a full-length day."
   ],
   "skills": [
    "flag"
@@ -6423,15 +6437,15 @@
     "skill": "flag"
    },
    {
-    "exerciseId": "pullup",
+    "exerciseId": "band-assisted-pull-up",
     "sets": 2,
     "target": {
      "kind": "reps",
-     "reps": 8
+     "reps": 5
     },
     "restSec": 90,
     "section": "strength",
-    "note": "Pulling strength for the top arm. Full range.",
+    "note": "Choose enough help for smooth reps. After two sets of eight on two separate days, the coach can offer one strict rep.",
     "role": "pressing",
     "skill": "flag"
    },
@@ -6579,15 +6593,15 @@
     "skill": "flag"
    },
    {
-    "exerciseId": "pullup",
+    "exerciseId": "band-assisted-pull-up",
     "sets": 2,
     "target": {
      "kind": "reps",
-     "reps": 8
+     "reps": 5
     },
     "restSec": 90,
     "section": "strength",
-    "note": "Pulling strength for the top arm. Full range.",
+    "note": "Choose enough help for smooth reps. After two sets of eight on two separate days, the coach can offer one strict rep.",
     "role": "pressing",
     "skill": "flag"
    },
@@ -6762,7 +6776,7 @@
   ],
   "purpose": "Practise human flag at a working dose, then build the pressing and pulling strength behind it.",
   "adjustments": [
-   "Left out to fit 20 minutes: straddle flag, hanging side knee raise, side plank, flag negative and pull-up. They come back on a full-length day."
+   "Left out to fit 20 minutes: straddle flag, hanging side knee raise, side plank, flag negative and band-assisted pull-up. They come back on a full-length day."
   ],
   "skills": [
    "flag"
@@ -6874,19 +6888,6 @@
     "skill": "handstand"
    },
    {
-    "exerciseId": "kick-up",
-    "sets": 2,
-    "target": {
-     "kind": "reps",
-     "reps": 5
-    },
-    "restSec": 45,
-    "section": "strength",
-    "note": "Entries, on their own: the same lunge every time, arriving at balance rather than past it. A few controlled entries every session is how coaches build the kick-up.",
-    "role": "balance",
-    "skill": "handstand"
-   },
-   {
     "exerciseId": "ppp-hold",
     "sets": 4,
     "target": {
@@ -6926,21 +6927,8 @@
     "skill": "ninety"
    },
    {
-    "exerciseId": "pushup",
-    "sets": 3,
-    "target": {
-     "kind": "reps",
-     "reps": 8
-    },
-    "restSec": 90,
-    "section": "strength",
-    "role": "press",
-    "note": "Push-up version of this step. The pressing twin of this step.",
-    "skill": "planche"
-   },
-   {
-    "exerciseId": "pullup",
-    "sets": 3,
+    "exerciseId": "knee-pushup",
+    "sets": 2,
     "target": {
      "kind": "reps",
      "reps": 5
@@ -6948,8 +6936,34 @@
     "restSec": 90,
     "section": "strength",
     "role": "press",
-    "note": "Full range, no swing. The pulling strength the lever is built on. The pulling twin of this step.",
+    "note": "Start with knee push-ups to find a set you can repeat with control. Two sets of ten controlled knee push-ups on two separate days can bring a single floor push-up back into the plan.",
+    "skill": "planche"
+   },
+   {
+    "exerciseId": "band-assisted-pull-up",
+    "sets": 2,
+    "target": {
+     "kind": "reps",
+     "reps": 5
+    },
+    "restSec": 90,
+    "section": "strength",
+    "role": "press",
+    "note": "Choose enough help for smooth reps. After two sets of eight on two separate days, the coach can offer one strict rep.",
     "skill": "frontlever"
+   },
+   {
+    "exerciseId": "scap-pushup",
+    "sets": 3,
+    "target": {
+     "kind": "reps",
+     "reps": 10
+    },
+    "restSec": 90,
+    "section": "strength",
+    "role": "straight-arm",
+    "note": "Protraction strength — the push-away every straight-arm hold depends on. Finish each rep with the upper back gently rounded.",
+    "skill": "planche"
    },
    {
     "exerciseId": "hollow-hold",
@@ -7038,8 +7052,8 @@
   "baseTargetSec": 15,
   "purpose": "Lead with pseudo planche plank at a working dose, with handstand balance practice, front lever as its partner and a short dose of 90° hold.",
   "adjustments": [
-   "Left out of the planche work to fit 60 minutes across today's skills: pseudo planche push-up. It fits in a longer session (Settings → session length), or when you pick planche on its own under Train → Choose today’s skills.",
-   "Left out of the front lever work to fit 60 minutes across today's skills: scapular pull and hanging knee raise. They fit in a longer session (Settings → session length), or when you pick front lever on its own under Train → Choose today’s skills."
+   "Start with knee push-ups to find a set you can repeat with control.",
+   "Left out of the front lever work to fit 60 minutes across today's skills: scapular pull, hanging knee raise and seated band row. They fit in a longer session (Settings → session length), or when you pick front lever on its own under Train → Choose today’s skills."
   ],
   "request": {
    "source": "auto"
@@ -7049,7 +7063,7 @@
   "id": "auto-mix-handstand+planche-build-balanced",
   "name": "Handstand push-up + Planche",
   "focus": "Baseline session — start controlled so the coach can learn your current capacity. Which skills share a session, and in what order, follows common coaching practice — no trial has tested it for these skills.",
-  "minutes": 60,
+  "minutes": 56,
   "kind": "auto",
   "blocks": [
    {
@@ -7117,7 +7131,7 @@
    },
    {
     "exerciseId": "freestanding-handstand",
-    "sets": 4,
+    "sets": 6,
     "target": {
      "kind": "hold",
      "sec": 5
@@ -7168,16 +7182,16 @@
     "skill": "handstand"
    },
    {
-    "exerciseId": "pushup",
-    "sets": 3,
+    "exerciseId": "knee-pushup",
+    "sets": 2,
     "target": {
      "kind": "reps",
-     "reps": 8
+     "reps": 5
     },
     "restSec": 90,
     "section": "strength",
     "role": "press",
-    "note": "Push-up version of this step. The pressing twin of this step.",
+    "note": "Start with knee push-ups to find a set you can repeat with control. Two sets of ten controlled knee push-ups on two separate days can bring a single floor push-up back into the plan.",
     "skill": "planche"
    },
    {
@@ -7194,16 +7208,16 @@
     "skill": "handstand"
    },
    {
-    "exerciseId": "pppu",
+    "exerciseId": "scap-pushup",
     "sets": 3,
     "target": {
      "kind": "reps",
-     "reps": 6
+     "reps": 10
     },
     "restSec": 90,
     "section": "strength",
-    "role": "pressing",
-    "note": "Bent-arm pressing in the lean — the same lean every rep, shoulders past the hands at the top and the bottom.",
+    "role": "straight-arm",
+    "note": "Protraction strength — the push-away every straight-arm hold depends on. Finish each rep with the upper back gently rounded.",
     "skill": "planche"
    },
    {
@@ -7218,19 +7232,6 @@
     "note": "Finger-pressure practice at the wall — the correction for tipping over the top.",
     "role": "straight-arm",
     "skill": "handstand"
-   },
-   {
-    "exerciseId": "scap-pushup",
-    "sets": 3,
-    "target": {
-     "kind": "reps",
-     "reps": 10
-    },
-    "restSec": 90,
-    "section": "strength",
-    "role": "straight-arm",
-    "note": "Protraction strength — the push-away every straight-arm hold depends on. Finish each rep with the upper back gently rounded.",
-    "skill": "planche"
    },
    {
     "exerciseId": "hollow-hold",
@@ -7252,6 +7253,17 @@
     },
     "restSec": 10,
     "section": "cooldown"
+   },
+   {
+    "exerciseId": "overhead-shoulder-stretch",
+    "sets": 1,
+    "target": {
+     "kind": "hold",
+     "sec": 30
+    },
+    "restSec": 10,
+    "section": "cooldown",
+    "role": "mobility"
    }
   ],
   "skills": [
@@ -7280,7 +7292,7 @@
   "baseTargetSec": 15,
   "purpose": "Lead with freestanding handstand at a working dose, with planche as its partner.",
   "adjustments": [
-   "Left out of the handstand push-up work to fit 60 minutes across today's skills: overhead shoulder stretch. It fits in a longer session (Settings → session length), or when you pick handstand push-up on its own under Train → Choose today’s skills."
+   "Start with knee push-ups to find a set you can repeat with control."
   ],
   "request": {
    "source": "auto",

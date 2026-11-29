@@ -59,7 +59,7 @@ export function youthWarmup(
   const key = STEP_BY_ID[stepId].keyExerciseId
   const hasPrimer = out.some((b) => b.target.kind === 'hold' && b.exerciseId !== 'dead-hang') || out.some((b) => b.exerciseId === key)
   if (!hasPrimer && EXERCISE_BY_ID[key]?.type === 'hold') {
-    const sec = workingSec === undefined ? 5 : Math.min(5, Math.max(2, Math.round(workingSec / 2)))
+    const sec = workingSec === undefined ? 5 : Math.min(5, Math.max(1, Math.round(workingSec / 2)))
     out.push({ exerciseId: key, sets: 1, target: hold(sec), restSec: 40, section: 'warmup', note: 'Easy primer — well inside what you can hold.' })
   }
   const first = out.find((b) => b.section === 'warmup' && !warmup.some((w) => w.exerciseId === b.exerciseId && w.sets === b.sets)) ?? out[0]

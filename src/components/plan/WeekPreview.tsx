@@ -6,6 +6,7 @@ import { weekForChoice } from '../../lib/plan/currentWeek'
 import { useTodayChoice } from '../../lib/plan/todayChoice'
 import { useStore } from '../../lib/store'
 import { useToday } from '../../lib/useToday'
+import { fmtShortDay } from '../../lib/time'
 import { SportOnDate } from './SportOnDate'
 import { WeekPlanComparison } from './WeekPlanComparison'
 import type { SkillId } from '../../types'
@@ -158,21 +159,21 @@ export function WeekPreview({ week: given, hideTitle = false }: { week?: WeekAhe
       {bySkill.length ? (
         <div className="mt-3" role="group" aria-labelledby="week-by-skill">
           <h4 id="week-by-skill" className="text-footnote font-semibold text-ink2">
-            This week by skill
+            Skill practice{today && ` · ${fmtShortDay(today.at)}–${fmtShortDay(week.days[week.days.length - 1].at)}`}
           </h4>
           <ul className="mt-1 space-y-1.5">
             {bySkill.map((line) => (
               <li key={line.skill} className="min-w-0 break-words rounded-inner bg-raised px-3 py-2 text-caption leading-snug text-ink2">
                 <span className="font-semibold text-ink">{line.name}</span>
                 {line.days.length ? (
-                  <ul className="mt-0.5 space-y-0.5" aria-label={`${line.name} days this week`}>
+                  <ul className="mt-0.5 space-y-0.5" aria-label={`${line.name} days in the week ahead`}>
                     {line.days.map((d) => {
                       const sets = d.loggedSets ?? week.days[d.index].skillWorkingSets?.[line.skill]
                       return <li key={d.day}>{skillDayWords(d)}{sets !== undefined && ` · ${sets} ${d.loggedSets !== undefined ? 'main' : 'progression'} ${sets === 1 ? 'set' : 'sets'}`}</li>
                     })}
                   </ul>
                 ) : (
-                  <span className="mt-0.5 block">No day this week in your plan. {line.reason?.text}</span>
+                  <span className="mt-0.5 block">{line.reason?.text}</span>
                 )}
               </li>
             ))}

@@ -10,7 +10,7 @@ import { weekStart } from '../lib/time'
 import { bridgeStatus } from '../lib/bridge'
 import { buildPlan, cappedBase, cappedTarget, STRATEGY_BY_ID, type CoachPlan, type WarmupLevel } from '../lib/coach'
 import { isReviewOnly } from '../lib/progression'
-import { ladderStatus } from '../lib/repLadder'
+import { ladderStatus, rungOutcome } from '../lib/repLadder'
 import { adaptiveTarget, workingTargetSec } from '../lib/workingTarget'
 import {
   capacityAdjustBlocks,
@@ -28,6 +28,7 @@ import {
   resolveEquipment,
   restAfterHold,
   sessionBudget,
+  type SessionBuildOptions,
   SHORTER_THAN_ASKED_MIN,
   totalSetsOf,
   withSides,
@@ -124,7 +125,7 @@ export function skillWarmup(skill: SkillId, stepId: StepId, level: WarmupLevel, 
     // The primer is the key hold itself at the step that introduces it: half
     // the working hold there, so it stays a primer.
     if (workingSec !== undefined && primer.exerciseId === STEP_BY_ID[stepId].keyExerciseId && block.target.kind === 'hold') {
-      block.target = hold(clamp(Math.round(workingSec / 2), 2, primer.amount))
+      block.target = hold(Math.min(workingSec, clamp(Math.round(workingSec / 2), 1, primer.amount)))
     }
     blocks.push(block)
   }
@@ -143,7 +144,7 @@ function twinFor(
   capacity: number | undefined,
   easeDown: boolean,
   now: number,
-): { spec: BlockSpec; reason: string; standard?: number; firstGoalRep?: boolean; eased?: string; preparation?: 'practice' | 'trial' } | null {
+): { spec: BlockSpec; reason: string; standardNote?: string; firstGoalRep?: boolean; eased?: string; preparation?: 'practice' | 'trial' } | null {
   if (skill.ladder) {
     const status = ladderStatus(state, skill.id, now)
     if (!status) return null
@@ -155,10 +156,14 @@ function twinFor(
     // A maximal press steps down a rung on a day that calls for less.
     const eased = easeDown && status.index > 0 && (EXERCISE_BY_ID[status.rung.exerciseId]?.difficulty ?? 0) >= 4
     const rung = eased ? status.rungs[status.index - 1] : status.rung
+    const outcome = rungOutcome(status, rung.standardReps)
+    const earns = outcome === 'waits' && status.next?.needsStep
+      ? `meets this rep standard. The next rung also needs ${STEP_BY_ID[status.next.needsStep].name.toLowerCase()} on your hold road.`
+      : outcome === 'top' ? 'meets the standard for this rung.' : 'opens the next rung.'
     return {
       spec: { exerciseId: rung.exerciseId, sets: 3, amount: rung.startReps, rest: 'main' },
       reason: rung.why,
-      standard: rung.standardReps,
+      ...(!eased ? { standardNote: ` One set of ${rung.standardReps} full rep${rung.standardReps === 1 ? '' : 's'} — filmed, rated Clean and checked on the replay — ${earns}` } : {}),
       firstGoalRep: !eased && Boolean(status.openedAt[rung.exerciseId]) && state.tracks?.[skill.id]?.repGoal === rung.exerciseId && !status.goal.logged,
       ...(eased ? { eased: status.rung.exerciseId } : {}),
     }
@@ -191,10 +196,11 @@ function ladderFillers(
   equipment: AppState['profile']['equipment'],
   rests: { main: number; accessory: number },
   holdSets: number,
+  now: number,
 ): (Block | SetTopUp)[] {
   const out: (Block | SetTopUp)[] = []
   if (stepProgram.strength) out.push(blockFrom(stepProgram.strength, 'strength', rests, { role: 'pressing' }))
-  const status = skill.ladder ? ladderStatus(state, skill.id) : null
+  const status = skill.ladder ? ladderStatus(state, skill.id, now) : null
   const below = status && status.index > 0 ? status.rungs[status.index - 1] : undefined
   if (below) {
     out.push(
@@ -257,7 +263,7 @@ export function skillSession(
   state: AppState,
   planIn?: CoachPlan,
   minutesOverride?: number,
-  options: { part?: boolean; now?: number; focus?: 'ladder'; deferPulling?: boolean; deferPressing?: boolean } = {},
+  options: SessionBuildOptions = {},
 ): Workout {
   const stepId = state.stepId
   const step = STEP_BY_ID[stepId]
@@ -457,7 +463,7 @@ export function skillSession(
     const twin = twinFor(state, skill, step, capacity, easeForJoints || light, now)
     if (twin) {
       const goalFirst = twin.firstGoalRep && !easyDay && !light && !easeForJoints && !attemptQueued && plan.challengeAllowed
-      firstPikeTrial = twin.preparation === 'trial' && !light && !easyDay && !easeForJoints && !attemptQueued && plan.challengeAllowed
+      firstPikeTrial = twin.preparation === 'trial' && !light && !easyDay && !easeForJoints && !attemptQueued && !options.reserveChallenge && plan.challengeAllowed
       const exercise = EXERCISE_BY_ID[twin.spec.exerciseId]
       const maximal = (exercise?.difficulty ?? 0) >= 4
       const baseReps = twin.spec.amount
@@ -467,10 +473,6 @@ export function skillSession(
           ? ` ${EXERCISE_BY_ID[twin.eased].name} is set aside today for the joint you flagged — stop any set that makes it worse.`
           : ` ${EXERCISE_BY_ID[twin.eased].name} waits for a full day; today is lighter.`
         : ''
-      const standardNote =
-        twin.standard !== undefined && !twin.eased
-          ? ` One set of ${twin.standard} full rep${twin.standard === 1 ? '' : 's'} — filmed, rated Clean and checked on the replay — opens the next rung.`
-          : ''
       const label = twin.spec.note ?? (skill.ladder ? `${skill.ladder.name} line.` : 'The moving version of this step.')
       const rungBlock: Block = {
         exerciseId: twin.spec.exerciseId,
@@ -482,7 +484,7 @@ export function skillSession(
         // Emphasis keeps the rung through the budget fit: a ladder day without
         // its ladder is not one.
         ...(light ? { light: true } : ladderDay || goalFirst || emphasis === 'pressing' ? { emphasis: true } : {}),
-        note: `${label} ${twin.reason}${easedNote}${standardNote}${
+        note: `${label} ${twin.reason}${easedNote}${twin.standardNote ?? ''}${
           maximal && !twin.eased ? ' Can’t finish a rep yet? Lower slowly over about three seconds, reset, and log the reps you completed.' : ''
         }`,
       }
@@ -576,7 +578,9 @@ export function skillSession(
       }).map((b) => b.role === 'balance' && !b.emphasis ? { ...b, sets: 1 } : b)
     : blocks
   const kit = resolveEquipment(skillBlocks, equipment)
-  const sized = capacityAdjustBlocks(state, kit.blocks, now)
+  const sized = capacityAdjustBlocks(state, kit.blocks, now, {
+    allowFirstRep: !easyDay && !light && !attemptQueued && !bridgeNext && !options.reserveChallenge && plan.challengeAllowed,
+  })
   const lightened = sized.blocks.map((b) => (b.light ? lightDose(b) : b))
   if (firstPikeTrial) {
     const firstWork = lightened.findIndex((b) => b.section !== 'warmup')
@@ -614,7 +618,7 @@ export function skillSession(
       ? compact : compactBlocks(1), added: [] as string[] } :
     ladderPlaced && minutesOverride !== undefined && !options.part && !light
       ? fillLadderDay(lightened, {
-          candidates: ladderFillers(state, skill, stepProgram, equipment, rests, Math.max(2, mainHoldSets(...doseArgs, skill.holdAggregateSec) - sideLess)),
+          candidates: ladderFillers(state, skill, stepProgram, equipment, rests, Math.max(2, mainHoldSets(...doseArgs, skill.holdAggregateSec) - sideLess), now),
           budget,
           stopLatencySec: state.settings.stopLatencySec,
           phoneWithinReach: state.settings.phoneWithinReach,

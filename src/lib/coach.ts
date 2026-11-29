@@ -740,7 +740,7 @@ const REGION_PAIN_NOTE: Partial<Record<BodyRegion, string>> = {
   shoulder:
     'Shoulder pain: skip overhead and pressing movement entirely today, including the warm-up arm circles. Pain at the front of the shoulder under a lean is worth a clinician rather than a deload.',
   'lower-back':
-    'Lower back: the usual core work is off today, because hollow holds, arch holds and leg lifts all load exactly what you flagged. Walking and easy hip mobility are better uses of the day.',
+    'Your lower back is sore. Leave out hollow holds, arch holds and leg lifts today.',
 }
 
 /** How a region reads inside a sentence. */
@@ -1732,7 +1732,7 @@ export function buildPlan(state: AppState, now = Date.now(), freshCheckIn?: Chec
       dayType = 'build'
       dayReason = 'You reported low energy, so today builds rather than pushes — ordinary sets, no maximal attempt.'
     }
-    decisions.push({ text: 'You reported low energy — trimming volume and leaving out any maximal attempt so today still counts without digging a hole.', kind: 'info' })
+    decisions.push({ text: 'You reported low energy, so today has fewer working sets. Leave maximal attempts for another day.', kind: 'info', source: 'loaded-session' })
   }
 
   // ——— Back after a break ———
@@ -1742,11 +1742,13 @@ export function buildPlan(state: AppState, now = Date.now(), freshCheckIn?: Chec
     decisions.push({
       text: 'Coming back from a break: targets sit a little under your last numbers so the first sessions measure where you are now. No catch-up work, and no max test until you have a couple of sessions back under you.',
       kind: 'info',
+      source: 'loaded-session',
     })
   } else if (gap === 'unknown') {
     decisions.push({
       text: `Your targets come from sessions ${gapDays} days ago. Treat the first sets as a check of where you are today rather than a promise of the old numbers.`,
       kind: 'info',
+      source: 'loaded-session',
     })
   }
 

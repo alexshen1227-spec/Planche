@@ -1,5 +1,6 @@
 import type { GymEquipmentId, Joint, Muscle, Unit } from '../../data/gym/catalog'
 import type { LocationEquipment } from '../../data/gym/exercises'
+import type { OverdueMuscle } from './catchUp'
 
 /** A named place to train, with what is there. */
 export interface GymLocation {
@@ -87,6 +88,7 @@ export interface GymSetEntry {
 
 export interface RemainingLift {
   exerciseId: string
+  catchUp?: OverdueMuscle
   measure?: 'seconds'
   pairedWith?: string
   repRange: [number, number]

@@ -1,5 +1,5 @@
 import { Button, Card, Metric } from '../components/ds'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { SkillId, Tab, WorkoutRequest } from '../types'
 import { useStore } from '../lib/store'
 import { STEP_BY_ID, stepAfter, stepsOf } from '../data/progressions'
@@ -57,14 +57,15 @@ import {
   openerLine,
   resolveGymPlace,
   shortVersion,
+  trainedToday as hasTrainingToday,
   trainingWeek,
 } from '../lib/plan/screens'
 import { usePlanClock } from '../lib/plan/usePlanClock'
 import { ladderStatus } from '../lib/repLadder'
 import { WeekPreview } from '../components/plan/WeekPreview'
 import { TodayPlanCard, type GymEntry, type GymPreset } from '../components/plan/TodayPlanCard'
-import { latestPartialToday } from '../lib/gym/draft'
-import { PartialWorkout } from '../components/gym/PartialWorkout'
+import { latestPartialToday, loadDraft as loadGymDraft, type GymDraft } from '../lib/gym/draft'
+import { OpenGymWorkout, PartialWorkout } from '../components/gym/PartialWorkout'
 import { PartialSkillWorkout } from '../components/plan/PartialSkillWorkout'
 import { latestSkillPartial } from '../lib/skillSession'
 import { GymHistory } from '../components/gym/GymHistory'
@@ -191,19 +192,29 @@ interface DashboardProps {
 
 export function Dashboard(props: DashboardProps) {
   const { state } = useStore()
+  const [openGym, setOpenGym] = useState(() => loadGymDraft(state.epoch))
+  useEffect(() => {
+    setOpenGym(loadGymDraft(state.epoch))
+    const refresh = (e: StorageEvent) => {
+      if (e.key === null || e.key === 'planchelab.gymDraft') setOpenGym(loadGymDraft(state.epoch))
+    }
+    window.addEventListener('storage', refresh)
+    return () => window.removeEventListener('storage', refresh)
+  }, [state.epoch])
+  const open = state.gym && (!openGym?.epoch || openGym.epoch === state.epoch) ? openGym : null
   if (state.gym?.prefs?.goals.skills === 0) {
     return (
       <div className="animate-rise space-y-5">
         <h1 className="font-display text-title1 font-bold text-ink">Your training</h1>
-        <TodayPlanCard startWorkout={props.startWorkout} onStartGym={props.startGym ?? (() => props.go('train'))} />
+        <TodayPlanCard openGym={open} startWorkout={props.startWorkout} onStartGym={props.startGym ?? (() => props.go('train'))} />
         <GymHistory limit={3} />
       </div>
     )
   }
-  return <SkillDashboard {...props} />
+  return <SkillDashboard {...props} openGym={open} />
 }
 
-function SkillDashboard({ startWorkout, startGym, go, viewSession }: DashboardProps) {
+function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: DashboardProps & { openGym: GymDraft | null }) {
   const { state: whole, dispatch } = useStore()
   const totalSessions = whole.sessions.length + (whole.gym?.sessions.length ?? 0)
   // Everything date-dependent is keyed on today too: a screen left open
@@ -267,6 +278,7 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession }: DashboardPr
   // Today's main session done: Home recommends nothing more, only a quiet way to train again.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const marks = useDayMarks(today)
+  const endedAtRest = marks.ended && !hasTrainingToday(whole)
   const remainingGym = remainingLifts(dayPlan, useNextBlock<GymPreset>(today), choice.placeId)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const stage = useMemo(() => dayStage(whole, dayPlan, Date.now(), marks), [whole, dayPlan, today, clock, marks])
@@ -511,12 +523,15 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession }: DashboardPr
           </div>
         </div>
         {/* The coach picks one main session a day, and Home says the same as Train: a rest day is a rest day. */}
+        {openGym && <div className="mt-4 rounded-inner border border-line bg-raised p-3">
+          <OpenGymWorkout draft={openGym} onContinue={() => startGym ? startGym({ openDraftId: openGym.id }) : go('train')} />
+        </div>}
         {skillPartial ? (
           <div className="mt-4 rounded-inner border border-line bg-raised p-3"><PartialSkillWorkout session={skillPartial} startWorkout={startWorkout} /></div>
         ) : finished ? (
           <div className="mt-4 rounded-inner border border-line bg-raised p-3">
             {partial ? <PartialWorkout session={partial} onContinue={() => startGym ? startGym({ resumeSessionId: partial.id }) : go('train')} /> : <p className="text-footnote text-ink2">
-              <span className="font-semibold text-ink">Today: done</span> — today’s main session is in, and nothing more is planned.
+              {endedAtRest ? 'You ended training for today.' : <><span className="font-semibold text-ink">Today: done</span> — today’s main session is in, and nothing more is planned.</>}
             </p>}
             <button onClick={() => (mode === 'gym' ? go('train') : startWorkout(recommended))} className="mt-1 min-h-11 text-footnote font-medium text-accent-text">
               Train again
@@ -525,10 +540,10 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession }: DashboardPr
         ) : mode === 'rest' ? (
           <div className="mt-4 rounded-inner border border-line bg-raised p-3">
             <p className="text-footnote text-ink2">
-              <span className="font-semibold text-ink">Today: rest</span> — {dayPlan.reasons[0] ?? 'nothing is planned today.'}
+              {dayPlan.gymUnavailable ?? <><span className="font-semibold text-ink">Today: rest</span> — {dayPlan.reasons[0] ?? 'nothing is planned today.'}</>}
             </p>
-            <Button className="mt-2" variant="secondary" onClick={() => setChoice({ ...choice, minutes: whole.settings.sessionMinutes })}>
-              Train anyway
+            <Button className="mt-2" variant="secondary" onClick={() => dayPlan.gymUnavailable ? go('train') : setChoice({ ...choice, minutes: whole.settings.sessionMinutes })}>
+              {dayPlan.gymUnavailable ? 'Change gym workout' : 'Train anyway'}
             </Button>
           </div>
         ) : null}
@@ -567,7 +582,7 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession }: DashboardPr
             <Button size="lg" onClick={() => startWorkout(recommended)} className="w-full sm:w-auto">
               <Icon name="play" size={16} /> Start today’s session
             </Button>
-          ) : mode === 'gym' ? (
+          ) : mode === 'gym' && !openGym ? (
             <Button size="lg" onClick={startGymDay} className="w-full sm:w-auto">
               <Icon name="play" size={16} />{' '}
               {dayPlan.skill?.opener ? `Start with the ${SKILLS[dayPlan.skill.skills[0]].name.toLowerCase()}` : 'Open the gym session'}
@@ -1013,12 +1028,16 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession }: DashboardPr
                   Limiter: {plan.limiter.label}
                 </span>
               ) : null}
-              <span className="rounded-full border border-line bg-raised px-3 py-1 text-footnote font-medium text-ink2">
-                {plan.warmup === 'extended' ? 'Full warm-up' : plan.warmup === 'short' ? 'Short warm-up' : 'Standard warm-up'}
-              </span>
-              <span className="rounded-full border border-line bg-raised px-3 py-1 text-footnote font-medium text-ink2 tnum">
-                {Math.floor(plan.restMainSec / 60)}:{String(plan.restMainSec % 60).padStart(2, '0')} rest
-              </span>
+              {!isPainSafe(todays.workout) && (
+                <>
+                  <span className="rounded-full border border-line bg-raised px-3 py-1 text-footnote font-medium text-ink2">
+                    {plan.warmup === 'extended' ? 'Full warm-up' : plan.warmup === 'short' ? 'Short warm-up' : 'Standard warm-up'}
+                  </span>
+                  <span className="rounded-full border border-line bg-raised px-3 py-1 text-footnote font-medium text-ink2 tnum">
+                    {Math.floor(plan.restMainSec / 60)}:{String(plan.restMainSec % 60).padStart(2, '0')} rest
+                  </span>
+                </>
+              )}
             </div>
             <p className="mt-3 text-footnote leading-relaxed text-ink2">{plan.strategyReason}</p>
             {plan.limiter ? (

@@ -150,7 +150,7 @@ export function skillWeekLines(week: WeekAhead, state: AppState, recorded?: Retu
       continue
     }
     const reason = reasonFor(skill)
-    lines.push({ skill, name, days, reason, text: `${name}: no day this week in your plan. ${reason.text}` })
+    lines.push({ skill, name, days, reason, text: `${name} has no session in the week ahead. ${reason.text}` })
   }
   return lines
 
@@ -166,7 +166,7 @@ export function skillWeekLines(week: WeekAhead, state: AppState, recorded?: Retu
       if (!at.some((place) => placesPlanned.has(place))) {
         return {
           kind: 'kit-elsewhere',
-          text: `${name} needs ${needs}, which ${listed(at)} ${at.length === 1 ? 'has' : 'have'} — and no day this week is planned there.`,
+          text: `${name} needs ${needs}. ${listed(at)} ${at.length === 1 ? 'has' : 'have'} the equipment. Your next seven days have no skill session there.`,
         }
       }
     }
@@ -174,19 +174,19 @@ export function skillWeekLines(week: WeekAhead, state: AppState, recorded?: Retu
       return { kind: 'pain', text: `The day that named it is the pain-safe session, which trains no skill — what you reported comes first.` }
     }
     if (trainingSkillDays.length === 0) {
-      return { kind: 'no-skill-days', text: 'No day this week trains a skill — they are rest days, gym days without an opener, or the week is not planned yet.' }
+      return { kind: 'no-skill-days', text: 'There are no skill sessions in the next seven days of your plan.' }
     }
     const family = skillFamily(skill)
     const sibling = family !== 'balance' && [...trained.keys()].some((other) => other !== skill && skillFamily(other) === family)
     if (sibling) {
       return {
         kind: 'rest-rule',
-        text: `Hard ${family === 'push' ? 'pushing' : 'pulling'} sessions keep your rest rule apart, and the days it allows this week go to another ${family === 'push' ? 'push' : 'pull'} skill (the app’s own rule; spacing is a coaching convention).`,
+        text: `The available days go to another ${family === 'push' ? 'pushing' : 'pulling'} skill. Your plan uses a coaching convention to space out hard sessions.`,
       }
     }
     return {
       kind: 'no-room',
-      text: `The longest skill day this week is ${longest} minutes, which has room for ${roomIn(longest)}, and the places in it go to other skills first.`,
+      text: `Your longest upcoming skill session is ${longest} minutes, which has room for ${roomIn(longest)}. Other skills have those slots.`,
     }
   }
 }

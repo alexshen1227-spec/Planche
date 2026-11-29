@@ -185,7 +185,7 @@ export function ladderStatus(stateIn: AppState, skill: SkillId, now = Number.POS
     for (let guard = 0; guard < ladder.rungs.length; guard++) {
       const rung = rungs[index]
       const next = rungs[index + 1]
-      if (!next || !session.sets.some((set) => meetsStandard(set, rung))) break
+      if (!next || !session.sets.some((set) => set.at <= now && meetsStandard(set, rung))) break
       // The standard is met, but the next rung needs a hold the road has not
       // reached: the ladder waits there, and says what for.
       if (gated(next)) {
@@ -232,7 +232,7 @@ export function ladderStatus(stateIn: AppState, skill: SkillId, now = Number.POS
   }
   for (const session of sessions) {
     for (const set of session.sets) {
-      if (set.kind !== 'reps' || (set.exerciseId !== rung.exerciseId && set.exerciseId !== goalRung.exerciseId)) continue
+      if (set.kind !== 'reps' || set.at > now || (set.exerciseId !== rung.exerciseId && set.exerciseId !== goalRung.exerciseId)) continue
       if (set.section === 'warmup' || set.section === 'cooldown' || isAssisted(set)) continue
       if (set.exerciseId === goalRung.exerciseId && set.value >= 1 && !set.repaired?.length) {
         goal.logged = true

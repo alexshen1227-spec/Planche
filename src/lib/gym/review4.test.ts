@@ -94,7 +94,8 @@ describe('1. a lighter or harder day changes the sets, not only the words', () =
     // keeps every set, and adds where the hour still has room.
     expect(sets(build('upper', 75, 1.2))).toBeGreaterThanOrEqual(sets(build('upper', 75, 1)))
     expect(sets(build('upper', 60, 1.2))).toBeGreaterThanOrEqual(sets(build('upper', 60, 1)))
-    expect(sets(build('upper', 40, 1.2))).toBeGreaterThan(sets(build('upper', 40, 1)))
+    expect(sets(build('upper', 40, 1.2))).toBeGreaterThanOrEqual(sets(build('upper', 40, 1)))
+    expect(sets(build('upper', 42, 1.2))).toBeGreaterThan(sets(build('upper', 42, 1)))
   })
 
   it('the lifts keep the same picks whatever the factor', () => {

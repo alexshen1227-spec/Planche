@@ -126,7 +126,7 @@ export function planViolations(input: GymInput, plan: GymPlan): Violation[] {
   }
   if (plan.dropped.some((d) => items.some((it) => name(it) === d))) add('dropped', `listed as left out but planned: ${plan.dropped.filter((d) => items.some((it) => name(it) === d)).join(', ')}`)
   if (new Set(plan.dropped).size !== plan.dropped.length) add('dropped', `named twice: ${plan.dropped.join(', ')}`)
-  const limit = (plan as GymPlan & { setLimit?: number }).setLimit
+  const limit = plan.setLimit
   if (limit !== undefined && setCount(plan) > limit) add('set-limit', `${setCount(plan)} sets over the limit of ${limit}`)
   if (introductory && (items.length > 4 || items.some((it) => it.sets > 2))) add('introductory', items.map((it) => `${name(it)} ×${it.sets}`).join('; '))
 
@@ -147,8 +147,12 @@ export function planViolations(input: GymInput, plan: GymPlan): Violation[] {
   }
 
   // --- The day type -------------------------------------------------------------------------------------------------
+  if (items.filter((it) => it.catchUp).length > 1) add('day-type', 'multiple cross-split catch-up exercises')
   for (const it of items) {
     const e = ex(it.exerciseId)
+    if (it.catchUp && it.sets <= 2 && it.plan.targetRpe <= 7 && e.primary.includes(it.catchUp.muscle) &&
+        input.catchUp?.due.some((d) => d.muscle === it.catchUp!.muscle && d.days === it.catchUp!.days && d.days >= 7) &&
+        !e.primary.some((m) => input.catchUp!.protected.includes(m))) continue
     if (!fitsGymFocus(focus, e)) add('day-type', `${e.name} on a ${focus} day`)
     if ((focus === 'push' || focus === 'pull') && !e.primary.every((m) => SPLIT_MUSCLES[focus].has(m))) add('day-type', `${e.name} trains ${e.primary.join(', ')} on a ${focus} day`)
     if (focus === 'pull' && [...e.primary, ...e.secondary].some((m) => m === 'chest' || m === 'chest-upper')) add('day-type', `chest on a pull day: ${e.name}`)

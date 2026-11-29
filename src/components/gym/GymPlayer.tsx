@@ -7,6 +7,7 @@ import { primeSignal, releaseSignal, signalTone } from '../../lib/audio'
 import { alternativesFor, canDoHere } from '../../lib/gym/availability'
 import { fitsGymFocus, focusFromName } from '../../lib/gym/focus'
 import { bodyweightCapacity } from '../../lib/gym/bodyweight'
+import { catchUpLine, catchUpMuscles, type OverdueMuscle } from '../../lib/gym/catchUp'
 import { partnerIndex, restAfterSet, restoreSetRest, useStraightSets } from '../../lib/gym/pairedSets'
 import { addRecommendations } from '../../lib/gym/picker'
 import { GymExerciseGuide } from './ExerciseGuide'
@@ -18,7 +19,7 @@ import { allowsUnloaded, countUnit, countWord, estimatedMaxGains, FIRST_ESTIMATE
 import type { GoalWeights, GymLocation, Rating } from '../../lib/gym/types'
 import { displayLoad, entryLoad, formatLoad, minKgFor, recordsZeroLoad, stepKgFor, takesAddedLoad, toKg, unitFor, unloadedLabel } from '../../lib/gym/units'
 import { easierDragonFlag } from '../../lib/gym/bodyweightSteps'
-import { continueGymSession, doubtedLoad, newGymSessionId } from '../../lib/gym/state'
+import { continueGymSession, doubtedLoad, maxCountFor, newGymSessionId } from '../../lib/gym/state'
 import { gymBadges, type GymBadge } from '../../lib/plan/weekly'
 import { Icon } from '../Icon'
 import { holdInert, LAYER } from '../layers'
@@ -61,17 +62,19 @@ export function draftItemFor(
   youth: boolean,
   sets: number | undefined = undefined,
   now = Date.now(),
-  day: { emphasis?: Emphasis; rpeShift?: number; factor?: number; goals?: GoalWeights } = {},
+  day: { emphasis?: Emphasis; rpeShift?: number; factor?: number; goals?: GoalWeights; catchUp?: OverdueMuscle } = {},
 ): DraftItem {
   const base = repPlanFor(exercise, day.emphasis ?? goalEmphasisFor(day.goals, exercise), youth)
   const shift = day.rpeShift ?? ((day.factor ?? 1) < 1 ? -1 : 0)
-  const plan = shift ? { ...base, targetRpe: Math.max(6, base.targetRpe + shift) } : base
+  const targetRpe = Math.max(6, base.targetRpe + shift)
+  const plan = { ...base, targetRpe: day.catchUp ? Math.min(7, targetRpe) : targetRpe }
   const suggestion = suggestLoad({ exerciseId: exercise.id, location, sessions, plan, youth, now })
   const unit = unitFor(exercise, location)
   const last = comparablePerformance(sessions, exercise.id, location.id, now)
   const load = suggestion.kg !== undefined ? entryLoad(suggestion.kg, unit) : undefined
   return {
     exerciseId: exercise.id,
+    ...(day.catchUp ? { catchUp: day.catchUp } : {}),
     plan,
     suggestion,
     restSec: restFor(exercise, plan),
@@ -261,7 +264,7 @@ export function GymPlayer({
         delete s.rpe
         delete s.originalTarget
         if (d.effortFor?.item === i && d.effortFor.set === j) delete d.effortFor
-        if (item.pairedWith) restoreSetRest(d, at, previous)
+        restoreSetRest(d, at, previous)
       } else {
         if (recordsZeroLoad(exercise) && (set.load !== undefined || unloadedOk)) {
           s.load = set.load ?? 0
@@ -295,12 +298,13 @@ export function GymPlayer({
   const swapTo = (i: number, exerciseId: string) => {
     const ex = GYM_EXERCISE_BY_ID[exerciseId]
     // A movement the athlete picks may need kit this place does not list; today's safety rails still hold.
-    if (!allowedToday(ex)) return
+    if (!allowedToday(ex) || !draft.items[i]?.sets.some((s) => !s.done && !s.warmup)) return
     update((d) => {
       const old = d.items[i]
+      const left = Math.min(old.sets.filter((s) => !s.done && !s.warmup).length, ex.dose?.sets ?? Infinity)
+      if (!left) return d
       useStraightSets(d, i, Date.now())
       const done = old.sets.filter((s) => s.done)
-      const left = Math.min(Math.max(1, old.sets.length - done.length), ex.dose?.sets ?? Infinity)
       // The swap keeps what the day gave the movement it replaces: the rep-range kind, the set count
       // and the effort (a light day's easier target stays easier).
       const carried = dayOfItem(old, youth)
@@ -308,6 +312,7 @@ export function GymPlayer({
         ...draftItemFor(ex, location, gym.sessions, youth, left, Date.now(), {
           emphasis: carried.emphasis ?? goalEmphasisFor(draft.goals ?? gym.prefs?.goals, ex),
           rpeShift: carried.rpeShift,
+          ...(old.catchUp && catchUpMuscles(ex).includes(old.catchUp.muscle) ? { catchUp: old.catchUp } : {}),
         }),
         swappedFrom: old.swappedFrom ?? old.exerciseId,
       }
@@ -362,18 +367,23 @@ export function GymPlayer({
   const inSessionKey = draft.items.filter((it) => !it.held).map((it) => it.exerciseId).join(' ')
   const inSession = useMemo(() => (inSessionKey ? inSessionKey.split(' ') : []), [inSessionKey])
   const swapId = sh?.kind === 'swap' && sh.item !== undefined ? draft.items[sh.item]?.exerciseId : undefined
+  const swapDay = split && swapId && fitsGymFocus(split, GYM_EXERCISE_BY_ID[swapId]) ? split : undefined
   const swapExclude = useMemo(() => (swapId ? [swapId] : []), [swapId])
+  const adding = sh?.kind === 'add'
+  const capacity = useMemo(() => swapId || adding ? bodyweightCapacity(state, Date.now()) : undefined, [swapId, adding, state])
   const recommendedSwaps = useMemo(() => swapId
     ? alternativesFor(swapId, location, gym.ratings, inSession, {
-      youth, capacity: bodyweightCapacity(state, Date.now()), sessions: gym.sessions, now: Date.now(),
-    }).filter((e) => fitsToday(e) && (!split || fitsGymFocus(split, e)))
+      youth, capacity, sessions: gym.sessions, now: Date.now(),
+    }).filter((e) => fitsToday(e) && (!swapDay || fitsGymFocus(swapDay, e)))
     : [],
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [swapId, location, gym.ratings, inSession, gym.sessions, youth, fitsToday, split])
-  const adding = sh?.kind === 'add'
+  [swapId, location, gym.ratings, inSession, gym.sessions, youth, capacity, fitsToday, swapDay])
+  const physique = (draft.goals ?? gym.prefs?.goals)?.physique
+  const musclePriorities = gym.prefs?.musclesPriority
   const recommendedAdds = useMemo(() => adding
-    ? addRecommendations({ location, ratings: gym.ratings, ...(split ? { day: split } : {}), inSession, sessions: gym.sessions, allowed: fitsToday, now: Date.now() })
-    : [], [adding, location, gym.ratings, split, inSession, gym.sessions, fitsToday])
+    ? addRecommendations({ location, ratings: gym.ratings, day: split, inSession, sessions: gym.sessions, capacity, youth,
+      priority: musclePriorities, physique, volumeFactor: draft.volumeFactor, allowed: fitsToday, now: Date.now() })
+    : [], [adding, location, gym.ratings, split, inSession, gym.sessions, capacity, youth, musclePriorities, physique, draft.volumeFactor, fitsToday])
 
   const availableTrial = (item: DraftItem) => {
     const suggestion = item.suggestion
@@ -604,6 +614,8 @@ export function GymPlayer({
             const easier = easierId && GYM_EXERCISE_BY_ID[easierId]
             const target = prescribedCount(item.plan, item.suggestion)
             const measure = countUnit(ex, item.plan)
+            const working = item.sets.filter((s) => !s.warmup)
+            const canSwap = working.some((s) => !s.done)
             if (item.held) return (
               <section key={`${item.exerciseId}-${i}`} className="rounded-card border border-line bg-surface p-4">
                 <h3 className="text-title3 font-semibold">{ex.name}</h3>
@@ -630,21 +642,23 @@ export function GymPlayer({
                       {rating(ex.id) === 'love' ? <span className="ml-2 text-caption font-medium text-accent-text">Favourite</span> : null}
                     </h3>
                     <p className="mt-0.5 text-footnote text-ink2">
-                      {item.sets.length} ×{' '}
+                      {working.length} ×{' '}
                       {item.suggestion?.repsToMoveUp !== undefined
                         ? `${item.suggestion.repsToMoveUp} reps to move up · ${item.plan.range[0]}–${item.plan.range[1]} is the range`
-                        : countWord(ex, target, item.plan)}{ex.unilateral && measure === 'seconds' ? ' each side' : ''}{' '}
+                        : countWord(ex, target, item.plan)}{ex.unilateral && (measure === 'seconds' || measure === 'reps') ? ' each side' : ''}{' '}
                       · stop about RPE {item.plan.targetRpe}
                       {ex.load === 'dumbbell' || ex.load === 'kettlebell' ? ` · weight per ${ex.load}` : ''}
                       {best ? ` · est. max ${formatLoad(best.kg, item.unit)}${isFirstEstimate(rec) ? ` (${FIRST_ESTIMATE_NOTE})` : ''}` : ''}
                     </p>
                     {item.suggestion?.why ? <p className="mt-1 text-caption text-ink3">{item.suggestion.why}</p> : null}
+                    {item.catchUp && !item.suggestion?.why?.includes(catchUpLine(item.catchUp)) &&
+                      <p className="mt-1 text-caption text-ink3">{catchUpLine(item.catchUp)}</p>}
                     <div className="flex flex-wrap gap-x-5">
                       <button type="button" aria-label={`How to do ${ex.name}`} onClick={() => openSheet({ kind: 'guide', item: i })}
                         className="inline-flex min-h-11 items-center gap-1.5 text-footnote font-semibold text-accent-text">
                         <Icon name="info" size={15} /> How to
                       </button>
-                      {item.sets.some((s) => !s.done) && <button type="button" aria-label={`Swap ${ex.name}`} onClick={() => openSheet({ kind: 'swap', item: i })}
+                      {canSwap && <button type="button" aria-label={`Swap ${ex.name}`} onClick={() => openSheet({ kind: 'swap', item: i })}
                         className="inline-flex min-h-11 items-center gap-1.5 text-footnote font-semibold text-accent-text">
                         <Icon name="repeat" size={15} /> Swap
                       </button>}
@@ -658,10 +672,10 @@ export function GymPlayer({
                     </div>}
                     {option && <button type="button" className="min-h-11 text-left text-footnote font-semibold text-accent-text"
                       onClick={() => setTrialFor(i)}>{option.title}</button>}
-                    {easier && gym.ratings[easier.id] !== 'avoid' && fitsToday(easier) && item.sets.some((s) => !s.done) &&
+                    {easier && gym.ratings[easier.id] !== 'avoid' && fitsToday(easier) && canSwap &&
                       <button type="button" className="min-h-11 text-left text-footnote font-semibold text-accent-text" onClick={() => swapTo(i, easier.id)}>
                         Use {easier.name.toLowerCase()} for remaining sets</button>}
-                    {item.suggestion?.chooseAlternative && item.sets.some((s) => !s.done) &&
+                    {item.suggestion?.chooseAlternative && canSwap &&
                       <button type="button" className="block min-h-11 text-left text-footnote font-semibold text-accent-text"
                         onClick={() => openSheet({ kind: 'swap', item: i })}>Choose a different lift</button>}
                     {item.swappedFrom ? (
@@ -690,7 +704,7 @@ export function GymPlayer({
                               if (d.effortFor.set === j) delete d.effortFor
                               else if (d.effortFor.set > j) d.effortFor.set--
                             }
-                            if (removed.done && item.pairedWith) restoreSetRest(d, Date.now(), previous)
+                            if (removed.done) restoreSetRest(d, Date.now(), previous)
                             return d
                           })
                         }
@@ -740,6 +754,7 @@ export function GymPlayer({
                         <Stepper
                           value={s.reps}
                           unit={measure === 'seconds' ? 'sec' : measure}
+                          maxCount={maxCountFor(ex.id)}
                           step={measure === 'seconds' ? 5 : 1}
                           label={`${ex.name}, set ${j + 1} ${measure}`}
                           onChange={(v) =>
@@ -943,7 +958,7 @@ export function GymPlayer({
               onGuide={() => setSheet({ kind: 'guide', item: sh.item })}
               onHard={() => dispatch({ type: 'GYM', op: { op: 'toggleHardHere', locationId: location.id, exerciseId: sheetExercise.id } })}
               onFavorite={(on) => dispatch({ type: 'GYM', op: { op: 'setFavorite', exerciseId: sheetExercise.id, locationId: on ? location.id : null } })}
-              onSwap={() => setSheet({ kind: 'swap', item: sh.item })}
+              onSwap={sheetItem.sets.some((s) => !s.done && !s.warmup) ? () => setSheet({ kind: 'swap', item: sh.item }) : undefined}
               onRemove={() => removeItem(sh.item!)}
             />
           ) : null}
@@ -959,7 +974,7 @@ export function GymPlayer({
                 pickLabel="Swap to this"
                 location={location}
                 ratings={gym.ratings}
-                {...(split ? { day: split } : {})}
+                day={swapDay}
                 exclude={swapExclude}
                 allowed={allowedToday}
                 recommended={recommendedSwaps}
@@ -979,7 +994,7 @@ export function GymPlayer({
               key="add"
               title="Add an exercise"
               intro={draft.items.length
-                ? 'Recommended first: movements this workout does not have yet, your favourites and lifts you know. Search to add anything else.'
+                ? 'Recommendations fill the movement gaps in this workout using your equipment and recent training.'
                 : 'Quick log: choose an exercise, log its sets, then add the next one. These sets count like any planned workout for your next loads and your weekly volume.'}
               pickLabel="Add to today"
               location={location}
@@ -1125,6 +1140,7 @@ function Stepper({
   step,
   label,
   commitOnBlur,
+  maxCount,
   onChange,
 }: {
   value: number | undefined
@@ -1133,10 +1149,12 @@ function Stepper({
   step: number
   label: string
   commitOnBlur?: boolean
+  maxCount?: number
   onChange: (v: number | undefined) => void
 }) {
   const [typed, setTyped] = useState<string | null>(null)
-  const isCount = unit === 'reps' || unit === 'sec'
+  const isCount = maxCount !== undefined
+  const overLimit = (value: number) => maxCount !== undefined ? value > maxCount : value >= 1000
   const display = value === undefined ? '' : String(value)
   const nudge = (by: number) => onChange(value === undefined ? first || step : Math.max(0, Number((value + by).toFixed(3))))
   return (
@@ -1169,7 +1187,7 @@ function Stepper({
           const raw = e.target.value
           if (!(isCount ? /^\d*$/ : /^\d*(?:[.,]\d{0,3})?$/).test(raw)) return
           const v = Number(raw.replace(',', '.'))
-          if (v >= 1000) return
+          if (overLimit(v)) return
           setTyped(raw)
           if (commitOnBlur) return
           if (!raw) onChange(undefined)
@@ -1180,7 +1198,7 @@ function Stepper({
       />
       <button
         onClick={() => nudge(step)}
-        disabled={(value ?? 0) + step >= 1000}
+        disabled={overLimit((value ?? 0) + step)}
         className="ds-press flex h-11 w-11 items-center justify-center rounded-control text-ink2 hover:bg-surface"
         aria-label={`More ${unit}, ${label}`}
       >
@@ -1209,7 +1227,7 @@ function MenuSheet({
   onGuide: () => void
   onHard: () => void
   onFavorite: (on: boolean) => void
-  onSwap: () => void
+  onSwap?: () => void
   onRemove: () => void
 }) {
   return (
@@ -1220,9 +1238,9 @@ function MenuSheet({
         <button onClick={onGuide} className="min-h-12 rounded-control border border-line text-body font-medium">
           How to do it and a video
         </button>
-        <button onClick={onSwap} className="min-h-12 rounded-control border border-line text-body font-medium">
+        {onSwap && <button onClick={onSwap} className="min-h-12 rounded-control border border-line text-body font-medium">
           Swap — machine taken or not today
-        </button>
+        </button>}
         <button onClick={onHard} aria-pressed={hardHere} className="min-h-12 rounded-control border border-line text-body font-medium">
           {hardHere ? `Marked hard to do at ${locationName} — undo` : `Hard to do at ${locationName}`}
         </button>

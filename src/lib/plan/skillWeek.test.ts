@@ -105,7 +105,7 @@ describe('a skill with no day says one reason', () => {
     expect(lever.days).toEqual([])
     expect(lever.reason?.kind).toBe('kit-elsewhere')
     expect(lever.reason?.text).toContain('Gym A')
-    expect(lever.reason?.text).toContain('no day this week is planned there')
+    expect(lever.reason?.text).toContain('next seven days have no skill session there')
   })
 
   it('kit-missing: no place has it', () => {
@@ -155,7 +155,7 @@ describe('a skill with no day says one reason', () => {
   it('a line without a day says it has none, and never promises one', () => {
     const state = athlete(['planche'], ['floor', 'parallettes'])
     const [line] = skillWeekLines(week(rest(7)), state)
-    expect(line.text).toContain('no day this week in your plan')
+    expect(line.text).toContain('no session in the week ahead')
     expect(line.text).not.toMatch(/later this week|will train|you will/i)
   })
 })

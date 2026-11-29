@@ -23,7 +23,8 @@ import { mixedSession } from './mixedSession'
 import { bridgeStatus, capacityOn } from '../lib/bridge'
 import { buildPlan, cappedBase, cappedTarget, STRATEGY_BY_ID, type CoachPlan, type PlanContext, type WarmupLevel } from '../lib/coach'
 import { median } from '../lib/signals'
-import { capacityReading, endedForNonCapacityReason, isAssisted } from '../lib/progression'
+import { capacityReading, cleanOrUnrated, comparableSupportSet, unfinishedSkillExercise } from '../lib/progression'
+import { strictPracticeBlock, recentPushups, skillPullupBlocks, type PushupEvidence } from '../lib/skillBodyweight'
 import { leadInSecondsFor, stopLatencySecondsFor } from '../lib/sessionTiming'
 import { adaptiveTarget, workingTargetSec } from '../lib/workingTarget'
 import { skillView, wholeState } from '../lib/skills'
@@ -151,7 +152,7 @@ export function observedCapacity(state: AppState, stepId: StepId): number | unde
  * different exercise with its own records, never the same one at a lower
  * number dressed up as progress.
  */
-function regressionFor(exerciseId: string, state: AppState, now: number): string | undefined {
+function regressionFor(exerciseId: string, state: AppState, now: number, strictPushups?: PushupEvidence): string | undefined {
   switch (exerciseId) {
     case 'pushup':
       return 'knee-pushup'
@@ -159,13 +160,11 @@ function regressionFor(exerciseId: string, state: AppState, now: number): string
       // Someone with a solid set of push-ups regresses to push-ups; someone
       // without one regresses further — read from what they log, once they
       // do, so knee push-ups lead on to push-ups.
-      const pushups = accessoryCapacity(state, 'pushup', now)
-      return pushups !== undefined && pushups.value >= 5 ? 'pushup' : 'knee-pushup'
+      const pushups = accessoryCapacity(state, 'pushup', now, strictPushups)
+      return pushups && pushups.value >= (pushups.source === 'strict' ? 1 : 5) ? 'pushup' : 'knee-pushup'
     }
     case 'hollow-hold':
       return 'tuck-hollow-hold'
-    case 'pullup':
-      return 'negative-pullup'
     case 'hanging-leg-raise':
       return 'hanging-knee-raise'
     default:
@@ -208,6 +207,9 @@ const ACCESSORY_CEILING: Record<string, number> = {
   'dead-hang': 45,
   'scap-pull': 12,
   pullup: 12,
+  'partial-pull-up': 4,
+  'band-assisted-pull-up': 8,
+  'foot-assisted-ring-pull-up': 8,
   'negative-pullup': 8,
   'tuck-fl-row': 8,
   'adv-tuck-fl-row': 6,
@@ -265,8 +267,8 @@ export const LIGHT_DOSE_SHARE = 0.7
 export function lightDose(block: Block): Block {
   const target =
     block.target.kind === 'reps'
-      ? reps(Math.max(2, Math.round(block.target.reps * LIGHT_DOSE_SHARE)))
-      : hold(Math.max(3, Math.round(block.target.sec * LIGHT_DOSE_SHARE)))
+      ? reps(Math.min(block.target.reps, Math.max(2, Math.round(block.target.reps * LIGHT_DOSE_SHARE))))
+      : hold(Math.min(block.target.sec, Math.max(3, Math.round(block.target.sec * LIGHT_DOSE_SHARE))))
   return { ...block, target }
 }
 
@@ -300,13 +302,9 @@ export function accessoryProgression(
       (x) =>
         x.exerciseId === exerciseId &&
         x.kind === kind &&
-        x.section !== 'warmup' &&
-        x.section !== 'cooldown' &&
-        x.value > 0 &&
+        (x.value > 0 || x.kind === 'reps' && x.value === 0) &&
         x.target > 0 &&
-        !x.light &&
-        !isAssisted(x) &&
-        !endedForNonCapacityReason(x),
+        comparableSupportSet(x, now),
     )
     if (!sets.length) continue
     const lastTarget = Math.max(...sets.map((x) => x.target))
@@ -314,8 +312,9 @@ export function accessoryProgression(
     const tolerance = kind === 'reps' ? 0 : Math.max(0.5, lastTarget * 0.05)
     // A hold stopped at its target call reached it, even when the stop
     // allowance logs it a little under.
-    const hits = sets.filter((x) => capacityReading(x) >= x.target - tolerance).length
+    const hits = sets.filter((x) => cleanOrUnrated(x) && capacityReading(x) >= x.target - tolerance).length
     if (hits === sets.length) {
+      if (unfinishedSkillExercise(s, exerciseId)) return { target: Math.min(ceiling, lastTarget), change: 'repeat', lastTarget }
       const next = lastTarget + (kind === 'reps' ? 1 : Math.max(1, Math.round(lastTarget * 0.1)))
       return next <= ceiling
         ? { target: next, change: 'up', lastTarget }
@@ -324,7 +323,7 @@ export function accessoryProgression(
     if (hits * 2 >= sets.length) return { target: Math.min(ceiling, lastTarget), change: 'repeat', lastTarget }
     const achieved = median(sets.map((x) => x.value)) ?? lastTarget
     return {
-      target: Math.min(ceiling, Math.max(1, kind === 'reps' ? Math.floor(achieved) : Math.round(achieved))),
+      target: Math.min(ceiling, Math.max(1, lastTarget - 1), Math.max(1, kind === 'reps' ? Math.floor(achieved) : Math.round(achieved))),
       change: 'down',
       lastTarget,
     }
@@ -337,7 +336,8 @@ function recentBest(state: AppState, exerciseId: string, now: number): number | 
   const bests = [...state.sessions]
     .filter((s) => s.startedAt <= now && now - s.startedAt <= 42 * DAY)
     .sort((a, b) => a.startedAt - b.startedAt)
-    .map((s) => s.sets.reduce((b, set) => (set.exerciseId === exerciseId && set.value > b ? set.value : b), 0))
+    .map((s) => s.sets.reduce((b, set) => (set.exerciseId === exerciseId && comparableSupportSet(set, now) &&
+      cleanOrUnrated(set) && set.value > b ? set.value : b), 0))
     .filter((v) => v > 0)
     .slice(-3)
   return median(bests) ?? undefined
@@ -357,16 +357,13 @@ const READ_FROM_EASIER: Record<string, { from: string; divisor: number }> = {
   pppu: { from: 'pushup', divisor: 3 },
   'pike-pushup': { from: 'pushup', divisor: 2 },
   'hollow-hold': { from: 'tuck-hollow-hold', divisor: 2 },
-  // Slow lowerings read cautiously upward: five controlled negatives is the
-  // usual coaching mark for a first pull-up, so a third of the count.
-  pullup: { from: 'negative-pullup', divisor: 3 },
   'hanging-leg-raise': { from: 'hanging-knee-raise', divisor: 2 },
 }
 
 interface AccessoryCapacity {
   value: number
   /** Its own log, the setup answers, or the easier version's log (`from`). */
-  source: 'log' | 'placement' | 'easier'
+  source: 'log' | 'strict' | 'placement' | 'easier'
   from?: string
 }
 
@@ -376,11 +373,18 @@ interface AccessoryCapacity {
  * placement answers did, then those answers. Undefined means unknown — and
  * unknown leaves the default dose alone rather than guessing either way.
  */
-function accessoryCapacity(state: AppState, exerciseId: string, now: number): AccessoryCapacity | undefined {
+function accessoryCapacity(state: AppState, exerciseId: string, now: number, strictPushups?: PushupEvidence): AccessoryCapacity | undefined {
+  const starter = strictPushups?.source === 'starter'
+  const strictBest = strictPushups && (!starter || exerciseId === 'pushup' || exerciseId === 'pppu')
+    ? Math.max(0, ...strictPushups.reps) : undefined
+  if (exerciseId === 'pushup' && strictBest !== undefined) return { value: strictBest, source: 'strict' }
   const logged = recentBest(state, exerciseId, now)
   if (logged !== undefined) return { value: logged, source: 'log' }
   const placement = placementCapacity(state, exerciseId)
   const easier = READ_FROM_EASIER[exerciseId]
+  if (easier?.from === 'pushup' && strictBest !== undefined) {
+    return { value: Math.floor(strictBest / easier.divisor), source: 'strict', from: 'pushup' }
+  }
   const easierBest = easier ? recentBest(state, easier.from, now) : undefined
   if (easier && easierBest !== undefined) {
     const value = Math.floor(easierBest / easier.divisor)
@@ -405,8 +409,6 @@ function placementCapacity(state: AppState, exerciseId: string): AccessoryCapaci
       return fromPlacement(pushups === undefined ? undefined : Math.floor(pushups / 2))
     case 'hollow-hold':
       return fromPlacement(a.hollow)
-    case 'pullup':
-      return fromPlacement(a.pullups)
     case 'hanging-leg-raise':
       // Straight-leg raises are far harder than a pull-up count suggests; a
       // third of it is a deliberately cautious read, like the push-up's.
@@ -421,7 +423,6 @@ const PLACEMENT_BAND: Record<string, (v: number) => string> = {
   pppu: () => 'push-up count',
   'pike-pushup': () => 'push-up count',
   'hollow-hold': (v) => (v < 15 ? 'a hollow hold under 15s' : `a hollow hold of about ${v}s`),
-  pullup: (v) => (v < 1 ? 'no pull-ups yet' : `about ${v} pull-ups`),
   'hanging-leg-raise': () => 'pull-up count',
 }
 
@@ -437,14 +438,19 @@ export function capacityAdjustBlocks(
   state: AppState,
   blocks: Block[],
   now = Date.now(),
+  options: { mainStrength?: boolean; allowFirstRep?: boolean } = {},
 ): { blocks: Block[]; notes: string[]; about: string[] } {
   const notes: string[] = []
   /** The exercise each note describes, so a note can leave with its block. */
   const about: string[] = []
-  const adjustable = (b: Block) => b.section === 'strength' || b.section === 'core'
+  const adjustable = (b: Block) => b.section === 'strength' || b.section === 'core' || (options.mainStrength && b.section === 'main')
+  const strictPushups = blocks.some((b) => adjustable(b) && ['pppu', 'pike-pushup', 'pushup'].includes(b.exerciseId))
+    ? recentPushups(state, now) : undefined
   const basisFor = (exerciseId: string, capacity: AccessoryCapacity) =>
     capacity.source === 'log'
       ? 'your recent sessions'
+      : capacity.source === 'strict' ? strictPushups?.source === 'starter' ? 'a starting dose while you establish your push-ups'
+        : `your last strict push-up sets${strictPushups?.source === 'gym' ? ' in the gym' : ''}`
       : capacity.source === 'easier'
         ? `your recent ${EXERCISE_BY_ID[capacity.from!]?.name.toLowerCase() ?? 'easier'} sets`
         : `your setup answer (${PLACEMENT_BAND[exerciseId]?.(capacity.value) ?? 'what you reported'})`
@@ -453,32 +459,44 @@ export function capacityAdjustBlocks(
   //    of reach. Only an estimate does this — the setup answers, or the easier
   //    version's log read upward. The movement's own log is real performance,
   //    and sizing the dose (step 3) is the right response to it.
-  const swapped: Block[] = blocks.map((block) => {
-    if (!adjustable(block)) return block
-    const capacity = accessoryCapacity(state, block.exerciseId, now)
-    if (!capacity || capacity.source === 'log') return block
-    const regression = regressionFor(block.exerciseId, state, now)
+  const withPullups = blocks.flatMap((b) => {
+    if (!adjustable(b) || b.exerciseId !== 'pullup') return [b]
+    const last = accessoryProgression(state, 'pullup', 'reps', now)
+    return skillPullupBlocks(state, b, now, options.allowFirstRep === true, last?.target)
+  })
+  const swapped: Block[] = withPullups.map((block) => {
+    if (!adjustable(block) || block.exerciseId === 'pullup') return block
+    const capacity = accessoryCapacity(state, block.exerciseId, now, strictPushups)
+    if (!capacity || capacity.source === 'log' || (capacity.source === 'strict' && !capacity.from && capacity.value > 0)) return block
+    const regression = regressionFor(block.exerciseId, state, now, strictPushups)
     const bar = block.target.kind === 'reps' ? Math.min(5, block.target.reps) : Math.min(10, block.target.sec / 2)
     const tooHard = capacity.value < bar
     if (!tooHard || !regression || !EXERCISE_BY_ID[regression]) return block
     const reg = EXERCISE_BY_ID[regression]
     const basis = basisFor(block.exerciseId, capacity)
-    notes.push(`${EXERCISE_BY_ID[block.exerciseId].name} swapped for ${reg.name.toLowerCase()}, from ${basis}.`)
-    about.push(regression)
+    const starting = strictPushups?.source === 'starter' && capacity.source === 'strict' && regression === 'knee-pushup'
+    const startLine = 'Start with knee push-ups to find a set you can repeat with control.'
+    const swap = starting ? startLine : `${EXERCISE_BY_ID[block.exerciseId].name} swapped for ${reg.name.toLowerCase()}, from ${basis}.`
+    if (!notes.includes(swap)) {
+      notes.push(swap)
+      about.push(regression)
+    }
     // Say where the way back up is: the swap ends by itself once the easier
     // version's log reads past the bar.
     const read = READ_FROM_EASIER[block.exerciseId]
-    const moveUp =
-      read?.from === regression
+    const moveUp = regression === 'knee-pushup' && capacity.source === 'strict'
+      ? ' Two sets of ten controlled knee push-ups on two separate days can bring a single floor push-up back into the plan.'
+      : read?.from === regression
         ? ` It moves back up on its own once your ${reg.name.toLowerCase()} sets reach about ${Math.ceil(bar * read.divisor)}${
             reg.type === 'hold' ? 's' : ' reps'
           }.`
         : ' It moves up a step on its own as these sets grow.'
     return {
       ...block,
+      ...(starting ? { sets: Math.min(2, block.sets) } : {}),
       exerciseId: regression,
       target: reg.type === 'hold' ? hold(Math.min(10, block.target.kind === 'hold' ? block.target.sec : 10)) : reps(5),
-      note: `${reg.name} instead of ${EXERCISE_BY_ID[block.exerciseId].name.toLowerCase()}, from ${basis}.${moveUp}`,
+      note: starting ? startLine + moveUp : `${reg.name} instead of ${EXERCISE_BY_ID[block.exerciseId].name.toLowerCase()}, from ${basis}.${moveUp}`,
     }
   })
 
@@ -500,7 +518,9 @@ export function capacityAdjustBlocks(
   //    (double progression, below); without one, the placement answers may
   //    only lower the default.
   const out = merged.map((block) => {
-    if (!adjustable(block)) return block
+    if (!adjustable(block) || block.exerciseId === 'pullup') return block
+    if (block.exerciseId === 'pushup' && strictPushups && strictPushups.source !== 'starter' && strictPushups.reps.some((count) => count > 0))
+      return strictPracticeBlock(block, strictPushups, strictPushups.source)
     if (block.role !== 'backoff') {
       const kind = block.target.kind
       const progression = accessoryProgression(state, block.exerciseId, kind, now)
@@ -522,7 +542,7 @@ export function capacityAdjustBlocks(
         }
       }
     }
-    const capacity = accessoryCapacity(state, block.exerciseId, now)
+    const capacity = accessoryCapacity(state, block.exerciseId, now, strictPushups)
     if (!capacity || capacity.source === 'log') return block
     const basis = basisFor(block.exerciseId, capacity)
     if (block.target.kind === 'reps') {
@@ -538,6 +558,13 @@ export function capacityAdjustBlocks(
     about.push(block.exerciseId)
     return { ...block, target: hold(dose), note: block.note ?? `Sized from ${basis}.` }
   })
+  const knee = options.allowFirstRep && strictPushups?.retry ? out.findIndex((b) => b.exerciseId === 'knee-pushup' && adjustable(b) && !b.light) : -1
+  if (knee >= 0) {
+    const easier = out[knee]
+    const trial = { ...easier, exerciseId: 'pushup', sets: 1, target: reps(1),
+      note: 'You completed your easier push-ups on two days. Try one floor push-up with your body in a straight line. If it stalls, log zero and return to knee push-ups.' }
+    out.splice(knee, 1, trial, ...(easier.sets > 1 ? [{ ...easier, sets: easier.sets - 1 }] : []))
+  }
   return { blocks: out, notes, about }
 }
 
@@ -547,6 +574,7 @@ export function capacityAdjustBlocks(
  * here ever suggests an improvised support.
  */
 const EQUIPMENT_SUBSTITUTES: Record<string, { id: string; repsFactor: number }[]> = {
+  'inverted-row': [{ id: 'band-seated-row', repsFactor: 1 }],
   dip: [
     { id: 'pushup', repsFactor: 1.5 },
     { id: 'pppu', repsFactor: 0.75 },
@@ -972,6 +1000,7 @@ export function restrictTemplate(workout: Workout, plan: CoachPlan): Workout {
       ...block,
       sets: Math.max(1, Math.round(block.sets * volume)),
       target,
+      light: true,
       restSec: reduced && loaded ? Math.max(block.restSec, 90) : block.restSec,
     }
   })
@@ -1146,6 +1175,8 @@ export interface SessionBuildOptions {
    * rather than as a shortened day.
    */
   part?: boolean
+  /** Another skill already has the challenge in a combined session. */
+  reserveChallenge?: boolean
   deferPressing?: boolean
   deferPulling?: boolean
   /**
@@ -1726,7 +1757,9 @@ export function todaysSession(
   // Kit first (so a substitute is sized like everything else), then capacity,
   // then a light day's share of the dose that capacity chose.
   const kit = resolveEquipment(blocks, equipment)
-  const sized = capacityAdjustBlocks(state, kit.blocks, now)
+  const sized = capacityAdjustBlocks(state, kit.blocks, now, {
+    allowFirstRep: !easyDay && !attemptQueued && !bridging && !options.reserveChallenge && plan.challengeAllowed,
+  })
   const lightened = sized.blocks.map((b) => (b.light ? lightDose(b) : b))
   if (lightened.some((b) => b.light)) {
     adjustments.push(
@@ -2020,7 +2053,7 @@ export const TEMPLATES: Workout[] = [
       { exerciseId: 'dead-hang', sets: 1, target: hold(20), restSec: 30, section: 'warmup' },
       { exerciseId: 'scap-pull', sets: 3, target: reps(8), restSec: 60, section: 'main' },
       { exerciseId: 'pullup', sets: 4, target: reps(5), restSec: 150, section: 'main' },
-      { exerciseId: 'negative-pullup', sets: 2, target: reps(3), restSec: 120, section: 'strength' },
+      { exerciseId: 'inverted-row', sets: 2, target: reps(8), restSec: 90, section: 'strength' },
       { exerciseId: 'hanging-knee-raise', sets: 3, target: reps(8), restSec: 75, section: 'core' },
       { exerciseId: 'lat-stretch', sets: 1, target: hold(30), restSec: 10, section: 'cooldown' },
     ],
@@ -2357,7 +2390,8 @@ export function finalizeFromPlan(
     for (const entry of lineup) {
       plans[entry.skill] ??= buildPlan(skillView(whole, entry.skill), now, freshCheckIn, context)
     }
-    return mixedSession(whole, lineup, plans, (view, p, minutes) => todaysSession(view, p, minutes, { part: true, now }), request.minutes)
+    const reserveChallenge = Object.values(plans).some((p) => p.challengeAllowed && (p.queueUnlockAttempt || p.queueRetest))
+    return mixedSession(whole, lineup, plans, (view, p, minutes) => todaysSession(view, p, minutes, { part: true, reserveChallenge, now }), request.minutes)
   }
   const adjustments: string[] = []
   let workout: Workout
@@ -2387,20 +2421,18 @@ export function finalizeFromPlan(
     if (!chosen) {
       workout = coachSession()
     } else {
-      const restricted = restrictTemplate(chosen, plan)
-      if (restricted.id === 'pain-safe-recovery' || restricted.id.startsWith('pain-safe-recovery-')) {
-        workout = restricted
-      } else {
-        const kit = resolveEquipment(restricted.blocks, state.profile.equipment)
-        const sized = capacityAdjustBlocks(state, kit.blocks, now)
-        const blocks = withSides(sized.blocks.map((b) => ({ ...b })))
-        adjustments.push(...kit.notes, ...sized.notes)
-        workout = {
-          ...restricted,
-          blocks,
-          minutes: estimateMinutes(blocks, state.settings.stopLatencySec, state.settings.phoneWithinReach),
-        }
-      }
+      const kit = resolveEquipment(chosen.blocks, state.profile.equipment)
+      const sized = capacityAdjustBlocks(state, kit.blocks, now, {
+        mainStrength: ['push-strength', 'pull-strength', 'core-compression'].includes(chosen.id),
+        allowFirstRep: plan.challengeAllowed,
+      })
+      // Apply readiness to the athlete's actual dose. Reading history after
+      // the reduction could restore the full target on a sore or tired day.
+      const restricted = restrictTemplate({ ...chosen, blocks: sized.blocks }, plan)
+      const blocks = withSides(restricted.blocks)
+      adjustments.push(...kit.notes)
+      if (restricted.id === chosen.id) adjustments.push(...sized.notes)
+      workout = { ...restricted, blocks, minutes: estimateMinutes(blocks, state.settings.stopLatencySec, state.settings.phoneWithinReach) }
     }
   } else if (request.source === 'micro') {
     const blocked = microBlockedReason(original, plan, now, request)

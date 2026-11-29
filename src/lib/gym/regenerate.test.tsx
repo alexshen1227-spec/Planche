@@ -80,6 +80,26 @@ it('leaves a workout with a logged set exactly as it was, even when its plan is 
   expect(storedHistory()).toEqual(history)
 })
 
+it('keeps logged work when discard is cancelled or another tab has since saved a set', () => {
+  const { old } = setUp(0)
+  old.items[0].sets[0].done = true
+  saveDraft(old)
+  render(<StoreProvider><Train startWorkout={vi.fn()} /></StoreProvider>)
+  const review = () => fireEvent.click(screen.getByRole('button', { name: 'Discard the open Pull session' }))
+  review()
+  fireEvent.click(screen.getByRole('button', { name: 'Keep workout' }))
+  expect(loadDraft()?.items[0].sets[0].done).toBe(true)
+  review()
+  const changed = loadDraft()!
+  changed.items[0].sets[1].done = true
+  saveDraft(changed)
+  fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }))
+  expect(loadDraft()?.items[0].sets.filter((s) => s.done)).toHaveLength(2)
+  review()
+  fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }))
+  expect(loadDraft()).toBeNull()
+})
+
 it('starts a quick log with the exercise list open', () => {
   setUp(0)
   render(<StoreProvider><Train startWorkout={vi.fn()} /></StoreProvider>)
@@ -90,6 +110,20 @@ it('starts a quick log with the exercise list open', () => {
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search exercises' }), { target: { value: 'lat pullback' } })
   fireEvent.click(screen.getByRole('button', { name: /^Dumbbell lat pullback/ }))
   expect(loadDraft()!.items.map((it) => it.exerciseId)).toEqual(['db-lat-pullback'])
+})
+
+it('shows an unavailable floor-only Pull on Today and stops a stale shortcut from opening an empty player', () => {
+  const { place } = setUp(0)
+  const athlete = JSON.parse(localStorage.getItem('planchelab.v1')!)
+  athlete.gym.locations.find((p: { id: string }) => p.id === place.id).equipment = ['floor']
+  localStorage.setItem('planchelab.v1', JSON.stringify(athlete))
+  render(<StoreProvider><Train startWorkout={vi.fn()} entryPreset={{ focus: 'pull', minutes: 28, placeId: place.id,
+    avoidJoints: [], musclesOff: [], volumeFactor: 1 }} /></StoreProvider>)
+  expect(screen.getByText(/No Pull exercises fit at/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Start' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /nothing hurts.*start/i }))
+  expect(screen.queryByRole('dialog', { name: 'Gym session' })).toBeNull()
+  expect(loadDraft()).toBeNull()
 })
 
 /**

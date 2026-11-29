@@ -1,6 +1,9 @@
 import type { Exercise, StepDef } from '../../types'
 import type { SkillDef } from './types'
 
+/** Skill-side IDs for the working variations that prepare a first strict pull-up. */
+export const SKILL_PULLUP_PREPARATION = ['negative-pullup', 'partial-pull-up', 'band-assisted-pull-up', 'foot-assisted-ring-pull-up'] as const
+
 /**
  * The front lever road.
  *
@@ -405,13 +408,59 @@ const exercises: Exercise[] = [
     blurb:
       'Start at the top of a pull-up and lower slowly. The same pattern at a load more people can repeat — a step toward pull-ups, with its own record.',
     howTo: [
-      'Jump or step up so the chin is over the bar.',
+      'Start with your chin over the bar using a low set of rings, a bar you can reach from standing, or a stable exercise step. If that setup is unavailable, choose partial pull-ups from a hang.',
       'Lower as slowly as you can, about three to five seconds, to straight arms.',
       'Step back up and repeat.',
     ],
     cues: ['Slow all the way down', 'Finish at straight arms'],
     mistakes: ['Dropping the last half', 'Skipping the straight-arm finish'],
     muscles: ['Lats', 'Biceps', 'Grip'],
+  },
+  {
+    id: 'partial-pull-up', name: 'Partial Pull-Up', category: 'pull', type: 'reps', difficulty: 1,
+    equipment: ['Pull-up bar or rings'], requires: ['pullup-bar'],
+    blurb: 'Practice the upward part of a pull-up through the range you can control. Partials have their own rep count.',
+    howTo: ['Begin with straight arms and a steady, comfortable hang.',
+      'Draw your elbows toward your sides. Pull as high as you can smoothly and lower to straight arms.',
+      'Aim for the same height on each rep. As they get easier, bring your eyes closer to bar height.'],
+    cues: ['Let your elbows bend', 'Stay still between reps', 'Log zero if you cannot lift with bent arms yet'],
+    mistakes: ['Kicking to start a rep', 'Counting a shoulder shrug as a bent-arm pull'], muscles: ['Lats', 'Biceps', 'Grip'],
+  },
+  {
+    id: 'band-assisted-pull-up', name: 'Band-Assisted Pull-Up', category: 'pull', type: 'reps', difficulty: 1,
+    equipment: ['Resistance band', 'Pull-up bar'], requires: ['band', 'pullup-bar'],
+    blurb: 'Practise a full pull-up with a band helping through the bottom of the rep.',
+    howTo: ['Secure an intact loop band to a fixed pull-up bar. Use a stable step if needed to enter and exit the band.',
+      'Place one knee into the loop and begin with straight arms. Use enough help to pull smoothly until your chin clears the bar.',
+      'Lower under control. Hold the band as you step out so it cannot snap back.'],
+    cues: ['Keep the same band and setup when comparing sets', 'Keep your ribs down and legs quiet'],
+    mistakes: ['Swinging to reach the bar', 'Letting the band spring back'], muscles: ['Lats', 'Biceps', 'Grip'],
+  },
+  {
+    id: 'foot-assisted-ring-pull-up', name: 'Foot-Assisted Ring Pull-Up', category: 'pull', type: 'reps', difficulty: 1,
+    equipment: ['Rings'], requires: ['rings'],
+    blurb: 'Pull vertically on low rings with your feet planted. Your legs supply as much help as each rep needs.',
+    howTo: ['Set the rings so you can sit or crouch under them with feet flat and arms reaching overhead.',
+      'Keep your chest under the rings and draw your elbows toward your ribs. Press lightly through your feet throughout.',
+      'Return slowly to straight arms. Keep ring height and foot position consistent.'],
+    cues: ['Pull straight up', 'Use enough leg help to keep moving smoothly'],
+    mistakes: ['Leaning back into a row', 'Jumping off the floor'], muscles: ['Lats', 'Biceps', 'Grip'],
+  },
+  {
+    id: 'inverted-row', name: 'Ring Row', category: 'pull', type: 'reps', difficulty: 1,
+    equipment: ['Rings'], requires: ['rings'], blurb: 'A horizontal pull. Stand more upright to make it easier, or walk the feet forward to make it harder.',
+    howTo: ['Set the rings around waist height and lean back with arms straight and feet planted.',
+      'Hold a straight line through your hips and pull your lower ribs toward the handles.', 'Lower until your arms are straight again.'],
+    cues: ['Keep your ribs and pelvis together', 'Record ring height and foot position for repeatable sets'],
+    mistakes: ['Lifting the hips to finish the rep', 'Shrugging at the top'], muscles: ['Upper back', 'Lats', 'Biceps'],
+  },
+  {
+    id: 'band-seated-row', name: 'Seated Band Row', category: 'pull', type: 'reps', difficulty: 1,
+    equipment: ['Resistance band'], requires: ['band'], blurb: 'A horizontal row using a long band and your own feet as the anchor.',
+    howTo: ['Sit upright with knees slightly bent. Place the middle of an intact long band around both midfeet.',
+      'Keep your feet flexed and draw the ends of the band toward your lower ribs.', 'Return slowly to straight arms with your torso still.'],
+    cues: ['Keep the band away from your toes', 'Compare sets using the same band and grip'],
+    mistakes: ['Leaning back to finish', 'Allowing the band to slide toward the toes'], muscles: ['Upper back', 'Lats', 'Biceps'],
   },
   {
     id: 'tuck-fl-row',
@@ -623,6 +672,7 @@ export const FRONT_LEVER: SkillDef = {
     steps: {
       'fl-hang': {
         twin: { exerciseId: 'pullup', sets: 3, amount: 5, rest: 'accessory', note: 'Full range, no swing. The pulling strength the lever is built on.' },
+        strength: { exerciseId: 'inverted-row', sets: 2, amount: 8, rest: 'accessory' },
         support: {
           exerciseId: 'scap-pull',
           sets: 3,
@@ -637,6 +687,7 @@ export const FRONT_LEVER: SkillDef = {
       },
       'fl-tuck': {
         twin: { exerciseId: 'pullup', sets: 3, amount: 6, rest: 'accessory', note: 'Bent-arm pulling strength behind the lever: full range, no swing.' },
+        strength: { exerciseId: 'inverted-row', sets: 2, amount: 8, rest: 'accessory' },
         support: {
           exerciseId: 'fl-negative',
           sets: 3,

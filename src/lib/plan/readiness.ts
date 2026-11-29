@@ -141,11 +141,11 @@ export function dayReadiness(state: AppState, at: number, ctx: ReadinessContext)
             : ctx.inSeason
               ? 'in season the sport comes first'
               : null
-    if (blocker) return withEffort({ level: 'normal', reason: `Your sets have been feeling easier than asked, but ${blocker}: a normal day, not a push.` })
+    if (blocker) return withEffort({ level: 'normal', reason: `Your sets have been feeling easier than asked. Since ${blocker}, today keeps its usual volume.` })
     const by = effort!.vsAsked !== undefined && effort!.vsAsked <= -1 ? `about ${one(-effort!.vsAsked)} RPE under what was asked` : `easier than before (RPE ${effort!.recent}, from ${effort!.before})`
     return withEffort({
       level: 'push',
-      reason: `Your rated sets have come in ${by}, with nothing hard yesterday and no pain reported: a push day — one more set on each lift, same weights. A coaching convention, not a test.`,
+      reason: `Your rated sets have come in ${by}. With nothing hard yesterday and no pain reported, the plan can add sets where time and recovery allow.`,
     })
   }
   if (!effort) {

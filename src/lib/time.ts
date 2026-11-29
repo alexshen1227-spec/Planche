@@ -5,6 +5,12 @@
  */
 export const CLOCK_SKEW_MS = 10 * 60_000
 
+/** Difference between local calendar dates, including across a daylight-saving change. */
+export function calendarDaysBetween(from: number, to: number): number {
+  const a = new Date(from), b = new Date(to)
+  return (Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / 86_400_000
+}
+
 export function fmtHold(sec: number): string {
   const v = Math.round(sec * 10) / 10
   return `${Number.isInteger(v) ? v : v.toFixed(1)}s`

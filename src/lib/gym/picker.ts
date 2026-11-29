@@ -1,7 +1,9 @@
-import { GYM_EXERCISES, type GymExercise, type LocationEquipment } from '../../data/gym/exercises'
-import { canDoHere, RATING_ORDER, searchExercises } from './availability'
+import { GYM_EXERCISE_BY_ID, GYM_EXERCISES, type GymExercise, type LocationEquipment } from '../../data/gym/exercises'
+import type { Muscle, Pattern } from '../../data/gym/catalog'
+import { availableAt, canDoHere, preferenceRank, RATING_ORDER, searchExercises } from './availability'
+import { readyForBodyweight, type BodyweightCapacity } from './bodyweight'
 import { exerciseWords } from '../exerciseSearch'
-import { fitsGymFocus, type GymFocus } from './focus'
+import { fitsGymFocus, isLongHeadExtension, longHeadWorkDue, splitCoverage, type GymFocus } from './focus'
 import type { GymLocation, GymSession, Rating } from './types'
 
 /**
@@ -34,6 +36,8 @@ export interface PickerInput {
 }
 
 export const RECOMMENDED_COUNT = 8
+const compoundSlots = new Set<Pattern>(['vertical-pull', 'horizontal-pull', 'squat', 'lunge', 'hinge', 'horizontal-press', 'incline-press', 'vertical-press', 'dip'])
+const directTriceps = (ex: GymExercise) => ex.pattern === 'triceps' && !ex.compound
 
 /** The equipment groups a movement needs that this place does not list (the floor is everywhere). */
 export function missingKit(exercise: Pick<GymExercise, 'needs'>, location: Pick<GymLocation, 'equipment'>): LocationEquipment[][] {
@@ -75,22 +79,55 @@ export function addRecommendations(input: {
   day?: GymFocus
   inSession: readonly string[]
   sessions: readonly GymSession[]
+  capacity?: BodyweightCapacity
+  youth?: boolean
+  priority?: readonly Muscle[]
+  physique?: number
+  volumeFactor?: number
   allowed: (e: GymExercise) => boolean
   now: number
 }): GymExercise[] {
   const { location, ratings, day, inSession, sessions, allowed, now } = input
-  const patterns = new Set(inSession.map((id) => GYM_EXERCISES.find((e) => e.id === id)?.pattern))
+  const current = inSession.map((id) => GYM_EXERCISE_BY_ID[id]).filter(Boolean)
+  const patterns = new Set(current.map((e) => e.pattern))
+  const families = new Set(current.map((e) => e.ladder?.id ?? e.variantOf ?? e.id))
   const recent = new Map<string, number>()
   for (const s of sessions) {
     if (s.startedAt >= now || s.startedAt < now - 60 * 86_400_000) continue
     for (const log of s.exercises) if (log.sets.some((set) => !set.warmup && set.reps > 0)) recent.set(log.exerciseId, (recent.get(log.exerciseId) ?? 0) + 1)
   }
-  return GYM_EXERCISES
-    .filter((e) => !inSession.includes(e.id) && ratings[e.id] !== 'avoid' && canDoHere(e.id, location) && allowed(e) &&
-      (!day || day === 'full' || fitsGymFocus(day, e)))
+  const ranked = availableAt(location)
+    .filter((e) => !families.has(e.ladder?.id ?? e.variantOf ?? e.id) && ratings[e.id] !== 'avoid' && allowed(e) &&
+      readyForBodyweight(e.id, input.capacity) && (!day || fitsGymFocus(day, e)) &&
+      !(e.technical && (input.youth || input.capacity?.introductory) && !recent.has(e.id) && ratings[e.id] !== 'love'))
     .map((e, order) => ({ e, order,
-      score: ratingRank(ratings, e.id) * 2 - Math.min(3, recent.get(e.id) ?? 0) * 0.5 + (patterns.has(e.pattern) ? 1.5 : 0) + (e.technical ? 1 : 0) }))
+      score: preferenceRank(e.id, ratings, location) * 2 - Math.min(3, recent.get(e.id) ?? 0) * 0.5 + (patterns.has(e.pattern) ? 1.5 : 0) + (e.technical ? 1 : 0) }))
     .sort((a, b) => a.score - b.score || a.order - b.order)
-    .slice(0, RECOMMENDED_COUNT)
     .map(({ e }) => e)
+  const armPriority = input.priority?.some((m) => m === 'triceps' || m === 'triceps-long')
+  const pressingDay = day === 'push' || day === 'upper' || day === 'full' ||
+    (!day && (!current.length || current.some((e) => e.compound && e.primary.concat(e.secondary).includes('triceps'))))
+  let armPick: GymExercise | undefined
+  if (pressingDay && (input.volumeFactor ?? 1) >= 1 && (armPriority || (input.physique ?? 3) > 0) && !current.some(directTriceps)) {
+    const direct = ranked.filter((e) => directTriceps(e) && ratings[e.id] !== 'dislike' && !location.hardHere?.includes(e.id))
+    if (longHeadWorkDue(sessions, now) || input.priority?.includes('triceps-long')) armPick = direct.find(isLongHeadExtension)
+    else if (armPriority) armPick = direct.find((e) => !isLongHeadExtension(e))
+    if (!armPick && armPriority) armPick = direct[0]
+  }
+  // Offer one attainable lift for each job the day still needs before listing
+  // more variations. A scapular drill alone doesn't fill a vertical pull slot.
+  const hasDirectOption = current.some(directTriceps) || ranked.some(directTriceps)
+  const first = new Set<GymExercise>()
+  for (const group of splitCoverage(day ?? 'full')) {
+    // The first accessory follows the squat, press, pull and hinge slots the split calls for.
+    if (armPick && !group.some((pattern) => compoundSlots.has(pattern))) first.add(armPick)
+    const covers = (e: GymExercise) => group.includes(e.pattern) && (e.compound || !compoundSlots.has(e.pattern)) &&
+      !(hasDirectOption && e.pattern === 'triceps' && e.compound)
+    if (!current.some(covers) && ![...first].some(covers)) {
+      const best = ranked.find(covers)
+      if (best) first.add(best)
+    }
+  }
+  const armsCovered = current.some(directTriceps) || [...first].some(directTriceps)
+  return [...first, ...ranked.filter((e) => !first.has(e) && !(armsCovered && directTriceps(e)))].slice(0, RECOMMENDED_COUNT)
 }

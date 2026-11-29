@@ -5,6 +5,7 @@ import { addDays, dayKey, weekStart } from '../time'
 import { unassistedSteps, type UnassistedLift, type UnassistedWork } from './bodyweightSteps'
 import { unfinishedLiftSets } from './progression'
 import { conservative } from './draft'
+import { cleanOrUnrated, comparableSupportSet } from '../progression'
 
 type Base = 'pushups' | 'pullups' | 'dips'
 export type BodyweightCapacity = {
@@ -69,16 +70,16 @@ export function bodyweightCapacity(state: AppState, now: number): BodyweightCapa
   for (const s of state.sessions) {
     if (s.sets.some((set) => set.section !== 'warmup' && set.section !== 'cooldown' && set.value > 0)) trainingDate(s.startedAt)
     if (s.startedAt < from || s.startedAt > now) continue
-    const working = s.sets.filter((set) => set.section !== 'warmup' && set.section !== 'cooldown' && set.value > 0 &&
-      set.value >= set.target / 2 && !set.light && (set.rpe ?? s.rpe ?? 7) <= 8 && set.at <= now)
+    const comparable = s.sets.filter((set) => comparableSupportSet(set, now) && cleanOrUnrated(set))
+    const working = comparable.filter((set) => set.value > 0 && set.value >= set.target / 2 && (set.rpe ?? s.rpe ?? 7) <= 8)
     const strongSet = working.some((set) => set.kind === 'reps' &&
       ((baseOf[set.exerciseId] === 'pushups' && set.value >= 10) || (baseOf[set.exerciseId] === 'pullups' && set.value >= 5)))
     if (strongSet) {
       const rounds = working.reduce((n, set) => n + (set.side && EXERCISE_BY_ID[set.exerciseId]?.perSide ? 0.5 : 1), 0)
       if (rounds >= 8) skillDose = Math.max(skillDose, Math.floor(rounds))
     }
-    for (const x of s.sets) {
-      if (x.kind !== 'reps' || x.section === 'warmup' || x.section === 'cooldown') continue
+    for (const x of comparable) {
+      if (x.kind !== 'reps') continue
       const base = baseOf[x.exerciseId]
       if (base) record(base, s.startedAt, x.value)
       const twin = skillTwins[x.exerciseId]

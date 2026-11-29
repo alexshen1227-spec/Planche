@@ -7,7 +7,7 @@ import { stepsOf } from './progressions'
 import { SKILLS } from './skills'
 import { finalizeWorkout, requestFor } from './workouts'
 import { startingState } from '../lib/skillLoop'
-import { ladderStatus } from '../lib/repLadder'
+import { ladderAnswerKey, ladderStatus } from '../lib/repLadder'
 import { LADDER_DAY_SETS } from './skillSession'
 
 const NOW = Date.UTC(2026, 10, 20, 12)
@@ -62,6 +62,21 @@ describe('sessions built without the ladder-day field', () => {
 })
 
 describe('a skill day', () => {
+  it('names the hold gate before a freestanding press and the standard on the last rung', () => {
+    const def = SKILLS.handstand.ladder!
+    const last = def.rungs.length - 1
+    for (const step of ['hs-wall', 'hs-free'] as const) {
+      const state = athlete(['handstand'], { handstand: step })
+      state.tracks!.handstand!.assessment = { at: NOW - 1000, answers: { [ladderAnswerKey(def)]: last },
+        placedStepId: step, confidence: 'good', gapIds: [] }
+      const workout = finalizeWorkout(state, { source: 'auto', skills: ['handstand'], focus: 'ladder' }, undefined, NOW)
+      const press = workout.blocks.find((b) => b.role === 'press')!
+      expect(press.note).not.toContain('opens the next rung')
+      if (step === 'hs-wall') expect(press.note).toMatch(/also needs freestanding handstand/i)
+      else expect(press.note).toContain('meets the standard for this rung')
+    }
+  })
+
   it('is a full session for that one skill at the usual minutes, whatever its priority', () => {
     const state = athlete(['planche', 'frontlever', 'handstand', 'ninety', 'flag'], {}, 45)
     for (const skill of SKILL_IDS) {

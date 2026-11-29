@@ -1,8 +1,17 @@
-import { remainingSetCount, resumePartial } from '../../lib/gym/draft'
+import { remainingSetCount, resumePartial, type GymDraft } from '../../lib/gym/draft'
 import { soreJoints } from '../../lib/plan/planner'
 import { useStore } from '../../lib/store'
 import type { GymSession } from '../../lib/gym/types'
 import { Button } from '../ds'
+
+export function OpenGymWorkout({ draft, onContinue }: { draft: GymDraft; onContinue: () => void }) {
+  const done = draft.items.reduce((sum, item) => sum + item.sets.filter((s) => s.done).length, 0)
+  return <div>
+    <p className="text-body font-semibold">{draft.name} · workout in progress</p>
+    <p className="mt-1 text-footnote text-ink2">{done} {done === 1 ? 'set' : 'sets'} logged in this draft.</p>
+    <Button className="mt-3" onClick={onContinue}>{draft.stopReport ? 'Review stopped workout' : `Resume ${draft.name}`}</Button>
+  </div>
+}
 
 export function PartialWorkout({ session, onContinue }: { session: GymSession; onContinue: () => void }) {
   const { state } = useStore()

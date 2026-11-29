@@ -5,6 +5,7 @@ import { comparablePerformance, countUnit, repPlanFor, type LoadSuggestion, type
 import type { GoalWeights, GymLocation, GymRemainder, GymSession, GymSetEntry, GymState, OriginalSetTarget, RemainingLift } from './types'
 import { canDoHere } from './availability'
 import { preparesFor } from './bodyweightSteps'
+import type { OverdueMuscle } from './catchUp'
 import { useStraightSets } from './pairedSets'
 import { dayKey } from '../time'
 import { entryLoad, recordsZeroLoad, toKg, unitFor } from './units'
@@ -21,6 +22,7 @@ export interface DraftSet extends GymSetEntry {
 
 export interface DraftItem {
   exerciseId: string
+  catchUp?: OverdueMuscle
   pairedWith?: string
   /** Previously logged sets retained when today's joint check or equipment excludes the movement. */
   held?: boolean
@@ -136,6 +138,7 @@ export function draftItemFromPlan(it: PlannedExercise, location: GymLocation, se
   const last = comparablePerformance(sessions, it.exerciseId, location.id)
   return {
     exerciseId: it.exerciseId,
+    ...(it.catchUp ? { catchUp: it.catchUp } : {}),
     plan: it.plan,
     suggestion: it.suggestion,
     restSec: it.restSec,
@@ -218,6 +221,7 @@ function remainingLift(item: DraftItem, sets: DraftSet[]): RemainingLift {
   const count = s?.repsToMoveUp ?? s?.targetReps
   return {
     exerciseId: item.exerciseId, repRange: item.plan.range, targetRpe: item.plan.targetRpe,
+    ...(item.catchUp ? { catchUp: item.catchUp } : {}),
     ...(item.plan.measure ? { measure: item.plan.measure } : {}),
     restSec: item.restSec, unit: item.unit, swappedFrom: item.swappedFrom,
     ...(item.pairedWith ? { pairedWith: item.pairedWith } : {}),
@@ -340,6 +344,7 @@ export function resumePartial(session: GymSession, avoid: Joint[] = [], location
     }
     items.push({
       exerciseId: it.exerciseId, plan: { range: it.repRange, targetRpe: it.targetRpe, ...(it.measure ? { measure: it.measure } : {}) }, restSec: it.restSec, unit: it.unit,
+      ...(it.catchUp ? { catchUp: it.catchUp } : {}),
       ...(it.pairedWith && !avoidJoints.length && (plan.volumeFactor ?? 1) >= 1 ? { pairedWith: it.pairedWith } : {}),
       sets: it.sets.map((s) => ({ ...s, done: false })), swappedFrom: it.swappedFrom,
       ...(it.rackTarget ? { suggestion: {

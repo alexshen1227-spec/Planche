@@ -1,6 +1,7 @@
 import { MUSCLE_BY_ID, PATTERN_LABEL, locationEquipmentLabel } from '../../data/gym/catalog'
 import { GYM_EXERCISE_BY_ID, LADDERS, type GymExercise } from '../../data/gym/exercises'
 import { DRAGON_FLAG_STEPS } from '../../lib/gym/bodyweightSteps'
+import { isLongHeadExtension } from '../../lib/gym/focus'
 import { countUnit } from '../../lib/gym/progression'
 import { unloadedLabel } from '../../lib/gym/units'
 import { gymDemoSearchUrl } from '../../lib/video'
@@ -17,13 +18,23 @@ export function GymExerciseGuide({ exercise, onOpen, rate = false }: { exercise:
   const equipment = e.needs.map((group) => group.map(locationEquipmentLabel).join(' or ')).join(' + ') || 'Floor'
   const tracking = e.assisted ? 'Log the weight helping you and the reps you complete.'
     : e.pattern === 'carry' ? `Record the load and seconds walked${e.unilateral ? ' on each side. If the times differ, enter the shorter walk' : ' per set'}.${e.load === 'dumbbell' || e.load === 'kettlebell' ? ` Enter the weight of one ${e.load}.` : ''}`
-    : countUnit(e) === 'seconds' ? 'Log the seconds held in each set.'
+    : countUnit(e) === 'seconds' ? (e.unilateral ? 'Hold on both sides. Enter the shorter time in seconds for each set.' : 'Log the seconds held in each set.')
     : e.count === 'contacts' ? 'Log the number of contacts in each set.'
     : e.distanceM ? `One trip is ${e.distanceM} metres. Record the trips you finish in each set.${e.stepFrom === 'sled' ? ' Log the plates you add. Leave weight blank for the empty sled.' : ''}`
     : unloadedLabel(e) === 'Band' ? 'Log your reps. Use the same band and starting stretch when comparing sessions.'
+    : e.id === 'wall-triceps-extension' || e.id === 'wall-push-up' ? 'Log your reps. Use the same hand height and foot position when comparing sessions.'
     : e.load === 'bodyweight' ? (e.stepFrom ? 'Record reps and any added weight.' : 'Record the reps you complete.')
     : e.load === 'dumbbell' || e.load === 'kettlebell' ? `Record the weight of one ${e.load} and the reps completed in each set.`
     : 'Record the weight used and reps completed in each working set.'
+  // The long head crosses the shoulder as well as the elbow (Maeo et al., doi:10.1080/17461391.2022.2100279).
+  const pressing = ['horizontal-press', 'incline-press', 'vertical-press', 'dip', 'triceps'].includes(e.pattern)
+  const tricepsGuide = isLongHeadExtension(e)
+    ? 'All three triceps heads straighten the elbow. The long head also crosses the shoulder, so keeping your upper arms raised trains it at a longer length.'
+    : e.pattern === 'triceps' && !e.compound
+      ? 'This gives the triceps direct elbow-extension work. A pushdown keeps your upper arms by your sides. Raising them for an overhead extension lengthens the long head.'
+      : pressing && (e.primary.includes('triceps') || e.secondary.includes('triceps'))
+        ? 'Pressing trains your triceps alongside your chest or shoulders. An overhead elbow extension gives the long head direct work with your upper arms raised.'
+        : undefined
   // The same movement made easier or harder (`LADDERS`), each one tap away.
   const rungs = e.ladder && !DRAGON_FLAG_STEPS.includes(e.id) ? LADDERS[e.ladder.id].flat().filter((id) => id !== e.id && GYM_EXERCISE_BY_ID[id]) : []
   const easier = rungs.filter((id) => GYM_EXERCISE_BY_ID[id].ladder!.level < e.ladder!.level)
@@ -45,7 +56,8 @@ export function GymExerciseGuide({ exercise, onOpen, rate = false }: { exercise:
         {e.secondary.length > 0 && <><dt className="text-ink3">Also works</dt><dd>{e.secondary.map((m) => MUSCLE_BY_ID[m].label).join(', ')}</dd></>}
         <dt className="text-ink3">Equipment</dt><dd>{equipment}</dd>
       </dl>
-      <p>{tracking}{e.unilateral && ' Train both sides. Enter the reps or time completed on each side.'}</p>
+      {tricepsGuide && <p>{tricepsGuide}</p>}
+      <p>{tracking}{e.unilateral && countUnit(e) === 'reps' && ' Train both sides. If the counts differ, log the lower number.'}</p>
       {versions('Easier versions', easier)}
       {versions('Harder versions', harder)}
       <DemoVideoPanel exerciseId={e.id} name={e.name} searchUrl={gymDemoSearchUrl(e)} />

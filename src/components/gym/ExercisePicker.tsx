@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { PATTERN_LABEL, locationEquipmentLabel } from '../../data/gym/catalog'
 import type { GymExercise } from '../../data/gym/exercises'
 import { RATING_CHOICES } from '../../lib/gym/availability'
-import { FOCUS_LABEL, type GymFocus } from '../../lib/gym/focus'
+import { fitsGymFocus, FOCUS_LABEL, type GymFocus } from '../../lib/gym/focus'
 import { missingKit, pickerRows, type PickerRow } from '../../lib/gym/picker'
 import type { GymLocation, Rating } from '../../lib/gym/types'
 import { Icon } from '../Icon'
@@ -54,6 +54,8 @@ export function ExercisePicker({
     [location, ratings, query, dayOnly, day, anyEquipment, exclude, allowed, recommended])
 
   if (peek) {
+    const missing = missingKit(peek, location)
+    const canPick = !exclude.includes(peek.id) && allowed(peek) && (!dayOnly || !day || fitsGymFocus(day, peek))
     return (
       <div>
         <button type="button" onClick={() => setPeek(null)} className="inline-flex min-h-11 items-center gap-1 text-footnote font-semibold text-accent-text">
@@ -61,7 +63,12 @@ export function ExercisePicker({
         </button>
         <h2 className="mt-1 text-title3 font-semibold">{peek.name}</h2>
         <div className="mt-2"><GymExerciseGuide exercise={peek} onOpen={setPeek} rate /></div>
-        {!exclude.includes(peek.id) && allowed(peek) && <Button full size="lg" className="mt-4" onClick={() => onPick(peek.id)}>{pickLabel}</Button>}
+        {missing.length > 0 && <p className="mt-3 text-footnote text-ink2">
+          {location.name} does not list {missing.map((g) => g.map(locationEquipmentLabel).join(' or ')).join(' + ')}.
+        </p>}
+        {canPick && (anyEquipment || !missing.length) && <Button full size="lg" className="mt-4" onClick={() => onPick(peek.id)}>{pickLabel}</Button>}
+        {canPick && !anyEquipment && missing.length > 0 && <Button variant="secondary" full className="mt-3"
+          onClick={() => setAnyEquipment(true)}>Include unlisted equipment</Button>}
       </div>
     )
   }

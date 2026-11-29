@@ -828,6 +828,22 @@ export function endedForNonCapacityReason(set: Pick<SetLog, 'endReason' | 'timin
   return set.endReason === 'interruption' || set.endReason === 'timing' || set.timing?.method === 'interrupted'
 }
 
+/** A partial can still contain all of this exercise. Older logs cannot identify which exercise was skipped. */
+export function unfinishedSkillExercise(session: Session, exerciseId: string): boolean {
+  return Boolean(session.remaining?.blocks.some((block) => block.exerciseId === exerciseId) ||
+    (session.completion === 'partial' && (session.skippedRounds || !session.remaining)))
+}
+
+export function comparableSupportSet(set: SetLog, now: number): boolean {
+  return set.at <= now && set.section !== 'warmup' && set.section !== 'cooldown' &&
+    !set.light && !set.repaired?.length && !isAssisted(set) && !endedForNonCapacityReason(set)
+}
+
+export function cleanOrUnrated(set: Pick<SetLog, 'form'>): boolean {
+  const rating = humanRating(set.form)
+  return rating === undefined || rating === 'clean'
+}
+
 /** A single short hold in an unfinished block has no known stopping reason yet. */
 export function unfinishedHoldSample(session: Session, stepId: StepId): boolean {
   if (session.completion !== 'partial' || !session.remaining) return false

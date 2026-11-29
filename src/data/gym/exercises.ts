@@ -151,10 +151,10 @@ const BASE_EXERCISES: GymExercise[] = [
   x('face-pull', 'Face pull', 'rear-delt', ['rear-delts', 'upper-back'], ['traps'], [['cable']], 'cable', false, ['shoulders'], 'Rope to the eyes, thumbs pointing back at the end.'),
   x('db-rear-delt-fly', 'Dumbbell rear delt fly', 'rear-delt', ['rear-delts'], ['upper-back'], [['dumbbells']], 'dumbbell', false, ['shoulders'], 'Chest on an incline bench or hinged over; sweep wide.'),
   // Triceps
-  x('cable-pushdown', 'Cable triceps pushdown', 'triceps', ['triceps'], [], [['cable']], 'cable', false, ['elbows'], 'Elbows pinned at the sides; full lockout each rep.'),
-  x('overhead-cable-extension', 'Overhead cable extension', 'triceps', ['triceps-long', 'triceps'], [], [['cable']], 'cable', false, ['elbows', 'shoulders'], 'Face away from the stack, arms overhead — the long head works from the stretch.'),
-  x('db-overhead-extension', 'Dumbbell overhead extension', 'triceps', ['triceps-long', 'triceps'], [], [['dumbbells']], 'dumbbell', false, ['elbows', 'shoulders', 'wrists'], 'One dumbbell in both hands, elbows pointing up, a deep stretch.'),
-  x('skull-crusher', 'Skull crusher', 'triceps', ['triceps-long', 'triceps'], [], [['ez-bar'], ['bench', 'incline-bench']], 'barbell', false, ['elbows', 'wrists'], 'Lower behind the head, not to the forehead.', { stepFrom: 'ez-bar' }),
+  x('cable-pushdown', 'Cable triceps pushdown', 'triceps', ['triceps'], [], [['cable']], 'cable', false, ['elbows'], 'Face a high pulley with your upper arms by your sides. Straighten your elbows to press the handle down, then let it rise slowly.'),
+  x('overhead-cable-extension', 'Overhead cable extension', 'triceps', ['triceps-long', 'triceps'], [], [['cable']], 'cable', false, ['elbows', 'shoulders'], 'Face away from the cable with a staggered stance and hold the ends above your head. Keep your ribs steady, bend your elbows through a comfortable range, then straighten them.'),
+  x('db-overhead-extension', 'Dumbbell overhead extension', 'triceps', ['triceps-long', 'triceps'], [], [['dumbbells']], 'dumbbell', false, ['elbows', 'shoulders', 'wrists'], 'Hold one dumbbell securely in both hands above your head. Keep your ribs steady as you bend your elbows to lower it behind you, then straighten them. Use a comfortable depth.'),
+  x('skull-crusher', 'Skull crusher', 'triceps', ['triceps-long', 'triceps'], [], [['ez-bar'], ['bench', 'incline-bench']], 'barbell', false, ['elbows', 'shoulders', 'wrists'], 'Lie on the bench with your upper arms angled slightly toward the space behind your head. Bend the elbows to lower the bar clear of your head, then straighten them under control.', { stepFrom: 'ez-bar' }),
   x('close-grip-bench', 'Close-grip bench press', 'triceps', ['triceps', 'chest'], ['front-delts'], [['barbell'], ['bench', 'incline-bench'], ['bench-stands', 'squat-rack']], 'barbell', true, ['elbows', 'wrists', 'shoulders'], 'Unrack from supports. Keep your hands just inside shoulder width and your forearms upright as you lower.', { technical: true, carries: ['planche'] }),
   // Biceps
   x('barbell-curl', 'Barbell curl', 'biceps', ['biceps'], ['forearms'], [['barbell']], 'barbell', false, ['elbows', 'wrists'], 'No swing: elbows stay by the ribs.'),
@@ -348,8 +348,8 @@ const BASE_EXERCISES: GymExercise[] = [
   x('side-lying-abduction', 'Side-lying hip abduction', 'abduction', ['glutes'], [], [['floor']], 'bodyweight', false, ['hips'], 'Lie on your side, lift the top leg with the toes forward; a good warm-up or rehab pick.', { unilateral: true }),
   x('banded-clamshell', 'Banded clamshell', 'abduction', ['glutes'], [], [['band']], 'bodyweight', false, ['hips'], 'Lie on your side with the knees bent and a band just above them. Open the top knee like a clamshell, feet together, without rolling the hips back.', { unilateral: true }),
   x('seated-banded-abduction', 'Seated banded abduction', 'abduction', ['glutes'], [], [['band']], 'bodyweight', false, ['hips'], 'Sit tall with a band just above the knees. Push the knees out, pause, and let them come back slowly.'),
-  x('copenhagen-plank', 'Copenhagen plank', 'adduction', ['adductors'], ['obliques', 'abs'], [['bench', 'box', 'incline-bench']], 'bodyweight', false, ['hips', 'knees'], 'Side plank with the top leg on a bench; lift the bottom leg to meet it. Build up to full holds gradually.', { count: 'seconds', dose: { sets: 3, range: [10, 20], restSec: 60, rpe: 8, workSec: 20 }, technical: true }),
-  x('short-copenhagen', 'Short-lever Copenhagen plank', 'adduction', ['adductors'], ['obliques'], [['bench', 'box', 'incline-bench']], 'bodyweight', false, ['hips', 'knees'], 'Top knee on the bench instead of the foot; the easier version to start with.', { count: 'seconds', dose: { sets: 3, range: [15, 30], restSec: 60, rpe: 8, workSec: 30 } }),
+  x('copenhagen-plank', 'Copenhagen plank', 'adduction', ['adductors'], ['obliques', 'abs'], [['bench', 'box', 'incline-bench']], 'bodyweight', false, ['hips', 'knees'], 'Support your upper foot on a stable bench and your lower forearm on the floor. Lift your hips and lower leg into a straight side plank. Repeat on the other side.', { count: 'seconds', unilateral: true, dose: { sets: 3, range: [10, 20], restSec: 60, rpe: 8, workSec: 45 }, technical: true }),
+  x('short-copenhagen', 'Short-lever Copenhagen plank', 'adduction', ['adductors'], ['obliques'], [['bench', 'box', 'incline-bench']], 'bodyweight', false, ['hips', 'knees'], 'Rest the upper knee on a stable bench and your lower forearm on the floor. Lift your hips to line up with your shoulders and knees. Work both sides.', { count: 'seconds', unilateral: true, dose: { sets: 3, range: [15, 30], restSec: 60, rpe: 8, workSec: 65 } }),
   x('cable-hip-adduction', 'Cable hip adduction', 'adduction', ['adductors'], [], [['cable']], 'cable', false, ['hips'], 'Cuff on the inside ankle, sweep the leg across in front of the standing leg, slowly.', { unilateral: true }),
   x('adductor-squeeze', 'Ball squeeze', 'adduction', ['adductors'], ['abs'], [['medicine-ball']], 'bodyweight', false, ['hips'], 'Lying with knees bent, a ball between them: squeeze for five seconds, release.'),
   // ---- Core ----
@@ -364,7 +364,7 @@ const BASE_EXERCISES: GymExercise[] = [
   x('one-leg-dragon-flag-lower', 'One-leg dragon flag lower', 'core-flexion', ['abs'], ['lats', 'hip-flexors', 'lower-back'], [['bench', 'incline-bench']], 'bodyweight', false, ['shoulders', 'lower-back', 'hips', 'wrists'], 'On a stable flat bench, curl into the tucked start. Reach one leg out. Lower the hips and straight leg together for about three seconds, then tuck and reset. Alternate the extended leg. Count one controlled lowering per rep.', { variantOf: 'dragon-flag', technical: true, carries: ['frontlever'] }),
   x('reverse-crunch', 'Reverse crunch', 'core-flexion', ['abs'], [], [['floor']], 'bodyweight', false, [], 'Curl the pelvis off the floor, knees to the chest, no swinging.'),
   x('v-up', 'V-up', 'core-flexion', ['abs', 'hip-flexors'], [], [['floor']], 'bodyweight', false, ['lower-back'], 'Reach hands to toes in a V; slow down if the lower back arches.'),
-  x('side-plank', 'Side plank', 'core-anti-rotation', ['obliques'], ['glutes', 'abs'], [['floor']], 'bodyweight', false, ['shoulders'], 'Stack the feet, hips high, a straight line; hold each side the same.', { count: 'seconds', dose: { sets: 3, range: [20, 40], restSec: 60, rpe: 8, workSec: 40 }, unilateral: true, carries: ['flag'] }),
+  x('side-plank', 'Side plank', 'core-anti-rotation', ['obliques'], ['glutes', 'abs'], [['floor']], 'bodyweight', false, ['shoulders'], 'Stack your feet with your elbow under your shoulder. Lift your hips until your body forms a straight line. Repeat on the other side.', { count: 'seconds', dose: { sets: 3, range: [20, 40], restSec: 60, rpe: 8, workSec: 85 }, unilateral: true, carries: ['flag'] }),
   x('cable-woodchop', 'Cable woodchop', 'core-anti-rotation', ['obliques'], ['abs', 'glutes'], [['cable']], 'cable', false, ['lower-back'], 'Pull diagonally across the body, turning the trunk and hips together; the arms stay long.', { unilateral: true }),
   x('bird-dog', 'Bird dog', 'core-anti-rotation', ['lower-back', 'glutes'], ['abs', 'obliques'], [['floor']], 'bodyweight', false, [], 'Reach the opposite arm and leg out with a still trunk; a glass of water on the back would not spill.'),
   // ---- More carries ----
@@ -445,6 +445,21 @@ const HOME_AND_GYM_EXERCISES: GymExercise[] = [
   x('db-floor-fly', 'Dumbbell floor fly', 'chest-fly', ['chest'], ['front-delts'], [['dumbbells']], 'dumbbell', false, ['shoulders', 'wrists'], 'Lie on the floor with soft elbows. Open the arms in a wide arc until the upper arms touch the floor, then bring the dumbbells back together over the chest.'),
   x('zottman-curl', 'Zottman curl', 'biceps', ['biceps', 'forearms'], [], [['dumbbells']], 'dumbbell', false, ['elbows', 'wrists'], 'Curl with your palms up. At the top, turn the palms down and lower slowly. Turn them back up at the bottom.'),
   x('db-tate-press', 'Dumbbell Tate press', 'triceps', ['triceps'], ['chest'], [['dumbbells'], ['bench', 'incline-bench']], 'dumbbell', false, ['elbows', 'wrists'], 'Lie on a bench with the dumbbells over your chest and palms facing your feet. Bend the elbows outward so the dumbbells lower toward your chest, then press back up.'),
+  x('foot-assisted-ring-pull-up', 'Foot-assisted ring pull-up', 'vertical-pull', ['lats', 'upper-back'], ['biceps', 'forearms'], [['rings']], 'bodyweight', true, ['shoulders', 'elbows', 'knees'], 'Lower the rings until you can start underneath them with both feet planted and your arms overhead. Pull your elbows down beside your ribs, using your legs for help. Use the same ring height and foot position next time.', { carries: ['frontlever'] }),
+  x('kneeling-band-pulldown', 'Kneeling band lat pulldown', 'vertical-pull', ['lats'], ['upper-back', 'biceps'], [['band'], ['pullup-bar', 'squat-rack']], 'bodyweight', true, ['shoulders', 'elbows', 'knees'], 'Loop a long band over a fixed overhead bar. Kneel under it with your ribs over your hips. Draw your elbows toward your sides and let your arms straighten slowly.', { carries: ['frontlever'] }),
+  x('seated-high-cable-row', 'Seated high cable row', 'horizontal-pull', ['upper-back', 'rear-delts'], ['lats', 'biceps'], [['cable'], ['bench', 'incline-bench', 'box']], 'cable', true, ['shoulders', 'elbows'], 'Sit facing a pulley set just above shoulder height. Keep your torso still and pull toward the upper ribs with the elbows comfortably wide.', { variantOf: 'cable-row' }),
+  x('prone-w-raise', 'Prone W raise', 'rear-delt', ['rear-delts', 'upper-back'], ['traps'], [], 'bodyweight', false, ['shoulders'], 'Lie face down with your elbows bent in a W and thumbs up. Keep your neck long, lift hands and elbows slightly together and lower them slowly.'),
+  x('wall-push-up', 'Wall push-up', 'horizontal-press', ['chest', 'triceps', 'front-delts'], ['abs'], [['wall']], 'bodyweight', true, ['wrists', 'elbows', 'shoulders'], 'Place both palms on a solid wall at chest height. Step back a little, bend your elbows to bring your chest toward the wall and press back with your body in one line.'),
+  x('wall-triceps-extension', 'Wall triceps extension', 'triceps', ['triceps', 'triceps-long'], ['abs'], [['wall']], 'bodyweight', false, ['elbows', 'shoulders', 'wrists'], 'Face a solid wall and place your palms just above head height. Start close with your feet planted. Keep your body straight and bend your elbows to bring your forehead toward the space below your hands. Straighten your elbows to return. Step closer to make it easier or a little farther back to make it harder.'),
+  x('hands-elevated-pike-press', 'Hands-elevated pike push-up', 'vertical-press', ['front-delts', 'triceps'], ['side-delts', 'upper-back'], [['bench', 'box', 'incline-bench']], 'bodyweight', true, ['shoulders', 'elbows', 'wrists'], 'Set your palms on a stable raised surface. Lift your hips, bend your elbows and guide your head toward the space in front of your hands. Press back up while you can control the same path.', { carries: ['handstand'] }),
+  x('standing-band-chest-press', 'Standing band chest press', 'horizontal-press', ['chest', 'front-delts', 'triceps'], [], [['band'], ['pole', 'squat-rack']], 'bodyweight', true, ['wrists', 'shoulders', 'elbows'], 'Secure a long band to a fixed post at chest height. Face away in a staggered stance, press the ends forward from either side of your chest and return with control.'),
+  x('band-triceps-pressdown', 'Band triceps pressdown', 'triceps', ['triceps'], [], [['band'], ['pullup-bar', 'squat-rack']], 'bodyweight', false, ['elbows', 'wrists'], 'Secure a long band overhead. Keep your upper arms close to your sides as you straighten your elbows, then bend them slowly. Keep the same band and distance between sessions.'),
+  x('box-sit-to-stand', 'Box sit-to-stand', 'squat', ['quads', 'glutes'], ['adductors'], [['bench', 'box', 'incline-bench']], 'bodyweight', true, ['hips', 'knees', 'ankles'], 'Sit near the front of a stable, level bench or box with both feet planted. Lean forward slightly to stand, then lower yourself back to a quiet seat. Use the same height to compare reps.'),
+  x('band-good-morning', 'Band good morning', 'hinge', ['hamstrings', 'glutes'], ['lower-back'], [['band']], 'bodyweight', true, ['hips', 'lower-back', 'wrists'], 'Stand on a long band and hold its ends at the front of your shoulders. Soften your knees, push your hips back and stand tall again. Keep the band clear of your neck.'),
+  x('prone-band-leg-curl', 'Prone band hamstring curl', 'knee-flexion', ['hamstrings'], ['calves'], [['band'], ['pole', 'squat-rack']], 'bodyweight', false, ['knees', 'ankles'], 'Attach a band low on a fixed post and loop it securely around one ankle. Lie face down facing away from the post. Keep your hips down as you bend your knee, then slowly straighten it.', { unilateral: true }),
+  x('tuck-hollow-hold', 'Tuck hollow body hold', 'core-flexion', ['abs'], ['hip-flexors'], [], 'bodyweight', false, ['lower-back'], 'Lie on your back with your knees tucked and arms reaching toward your heels. Lift your shoulder blades slightly. Keep breathing and end the hold when your lower back begins to lift.', { count: 'seconds', dose: { sets: 3, range: [10, 25], restSec: 60, rpe: 7, workSec: 25 }, carries: ['planche', 'frontlever', 'ninety'] }),
+  x('bent-knee-side-plank', 'Bent-knee side plank', 'core-anti-rotation', ['obliques'], ['glutes', 'abs'], [], 'bodyweight', false, ['shoulders', 'elbows', 'knees'], 'Lie on one side with bent knees and your elbow under your shoulder. Lift your hips so your knees, hips and shoulders line up. Repeat on the other side and log the shorter hold.', { count: 'seconds', dose: { sets: 3, range: [10, 20], restSec: 60, rpe: 7, workSec: 45 }, unilateral: true, carries: ['flag'] }),
+  x('seated-pike-leg-lift', 'Seated pike leg lift', 'core-flexion', ['hip-flexors', 'abs'], ['quads'], [], 'bodyweight', false, ['hips', 'wrists'], 'Sit tall with your legs together and hands on the floor beside your thighs. Lift both heels a little, pause and lower them quietly. Bend your knees slightly if you need a shorter lever.'),
 ]
 
 const originals: Record<string, GymExercise> = Object.fromEntries([...BASE_EXERCISES, ...HOME_AND_GYM_EXERCISES].map((e) => [e.id, e]))
@@ -498,19 +513,23 @@ export const GYM_EXERCISES: GymExercise[] = [
 export const LADDERS: Record<string, readonly (readonly string[])[]> = {
   'hanging-raise': [['hanging-knee-raise'], ['hanging-leg-raise'], ['toes-to-bar']],
   'pull-up': [
-    ['assisted-pull-up', 'band-assisted-pull-up', 'negative-pull-up'],
+    ['assisted-pull-up', 'band-assisted-pull-up', 'negative-pull-up', 'foot-assisted-ring-pull-up'],
     ['pull-up', 'chin-up', 'neutral-pull-up'],
     ['wide-pull-up', 'l-sit-pull-up', 'weighted-pull-up'],
     ['archer-pull-up', 'typewriter-pull-up'],
   ],
   'push-up': [
+    ['wall-push-up'],
     ['kneeling-push-up', 'incline-push-up'],
     ['push-up'],
     ['decline-push-up', 'band-resisted-push-up', 'weighted-push-up', 'ring-push-up'],
     ['archer-push-up'],
   ],
   dip: [['bench-dip', 'korean-dip-assisted'], ['dip'], ['straight-bar-dip', 'ring-dip', 'weighted-dip']],
-  'pike-press': [['pike-push-up'], ['elevated-pike-push-up'], ['wall-hspu']],
+  'pike-press': [['hands-elevated-pike-press'], ['pike-push-up'], ['elevated-pike-push-up'], ['wall-hspu']],
+  'hollow-hold': [['tuck-hollow-hold'], ['hollow-hold']],
+  'side-plank': [['bent-knee-side-plank'], ['side-plank']],
+  'copenhagen-plank': [['short-copenhagen'], ['copenhagen-plank']],
   'inverted-row': [['inverted-row'], ['feet-elevated-inverted-row']],
   'dragon-flag': [['tuck-dragon-flag-lower'], ['one-leg-dragon-flag-lower'], ['dragon-flag']],
   'bodyweight-calf-raise': [['floor-calf-raise'], ['single-leg-floor-calf-raise', 'single-leg-calf-raise']],
@@ -570,9 +589,10 @@ const feetUnloaded = new Set([
   'z-press', 'barbell-z-press', 'seated-db-press', 'machine-shoulder-press',
   'seated-db-lateral-raise', 'machine-lateral-raise', 'reverse-pec-deck', 'prone-t-raise', 'y-raise',
   'incline-db-curl', 'preacher-curl', 'db-preacher-curl', 'spider-curl', 'concentration-curl',
-  'skull-crusher', 'db-skull-crusher', 'barbell-skull-crusher', 'db-tate-press',
+  'skull-crusher', 'db-skull-crusher', 'barbell-skull-crusher', 'db-tate-press', 'db-floor-triceps-extension',
   'lat-pulldown', 'neutral-grip-pulldown', 'chest-supported-row', 'seal-row',
-  'side-lying-abduction', 'banded-clamshell', 'seated-banded-abduction', 'side-lying-adduction', 'adductor-squeeze', 'dead-bug', 'hollow-hold', 'reverse-crunch', 'v-up',
+  'side-lying-abduction', 'banded-clamshell', 'seated-banded-abduction', 'side-lying-adduction', 'adductor-squeeze', 'dead-bug', 'hollow-hold', 'tuck-hollow-hold', 'reverse-crunch', 'v-up',
+  'prone-w-raise', 'bent-knee-side-plank', 'seated-pike-leg-lift',
 ])
 const handSupports = new Set<LocationEquipment>(['pullup-bar', 'rings', 'parallettes', 'dip-bars', 'ab-wheel'])
 const jointRest = new Map<string, Joint[]>(GYM_EXERCISES.map((ex) => {

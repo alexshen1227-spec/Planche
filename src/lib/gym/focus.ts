@@ -1,5 +1,6 @@
 import type { Muscle, Pattern } from '../../data/gym/catalog'
 import { GYM_EXERCISE_BY_ID, type GymExercise } from '../../data/gym/exercises'
+import { addDays } from '../time'
 import type { GymSession } from './types'
 
 export const FOCUS_LABEL = {
@@ -7,6 +8,43 @@ export const FOCUS_LABEL = {
 } as const
 export type GymFocus = keyof typeof FOCUS_LABEL
 type Family = 'push' | 'pull' | 'lower'
+
+/** Movement slots in workout order. A row and a vertical pull have distinct jobs, even with the same main muscles. */
+const movementSlots: Record<GymFocus, Pattern[][]> = {
+  full: [
+    ['squat', 'lunge'], ['horizontal-press', 'incline-press', 'dip'], ['vertical-pull'], ['horizontal-pull'], ['hinge'],
+    ['lateral-raise'], ['triceps', 'biceps'], ['core-flexion', 'core-anti-rotation'],
+  ],
+  upper: [
+    ['incline-press', 'horizontal-press'], ['vertical-pull'], ['horizontal-pull'], ['vertical-press'],
+    ['lateral-raise'], ['triceps'], ['biceps'], ['rear-delt'],
+  ],
+  lower: [['squat'], ['hinge'], ['lunge'], ['knee-flexion'], ['knee-extension'], ['calf'], ['core-flexion', 'core-anti-rotation']],
+  push: [['horizontal-press', 'incline-press'], ['vertical-press'], ['lateral-raise'], ['triceps'], ['incline-press', 'dip'], ['chest-fly']],
+  pull: [['vertical-pull'], ['horizontal-pull'], ['biceps'], ['straight-arm-pull'], ['rear-delt'], ['core-flexion']],
+  athletic: [['drill'], ['jump'], ['sprint'], ['throw'], ['squat', 'hinge']],
+}
+
+export function splitCoverage(focus: GymFocus): readonly (readonly Pattern[])[] {
+  return movementSlots[focus]
+}
+
+/** Direct elbow extension with the long head listed as a target. Pressing and pullovers have separate jobs. */
+export function isLongHeadExtension(ex: Pick<GymExercise, 'pattern' | 'primary' | 'compound'>): boolean {
+  return ex.pattern === 'triceps' && !ex.compound && ex.primary.includes('triceps-long')
+}
+
+function directWorkDue(sessions: readonly GymSession[], now: number, matches: (ex: GymExercise) => boolean): boolean {
+  const since = addDays(new Date(now).setHours(0, 0, 0, 0), -6)
+  return !sessions.some((session) => session.startedAt <= now && session.endedAt >= since && session.exercises.some((row) => {
+    const ex = GYM_EXERCISE_BY_ID[row.exerciseId]
+    return ex && matches(ex) && row.sets.some((set) => !set.warmup && set.reps > 0 &&
+      (set.at ?? session.startedAt) >= since && (set.at ?? session.startedAt) <= now)
+  }))
+}
+
+export const longHeadWorkDue = (sessions: readonly GymSession[], now: number) => directWorkDue(sessions, now, isLongHeadExtension)
+export const curlWorkDue = (sessions: readonly GymSession[], now: number) => directWorkDue(sessions, now, (ex) => ex.pattern === 'biceps')
 
 const core = ['abs', 'obliques', 'hip-flexors'] as const
 const splitMuscles = {
@@ -30,9 +68,8 @@ function exerciseFamily(ex: Pick<GymExercise, 'pattern' | 'primary'>): Family | 
   return ex.pattern === 'throw' && ex.primary.includes('chest') ? 'push' : families[ex.pattern]
 }
 
-/** The day type comes first: a Push or Pull day takes only movements whose main muscles are that day's (core goes
- * on either). Free-weight pullovers deliberately train the chest as well as the lats, so nothing that works the
- * chest at all goes on a Pull day; they stay available on upper and full-body days. */
+/** Membership in a split's normal exercise list. Free-weight pullovers can train the chest as well as the lats,
+ * so they belong to Upper and Full. A separately labelled catch-up can use a movement outside this list. */
 export function fitsGymFocus(focus: GymFocus, ex: Pick<GymExercise, 'pattern' | 'primary' | 'explosive'> & Partial<Pick<GymExercise, 'secondary'>>): boolean {
   if (focus === 'full') return true
   if (focus === 'athletic') return Boolean(ex.explosive || ['carry', 'jump', 'throw', 'drill', 'sprint', 'squat', 'hinge'].includes(ex.pattern))

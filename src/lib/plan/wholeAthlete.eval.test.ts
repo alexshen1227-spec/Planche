@@ -85,6 +85,21 @@ afterAll(restoreClock)
 const handstandGym = { ...GYM_PLACE, equipment: [...GYM_PLACE.equipment, 'wall' as const] }
 const threeDays = [0, 45, 0, 45, 0, 45, 0]
 
+it('uses the one place with a wall for handstand practice while keeping the first skill and gym work', () => {
+  const out = season({ skills: ['frontlever', 'handstand'], steps: { frontlever: 'fl-hang', handstand: 'hs-wall' },
+    birthYear: 2010, active: 'home', kit: ['floor', 'band', 'wall', 'pullup-bar'],
+    prefs: { goals: { strength: 3, physique: 3, skills: 4, power: 1, endurance: 0 },
+      minutesByDay: [0, 45, 0, 35, 0, 50, 0], placeByDay: [null, 'gym', null, 'home', null, 'gym', null],
+      sportSchedule: [{ weekday: 6, kind: 'game', minutes: 70, rpe: 8, legs: true, hour: 12 }] },
+  }, 28, { from: new Date(2026, 6, 13, 10), hour: 15, truthStart: { 'active-hang': 22, 'wall-handstand': 20 }, perSet: 0.23 })
+  for (const week of weeksOf(out)) {
+    const handstands = week.filter((day) => day.skill.some((s) => s.parts.handstand?.key))
+    expect(handstands.map((d) => new Date(d.at).getDay())).toEqual([3])
+    expect(exposuresOf(week, 'frontlever').length).toBeGreaterThanOrEqual(2)
+    expect(week.some((d) => d.gym?.items.length)).toBe(true)
+  }
+})
+
 it('builds toward both chosen muscles on three long visits while keeping introductory and whole-body work', () => {
   const place = { ...GYM_PLACE, equipment: [...GYM_PLACE.equipment, ...GYM_EQUIPMENT.map((e) => e.id)] }
   const out = season({ skills: [], active: 'gym', birthYear: 1994, prefs: { minutesByDay: [0, 75, 0, 75, 0, 75, 0],

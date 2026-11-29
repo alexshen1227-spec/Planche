@@ -1,46 +1,17 @@
 import { type Joint, type Muscle, type Pattern } from '../../data/gym/catalog'
 import { addDays, dayKey, weekStart } from '../time'
+import { setsPerMuscle } from '../plan/load'
 import { athleticDomain, GYM_EXERCISE_BY_ID, jointsToRest, volumeShare, type AthleticDomain, type GymExercise, type IntensityTier } from '../../data/gym/exercises'
 import { availableAt, canDoHere, preferenceRank, RATING_ORDER } from './availability'
 import { rotateSlot } from './rotation'
+import { catchUpLine, catchUpMuscles, type CatchUpContext, type OverdueMuscle } from './catchUp'
 import { hasBodyweightGate, readyForBodyweight, type BodyweightCapacity } from './bodyweight'
 import { legPracticeAt, LEG_VARIATIONS, preparesFor, unassistedDose, UNASSISTED_LIFTS } from './bodyweightSteps'
 import { canPairExercises, savedPairSeconds } from './pairedSets'
 import { gateTier, isHardBodyweight, liftTrend, plyoGate, repPlanFor, STALL_SESSIONS, suggestLoad, TIER_RANK, type LoadSuggestion, type RepPlan } from './progression'
 import type { GoalWeights, GymLocation, GymSession, Rating } from './types'
-import { fitsGymFocus, FOCUS_LABEL, muscleFitsGymFocus, type GymFocus } from './focus'
+import { curlWorkDue, fitsGymFocus, FOCUS_LABEL, isLongHeadExtension, longHeadWorkDue, muscleFitsGymFocus, splitCoverage, type GymFocus } from './focus'
 export { FOCUS_LABEL, type GymFocus } from './focus'
-
-/**
- * Slots in priority order: the first ones are the session, the last ones are
- * what a short session gives up first. Each slot is filled by one movement
- * from its patterns that can be done at the location.
- */
-const SLOTS: Record<Exclude<GymFocus, 'athletic'>, Pattern[][]> = {
-  full: [
-    ['squat', 'lunge'],
-    ['horizontal-press', 'incline-press', 'dip'],
-    ['vertical-pull', 'horizontal-pull'],
-    ['hinge'],
-    ['horizontal-pull', 'vertical-pull'],
-    ['lateral-raise'],
-    ['triceps', 'biceps'],
-    ['core-flexion', 'core-anti-rotation'],
-  ],
-  upper: [
-    ['incline-press', 'horizontal-press'],
-    ['vertical-pull'],
-    ['horizontal-press', 'dip', 'vertical-press'],
-    ['horizontal-pull'],
-    ['lateral-raise'],
-    ['triceps'],
-    ['biceps'],
-    ['rear-delt'],
-  ],
-  lower: [['squat'], ['hinge'], ['lunge'], ['knee-flexion'], ['knee-extension'], ['calf'], ['core-flexion', 'core-anti-rotation']],
-  push: [['horizontal-press', 'incline-press'], ['vertical-press'], ['incline-press', 'dip'], ['lateral-raise'], ['triceps'], ['chest-fly']],
-  pull: [['vertical-pull'], ['horizontal-pull'], ['straight-arm-pull'], ['rear-delt'], ['biceps'], ['core-flexion']],
-}
 
 /**
  * The movements a gym day is named for: a push day presses, a pull day pulls,
@@ -75,6 +46,16 @@ export function namedGroupLabel(group: readonly Pattern[]): string {
   if (group.includes('vertical-pull')) return group.includes('horizontal-pull') ? 'pull' : 'pull-up or pulldown'
   if (group.includes('horizontal-pull')) return 'row'
   return group.includes('vertical-press') ? 'overhead press' : 'press'
+}
+
+/** A constrained mixed day keeps lower/push/pull first. Once there is room, train both pulling directions. */
+function mainGroups(focus: GymFocus, minutes: number, lightPress: boolean): Pattern[][] {
+  const groups = namedGroups(focus, lightPress)
+  if (minutes >= 30 && (focus === 'upper' || focus === 'full')) {
+    return [...groups.filter((group) => !group.includes('vertical-pull')), ['vertical-pull'], ['horizontal-pull']]
+  }
+  if (minutes >= 30 && focus === 'lower') return [['squat', 'lunge'], ['hinge']]
+  return groups
 }
 
 const listed = (words: string[]) => words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
@@ -189,26 +170,32 @@ export function fatigueOrder<T extends { exerciseId: string }>(items: T[]): T[] 
   return items
 }
 
-/** With time for two lifts, alternate knee/hip work and pressing/pulling using
- * the athlete's actual recent working sets. Missing kit leaves the other
- * pattern available. A second angle of the same movement can wait. */
-function briefSlots(focus: 'full' | 'lower' | 'upper', sessions: GymSession[], now: number): Pattern[][] {
-  const trained = { quads: 0, hamstrings: 0, chest: 0, lats: 0 }
+function recentMovementWork(sessions: GymSession[], now: number) {
+  const trained = { quads: 0, hamstrings: 0, chest: 0, lats: 0, rows: 0, verticalPulls: 0, knee: 0, hip: 0 }
+  const from = addDays(now, -7)
   for (const session of sessions) {
-    if (session.startedAt >= now || session.startedAt < now - 7 * 86_400_000) continue
+    if (session.startedAt >= now || session.endedAt < from) continue
     for (const row of session.exercises) {
       const ex = GYM_EXERCISE_BY_ID[row.exerciseId]
       if (!ex) continue
-      const sets = row.sets.filter((s) => !s.warmup && s.reps > 0 && s.at <= now).length
+      const sets = row.sets.filter((s) => workingSet(s) && (s.at ?? session.startedAt) >= from && (s.at ?? session.startedAt) <= now).length
+      if (ex.pattern === 'vertical-pull') trained.verticalPulls += sets
+      if (ex.pattern === 'horizontal-pull') trained.rows += sets
+      if (ex.pattern === 'squat' || ex.pattern === 'lunge') trained.knee += sets
+      if (ex.pattern === 'hinge') trained.hip += sets
       for (const muscle of ['quads', 'hamstrings', 'chest', 'lats'] as const) {
         trained[muscle] += sets * (ex.primary.includes(muscle) ? 1 : ex.secondary.includes(muscle) ? 0.5 : 0)
       }
     }
   }
+  return trained
+}
+
+/** A two-lift visit starts with the movements that received less work across recent visits. */
+function briefSlots(focus: 'full' | 'lower' | 'upper', trained: ReturnType<typeof recentMovementWork>, pull: Pattern[]): Pattern[][] {
   const knee: Pattern[] = ['squat', 'lunge', 'knee-extension']
   const hip: Pattern[] = ['hinge', 'knee-flexion']
   const press: Pattern[] = ['horizontal-press', 'incline-press', 'dip']
-  const pull: Pattern[] = ['horizontal-pull', 'vertical-pull']
   const lower = trained.quads <= trained.hamstrings ? [knee, hip] : [hip, knee]
   const upper = trained.chest <= trained.lats ? [press, pull] : [pull, press]
   if (focus === 'lower') return [...lower, ['calf'], ['core-flexion', 'core-anti-rotation']]
@@ -232,6 +219,7 @@ const FILL_FAMILIES: Record<GymFocus, ReadonlySet<Pattern>[]> = {
 
 export interface PlannedExercise {
   exerciseId: string
+  catchUp?: OverdueMuscle
   pairedWith?: string
   sets: number
   plan: RepPlan
@@ -250,9 +238,11 @@ export interface GymPlan {
   name: string
   focus: GymFocus
   items: PlannedExercise[]
-  /** Exercises left out to fit the time, by name. */
+  /** Exercises left out of the final workout, by name. */
   dropped: string[]
   estimatedMin: number
+  /** Maximum working sets for someone starting or building back up. */
+  setLimit?: number
   /** The lifting minutes the plan was fitted to, when the time asked for was over the cap (`MAX_LIFTING_MIN`). */
   cappedAt?: number
   /**
@@ -369,6 +359,7 @@ export function nextFocus(sessions: GymSession[], now = Date.now(), musclesOff: 
  */
 interface GymSessionInput {
   location: GymLocation | undefined
+  catchUp?: CatchUpContext
   capacity?: BodyweightCapacity
   minutes: number
   focus?: GymFocus
@@ -456,6 +447,19 @@ export function planGymExercises(input: GymSessionInput) {
     plyoGate(e, sessions, youth, now).allowed
   const legPractice = legPracticeAt(sessions, location?.id, now)
   const introductory = Boolean(input.capacity?.introductory && focus !== 'athletic')
+  const armPriority = requested.has('triceps') || requested.has('triceps-long')
+  // Full body shares one optional arm slot with curls. Give the athlete's own priorities first claim there.
+  const dueExtension = !lightPress && !spare.has('triceps') && !spare.has('triceps-long') && factor >= 1 &&
+    (focus === 'push' || focus === 'upper' || (focus === 'full' && (armPriority || !requested.size))) &&
+    (armPriority || (input.goals?.physique ?? 3) > 0) &&
+    longHeadWorkDue(sessions, now)
+  // The first four movements on a mixed day establish the main patterns. Once that fits, an extension
+  // which has had no direct work this week competes ahead of optional second presses and shoulder raises.
+  const reserveExtension = dueExtension && (focus === 'push' || (!introductory && minutes >= 30 &&
+    (armPriority || !combinedGoals || !requested.size)))
+  const reserveCurl = focus === 'pull' && factor >= 1 && !spare.has('biceps') &&
+    (requested.has('biceps') || (input.goals?.physique ?? 3) > 0) && curlWorkDue(sessions, now)
+  const dueArm = (e: GymExercise) => (reserveExtension && isLongHeadExtension(e)) || (reserveCurl && isBicepsIsolation(e))
   const fullPriorityDose = !introductory && factor >= 1 && (input.goals?.physique ?? 0) >= 3 &&
     (input.goals?.skills ?? 0) > 0 && requested.size > 0
   const here = availableAt(location).filter((e) => fitsGymFocus(focus, e))
@@ -474,6 +478,7 @@ export function planGymExercises(input: GymSessionInput) {
   /** Movements whose dose is capped to keep the rest of the week's workouts available. */
   const steered = new Set<string>()
   const protectSets = new Set<string>()
+  const firstForPriority = new Set<string>()
   const anchors = new Set<string>()
   const notes: string[] = []
   /**
@@ -510,7 +515,11 @@ export function planGymExercises(input: GymSessionInput) {
   // not logged it yet, unless they rated it love.
   const technicalPenalty = (e: GymExercise) =>
     e.technical && ratings[e.id] !== 'love' && (youth || !lastLogged.has(e.id)) ? 5 : 0
-  const earnedTrial = (e: GymExercise) => e.id === 'pull-up' && (input.capacity?.tryPullup || input.capacity?.reportedPullups) ? 1.5 : 0
+  const earnedTrial = (e: GymExercise) => {
+    if (e.id === 'pull-up' && (input.capacity?.tryPullup || input.capacity?.reportedPullups)) return 1.5
+    const practice = legPractice.get(e.id)
+    return practice?.baseReps || practice?.working ? 1 : 0
+  }
   const scoreOf = (e: GymExercise, extra = 0) =>
     preferenceRank(e.id, ratings, location) +
     technicalPenalty(e) +
@@ -665,10 +674,51 @@ export function planGymExercises(input: GymSessionInput) {
       !here.some((ex) => PULLING_PATTERNS.has(ex.pattern) && usable(ex))))
     const briefFocus = brief && (focus === 'full' || focus === 'lower' || focus === 'upper') ? focus : undefined
     rotating = briefFocus !== undefined
-    const slots: Pattern[][] = briefFocus ? briefSlots(briefFocus, sessions, now) : [...SLOTS[focus]]
+    let slots = splitCoverage(focus).map((group) => [...group])
+    // On a tightly budgeted visit, reserve places for the athlete's own priorities. A second pull still has
+    // a slot, but it can yield to a chosen muscle or to the leg work sharing the visit with a skill.
+    const onlyArms = [...requested].every((m) => m === 'triceps' || m === 'triceps-long' || m === 'biceps')
+    const reservePriorities = focus === 'full' && requested.size > 0 && !(onlyArms && minutes >= 30) &&
+      (introductory || input.capacity?.buildUpSetLimit !== undefined || minutes <= 35 || combinedGoals)
+    if (reservePriorities) slots.splice(3, 0, slots.splice(4, 1)[0])
+    // A first visit has four slots; a short one may have even fewer. If only one lower action or one pulling
+    // direction fits, start with the one the athlete has done less of. Warm-ups and future sets do not vote.
+    if (briefFocus || focus === 'full' || (focus === 'upper' && (introductory || minutes < 30))) {
+      const trained = recentMovementWork(sessions, now)
+      const pulls: Pattern[] = trained.rows < trained.verticalPulls ? ['horizontal-pull', 'vertical-pull'] : ['vertical-pull', 'horizontal-pull']
+      if (briefFocus) {
+        const preferred = pulls.find((p) => here.some((e) => e.pattern === p && e.compound && usable(e)))
+        slots = briefSlots(briefFocus, trained, preferred ? [preferred] : pulls)
+      } else {
+        const pullSlots = slots.filter((s) => s.includes('vertical-pull') || s.includes('horizontal-pull'))
+        pullSlots.forEach((s, i) => { s[0] = pulls[i] })
+        if (focus === 'full' && !reservePriorities && trained.knee > trained.hip) {
+          const hip = slots.findIndex((s) => s.includes('hinge'))
+          const knee = slots[0]
+          slots[0] = slots[hip]
+          slots[hip] = knee
+        }
+      }
+    }
+    // A week with plenty of back work (for example, front-lever practice) can be short on chest work instead.
+    // Use the second pressing slot for that deficit and, on a short visit, before a second pulling angle.
+    const chestBehind = priority.has('chest') || priority.has('chest-upper')
+    const chestFirst = introductory && focus === 'push' && !requested.size && !lightPress &&
+      (input.weeklyPriority?.[0] === 'chest' || input.weeklyPriority?.[0] === 'chest-upper')
+    if (!brief && focus === 'upper' && !lightPress && chestBehind && !priority.has('lats')) {
+      slots[3] = ['horizontal-press', 'dip', 'vertical-press']
+      if (minutes < 30 || introductory) slots.splice(2, 0, slots.splice(3, 1)[0])
+    }
+    if (focus === 'push' && chestBehind && !lightPress) {
+      const incline = slots.findIndex((s) => s[0] === 'incline-press')
+      if (chestFirst) slots[incline] = ['horizontal-press', 'incline-press', 'dip']
+      slots.splice(2, 0, slots.splice(incline, 1)[0])
+    }
     const splitPriority = (split: 'upper' | 'lower') => here.some((ex) =>
       fitsGymFocus(split, ex) && !ex.pattern.startsWith('core') && ex.primary.some((m) => requested.has(m)) && usable(ex))
-    const shortMixed = focus === 'full' && combinedGoals && minutes <= 25 && splitPriority('upper') && splitPriority('lower')
+    const starterBudget = introductory || (input.capacity?.buildUpSetLimit ?? Infinity) <= 8
+    const pullAfterOpener = !starterBudget && warmUp <= 2 && (requested.has('upper-back') || requested.has('lats')) && !chestBehind
+    const shortMixed = focus === 'full' && combinedGoals && minutes <= (pullAfterOpener ? 30 : 25) && splitPriority('upper') && splitPriority('lower')
     if (shortMixed) {
       // On the only short lifting visit of a skill week, leave room for an upper
       // priority and both leg actions. The priority pass supplies the upper lift.
@@ -680,19 +730,17 @@ export function planGymExercises(input: GymSessionInput) {
     if (focus === 'lower' && avoid.has('ankles')) slots.push(['abduction'], ['adduction'])
     // A hinge and a knee curl give a hamstring priority two distinct movements on
     // a full-body visit. A longer session can also carry a second chest exercise.
-    if (focus === 'full' && combinedGoals && minutes >= 35) {
+    if (focus === 'full' && combinedGoals && (minutes >= 35 || (starterBudget && minutes >= 25 && !shortMixed))) {
       if (requested.has('hamstrings')) slots.push(['knee-flexion'])
       if (requested.has('chest') || requested.has('chest-upper')) slots.push(['chest-fly', 'incline-press'])
     }
-    const calfAngles = !introductory && combinedGoals && requested.has('calves') && (focus === 'lower' || focus === 'full') && minutes >= 45
+    // A lower visit can fit both straight- and bent-knee calf work alongside its squat and hinge in less time
+    // than a full-body visit. The usual equipment, set and time filters still decide what fits.
+    const calfRoom = focus === 'lower' ? minutes - warmUp >= 2 * blockMinutes(2, 120) + 2 * blockMinutes(2, 75) : focus === 'full' && minutes >= 45
+    const calfAngles = !introductory && combinedGoals && requested.has('calves') && calfRoom
     if (calfAngles) {
       if (!slots.some((slot) => slot.includes('calf'))) slots.push(['calf'])
       slots.push(['calf'])
-    }
-    // A short upper session still gets a press and a pull. When the week
-    // needs more back work, fit the row before a second pressing angle.
-    if (!brief && focus === 'upper' && priority.has('lats') && !priority.has('chest') && !requested.has('chest-upper')) {
-      [slots[2], slots[3]] = [slots[3], slots[2]]
     }
     const lateralAccessory = requested.has('side-delts') && fitsGymFocus(focus, { pattern: 'lateral-raise', primary: ['side-delts'] }) && !slots.some((slot) => slot.includes('lateral-raise'))
     if (lateralAccessory) slots.push(['lateral-raise'])
@@ -701,7 +749,13 @@ export function planGymExercises(input: GymSessionInput) {
     // What the day is named for, still to be filled: each group keeps one movement whatever the steer says.
     // On a Push day the overhead press is a main compound as well (`splitMains`): the week's steer may change which
     // press goes in, never leave it out. A light-pressing day is the exception: its rail keeps pressing to one movement.
-    const named = namedGroups(focus, lightPress).map((group) => [...group])
+    const named = [...(reservePriorities ? namedGroups(focus, lightPress) : mainGroups(focus, minutes, lightPress))]
+    if (focus === 'upper' && reserveExtension && !requested.size && !priority.size) named.push(['vertical-press'])
+    // Beyond the four-movement introduction, a full-body visit that can fund five basic movements keeps the
+    // squat and hinge separately too. This matters later when a heavy deadlift no longer covers the quads.
+    if (focus === 'full' && (!combinedGoals || !requested.size) && !introductory && minutes >= 35 && (input.capacity?.buildUpSetLimit ?? Infinity) >= 10) {
+      named.splice(0, 1, ['squat', 'lunge'], ['hinge'])
+    }
     // If the skill plan already calls for light pressing and the athlete pressed
     // yesterday, keep one practice set in a named pressing slot.
     const yesterday = addDays(new Date(now).setHours(0, 0, 0, 0), -1)
@@ -721,7 +775,17 @@ export function planGymExercises(input: GymSessionInput) {
       const free = fit.filter((e) => spareIn(e) === 0)
       const spared = free.length === 0 && fit.length > 0
       if (spared && !unfilled(slot)) continue
-      const options = spared ? fit : free.length ? free : fit
+      const available = spared ? fit : free
+      // A short scapular drill can prepare for a pull-up. When a trained row or pulldown is possible here,
+      // give that movement the main pulling slot, even if the athlete likes the drill.
+      const mainPulls = slot.every((p) => p === 'vertical-pull' || p === 'horizontal-pull')
+        ? available.filter(isBackCompound) : []
+      const tricepsSlot = slot.includes('triceps') && (slot.length === 1 || dueExtension || armPriority)
+      const direct = tricepsSlot ? available.filter((e) => e.pattern === 'triceps' && !e.compound) : []
+      const extensions = dueExtension || requested.has('triceps-long') ? direct.filter((e) =>
+        isLongHeadExtension(e) && !technicalPenalty(e) && ratings[e.id] !== 'dislike') : []
+      const chest = chestFirst && slot.includes('dip') ? available.filter((e) => e.primary.includes('chest')) : []
+      const options = [mainPulls, extensions, direct, chest].find((pool) => pool.length) ?? available
       // The pull-up is the vertical pull by default; the chin-up is its occasional variation (`CHIN_UP_EVERY`).
       const pullUpHere = slot.includes('vertical-pull') && options.some((e) => e.id === 'pull-up')
       const defaultPick = (e: GymExercise) => !slot.includes('vertical-pull') ? 0
@@ -771,7 +835,7 @@ export function planGymExercises(input: GymSessionInput) {
       // the same movement for a while: a change of exercise is a common way to
       // restart progress (CONSENSUS). Only a close fit — never one that is
       // hard to do here, or coached-only under 18 — and never a favourite.
-      if (pick === first.e && sessions.length > STALL_SESSIONS && !wantsExplosive && ratings[pick.id] !== 'love' && liftTrend(sessions, pick.id, now, location?.id).status === 'stalled') {
+      if (pick === first.e && sessions.length > STALL_SESSIONS && !wantsExplosive && ratings[pick.id] !== 'love' && !earnedTrial(pick) && liftTrend(sessions, pick.id, now, location?.id).status === 'stalled') {
         // The variation is the closest movement on its own merits (the pull-up's default lead set aside), so a
         // stalled pull-up can lend its slot to the chin-up — on the days `chinUpAllowed` leaves it in.
         const alt = [...scored].sort((a, b) => a.score - b.score).find(
@@ -822,10 +886,14 @@ export function planGymExercises(input: GymSessionInput) {
             candidates = [addition]
           }
         }
-        const isolation = candidates.find((it) => GYM_EXERCISE_BY_ID[it.exerciseId].primary.length === 1)
+        const isolation = candidates.find((it) => (muscle === 'triceps' || muscle === 'triceps-long')
+          ? exOf(it).pattern === 'triceps' && !exOf(it).compound : exOf(it).primary.length === 1)
         const useFirst = (muscle === 'quads' || (combinedGoals && muscle === 'chest')) && (focus === 'lower' || focus === 'full')
         const best = useFirst ? candidates[0] : isolation ?? candidates[0]
-        if (best) protectSets.add(best.exerciseId)
+        if (best) {
+          protectSets.add(best.exerciseId)
+          if (requested.has(muscle)) firstForPriority.add(best.exerciseId)
+        }
         if (calfAngles && muscle === 'calves') for (const it of candidates) protectSets.add(it.exerciseId)
         if (focus === 'full' && minutes >= 35 && combinedGoals && muscle === 'hamstrings' && requested.has(muscle) &&
             !sessions.some((s) => s.startedAt >= weekStart(now) && s.startedAt < now && s.exercises.some((row) =>
@@ -834,15 +902,32 @@ export function planGymExercises(input: GymSessionInput) {
         }
       }
     }
+    if (focus === 'upper' && combinedGoals && minutes < 30 && warmUp <= 2 && !lightPress && requested.has('chest') &&
+        priority.has('chest') && !priority.has('lats') && (input.capacity?.buildUpSetLimit ?? Infinity) <= 8) {
+      const secondPress = items.find((it) => !protectSets.has(it.exerciseId) && exOf(it).primary.includes('chest') && !steered.has(it.exerciseId))
+      if (secondPress) protectSets.add(secondPress.exerciseId)
+    }
+    // Two starter visits can serve both an upper and a lower priority inside their set cap. If there is a
+    // second movement for either, give the less-trained priority that slot before an unrequested accessory.
+    if (focus === 'full' && combinedGoals && minutes >= 25 && requested.size === 2 && (introductory || (input.capacity?.buildUpSetLimit ?? Infinity) <= 10) &&
+        splitPriority('upper') && splitPriority('lower')) {
+      const credit = setsPerMuscle([], sessions, weekStart(now), now)
+      for (const muscle of [...requested].sort((a, b) => (credit[a] ?? 0) - (credit[b] ?? 0))) {
+        const second = items.find((it) => !protectSets.has(it.exerciseId) && !exOf(it).explosive && exOf(it).primary.includes(muscle))
+        if (!second) continue
+        protectSets.add(second.exerciseId)
+        break
+      }
+    }
     const groups: Pattern[][] = focus === 'push'
-      ? [['horizontal-press', 'incline-press', 'dip'], ['vertical-press']] : NAMED_PATTERNS[focus]
+      ? [['horizontal-press', 'incline-press', 'dip'], ['vertical-press']] : named
     // The movement a group is named by: its first compound, else its first movement. A scapular pull-up listed before
     // the row once stood for an upper day's pull, so a lighter day cut the row to one set and kept the drill at two.
     const namedIn = (group: Pattern[]) => {
       const inGroup = items.filter((it) => group.includes(GYM_EXERCISE_BY_ID[it.exerciseId].pattern))
       return inGroup.find((it) => GYM_EXERCISE_BY_ID[it.exerciseId].compound) ?? inGroup[0]
     }
-    if (!split && !priorityExercises.size) {
+    if (!split && !priorityExercises.size && !reserveExtension) {
       // Every day keeps the movements it is named for: the time fit trims them last (`lowestPriorityIndex`). Without
       // this a 30-minute full-body day dropped its only pull for a power drill, and a 20-minute upper day ended as one
       // incline press.
@@ -851,7 +936,7 @@ export function planGymExercises(input: GymSessionInput) {
         if (first) anchors.add(first.exerciseId)
       }
     }
-    if (split || priorityExercises.size) {
+    if (split || priorityExercises.size || reserveExtension) {
       // Protect the first lift for each main action before considering another
       // pressing angle or isolation work.
       for (const group of groups) {
@@ -868,7 +953,7 @@ export function planGymExercises(input: GymSessionInput) {
       }
       // A short full-body block can pair a leg compound with the requested upper
       // movement. Requiring two upper compounds first would spend the whole visit.
-      if (focus === 'full' && (minutes <= 25 || introductory) && combinedGoals && requested.size > 1) {
+      if (focus === 'full' && (minutes <= 25 || starterBudget) && combinedGoals && requested.size > 1) {
         const isLeg = (id: string) => fitsGymFocus('lower', GYM_EXERCISE_BY_ID[id]) &&
           !GYM_EXERCISE_BY_ID[id].pattern.startsWith('core')
         const direct = [...protectSets].filter((id) => GYM_EXERCISE_BY_ID[id].primary.some((m) => requested.has(m)))
@@ -883,13 +968,32 @@ export function planGymExercises(input: GymSessionInput) {
       const rank = (id: string) => {
         const ex = GYM_EXERCISE_BY_ID[id]
         if (ex.explosive || anchors.has(id) || (focus === 'lower' && ex.pattern === 'hinge')) return 0
-        if (protectSets.has(id)) return ex.primary.some((m) => requested.has(m)) ? 1 : 2
-        if (ex.primary.some((m) => requested.has(m))) return 3
-        return rankExtraPriority && isPriority(ex) ? 4 : 5
+        if (protectSets.has(id) && ex.primary.some((m) => requested.has(m))) return 1
+        if (dueArm(ex)) return 2
+        // The named press and extension still get their places. When the week is short on chest,
+        // the fourth pair of beginner sets can train another chest angle before an optional raise.
+        if (chestFirst && ex.primary.includes('chest')) return 3
+        if (protectSets.has(id)) return 4
+        if (ex.primary.some((m) => requested.has(m))) return 5
+        return rankExtraPriority && isPriority(ex) ? 6 : 7
       }
-      items.sort((a, b) => rank(a.exerciseId) - rank(b.exerciseId))
+      const weeklyOrder = input.weeklyPriority ?? []
+      const priorityOrder = (it: (typeof items)[number]) => {
+        const index = weeklyOrder.findIndex((m) => requested.has(m) && exOf(it).primary.includes(m))
+        return index >= 0 ? index : weeklyOrder.length
+      }
+      items.sort((a, b) => {
+        const aRank = rank(a.exerciseId)
+        const difference = aRank - rank(b.exerciseId)
+        if (difference || split || aRank !== 1) return difference
+        // Give each selected muscle one direct exercise before buying a second angle for any of them.
+        return Number(firstForPriority.has(b.exerciseId)) - Number(firstForPriority.has(a.exerciseId)) || priorityOrder(a) - priorityOrder(b)
+      })
     }
   }
+  // Core and rear-delt drills can accompany a Pull visit. A focus with none of its actual pulls or presses
+  // routes back to the place/focus choices instead of starting an accessory workout under the split's name.
+  if (split && !items.some((it) => (focus === 'pull' ? PULLING_PATTERNS : PRESSING_PATTERNS).has(exOf(it).pattern))) items.length = 0
   if (introductory && items.length) {
     items.splice(4)
     notes.push('Start with up to four movements and two sets each. Leave about three reps in reserve. The next step opens after two days with several manageable sets across at least two lifts.')
@@ -1008,9 +1112,16 @@ export function planGymExercises(input: GymSessionInput) {
    * is dropped only when not even one set of each fits.
    */
   const allocateSplitDay = () => {
+    const mainMuscles = new Set(splitMains.flatMap((it) => exOf(it).primary))
+    const armSlot = reserveExtension && (input.capacity?.buildUpSetLimit ?? Infinity) <= 12 && items.some((it) => isLongHeadExtension(exOf(it)))
     const priorityRank = (it: (typeof items)[number]) => {
       const ex = GYM_EXERCISE_BY_ID[it.exerciseId]
-      return ex.primary.some((m) => requested.has(m)) ? 0 : isPriority(ex) ? 1 : 2
+      const own = ex.primary.filter((m) => requested.has(m))
+      // A main lift already delivers the selected muscle's first four sets. When capacity will only fund
+      // one more exercise, a due extension comes before a third press that repeats those same targets.
+      const thirdPress = PRESSING_PATTERNS.has(ex.pattern) || ex.pattern === 'chest-fly'
+      if (own.length && (!armSlot || !thirdPress || own.some((m) => !mainMuscles.has(m)))) return 0
+      return dueArm(ex) ? 1 : own.length ? 2 : isPriority(ex) ? 3 : 4
     }
     // Speed and power work a power goal puts first keeps its place ahead of the lifts, fresh (`goalEmphasis`).
     const power = items.filter((it) => !splitMains.includes(it) && GYM_EXERCISE_BY_ID[it.exerciseId].explosive)
@@ -1157,9 +1268,10 @@ export function planGymExercises(input: GymSessionInput) {
   // named for, and a short day, which has no such room, builds exactly what it always did.
   let fillNotes = () => {}
   if (focus !== 'athletic' && !introductory && fits && items.length && (splitDose || !trimmed)) {
-    const slotPatterns = new Set<Pattern>(SLOTS[focus].flat())
-    if ((focus === 'pull' || focus === 'upper') && (input.minutes >= 75 || priority.has('traps'))) slotPatterns.add('shrug')
-    if (input.minutes >= 75) {
+    const slotPatterns = new Set<Pattern>(splitCoverage(focus).flat())
+    const fullHour = minutes >= MAX_LIFTING_MIN
+    if ((focus === 'pull' || focus === 'upper') && (fullHour || priority.has('traps'))) slotPatterns.add('shrug')
+    if (fullHour) {
       slotPatterns.add('core-anti-rotation')
       slotPatterns.add('core-flexion')
     }
@@ -1176,7 +1288,7 @@ export function planGymExercises(input: GymSessionInput) {
       if (ex.pattern.startsWith('core-')) {
         const chosen = ex.primary.some((m) => requested.has(m) || (!input.athletePriority && priority.has(m)))
         const core = items.filter((it) => GYM_EXERCISE_BY_ID[it.exerciseId].pattern.startsWith('core-'))
-        return (chosen || input.minutes >= 75 || !core.length) &&
+        return (chosen || fullHour || !core.length) &&
           core.filter((it) => GYM_EXERCISE_BY_ID[it.exerciseId].pattern === ex.pattern).length < (chosen ? 2 : 1)
       }
       if (!UPPER_ISOLATION.has(ex.pattern)) return true
@@ -1334,13 +1446,6 @@ export function planGymExercises(input: GymSessionInput) {
       }
       else break
     }
-  } else if (items.length && factor > 1 && !introductory) {
-    for (let i = 0; i < items.length; i++) {
-      const ex = GYM_EXERCISE_BY_ID[items[i].exerciseId]
-      if (ex.dose || steered.has(ex.id) || smallDose.has(ex.id) || items[i].finisher) continue
-      if (total() + blockMinutes(1, items[i].restSec) > minutes) break
-      items[i] = { ...items[i], sets: items[i].sets + 1 }
-    }
   }
   const buildUpLimit = input.capacity?.buildUpSetLimit
   // A Push or Pull day's priorities change its order and sets inside `allocateSplitDay`; they never take a main compound's sets.
@@ -1348,6 +1453,18 @@ export function planGymExercises(input: GymSessionInput) {
     const behind = input.weeklyPriority.filter((m) => requested.has(m) ||
       (combinedGoals && ((m === 'chest' || m === 'lats') && (focus === 'upper' || focus === 'full') ||
         (m === 'quads' || m === 'hamstrings') && (focus === 'lower' || focus === 'full'))))
+    if (combinedGoals && (focus === 'upper' || focus === 'lower') && minutes >= 35) {
+      const found = [...requested].filter((m) => !behind.includes(m) && items.some((it) => {
+        const ex = exOf(it)
+        return !ex.compound && ex.primary.length === 1 && ex.primary[0] === m && !spareIn(ex)
+      }))
+      if (found.length) {
+        // A skill projection can fill the weekly shortlist even if this is the athlete's only lifting
+        // visit for a chosen isolation. Their actual logged work decides whether it still needs time.
+        const logged = setsPerMuscle([], sessions, weekStart(now), now)
+        behind.unshift(...found.filter((m) => (logged[m] ?? 0) < 4))
+      }
+    }
     const withinBudget = () => total() <= minutes && setCount() <= Math.min(FILL_SESSION_SETS, buildUpLimit ?? Infinity)
     const fund = (muscle: Muscle) => {
       if (withinBudget()) return true
@@ -1409,6 +1526,16 @@ export function planGymExercises(input: GymSessionInput) {
       else otherAdded = added
     }
   }
+  // Fund the week's priorities at the normal dose first. Adding a hard-day set before that exchange could
+  // buy one long-rest compound by removing two accessory sets, leaving a harder visit with fewer sets.
+  if (factor > 1 && !introductory) {
+    for (const item of items) {
+      if (setCount() >= (buildUpLimit ?? Infinity)) break
+      const ex = exOf(item)
+      if (item.sets >= MAIN_COMPOUND_SETS + 1 || ex.dose || steered.has(ex.id) || smallDose.has(ex.id) || item.finisher) continue
+      if (total() + blockMinutes(1, item.restSec) <= minutes) item.sets++
+    }
+  }
   const capped = buildUpLimit !== undefined && focus !== 'athletic' && setCount() > buildUpLimit
   if (capped) {
     const chosen = (id: string) => protectSets.has(id) && GYM_EXERCISE_BY_ID[id].primary.some((m) => requested.has(m))
@@ -1464,6 +1591,32 @@ export function planGymExercises(input: GymSessionInput) {
       }
     }
     notes.push(`Your recent lifting supports up to ${buildUpLimit} working sets this visit. Completing that amount comfortably on two days helps build up the next sessions.`)
+  }
+  // At a recent-volume limit, an optional isolation can lend a set to a chosen muscle that is behind this
+  // week. A lone accessory set can yield on a short shared Upper day if that completes the chosen dose.
+  if (!introductory && buildUpLimit !== undefined && setCount() === buildUpLimit && !split && focus !== 'athletic' && factor >= 1) {
+    for (const m of input.weeklyPriority ?? []) {
+      if (!requested.has(m) || creditOf(m) >= 6) continue
+      const target = items.find((it) => exOf(it).primary.includes(m) && !it.finisher && !exOf(it).dose && !exOf(it).explosive &&
+        !steered.has(it.exerciseId) && !smallDose.has(it.exerciseId) && it.sets < MAIN_COMPOUND_SETS && roomFor(exOf(it)) > 0)
+      const single = focus === 'upper' && minutes < 30 && warm <= 2 && creditOf(m) >= 4 && input.weeklyPriority?.[0] === m
+      const donor = [...items].reverse().find((it) => (it.sets >= 2 || single) && !anchors.has(it.exerciseId) && !exOf(it).compound &&
+        !exOf(it).dose && !exOf(it).explosive && !it.finisher && !exOf(it).primary.some((muscle) => requested.has(muscle)))
+      if (!target || !donor) continue
+      const at = items.indexOf(donor)
+      const moved = single ? Math.min(donor.sets, MAIN_COMPOUND_SETS - target.sets, Math.ceil(6 - creditOf(m))) : 1
+      donor.sets -= moved
+      if (!donor.sets) items.splice(at, 1)
+      target.sets += moved
+      if (total() > minutes) {
+        target.sets -= moved
+        if (!donor.sets) items.splice(at, 0, donor)
+        donor.sets += moved
+      } else {
+        if (!donor.sets) dropped.unshift(exOf(donor).name)
+        break
+      }
+    }
   }
   const strongerLegWork = [...legPractice].flatMap(([base, practice]) => practice.working ? [{ base, ...practice.working }] : [])
   const reported = input.capacity?.reportedPullups
@@ -1522,6 +1675,45 @@ export function planGymExercises(input: GymSessionInput) {
     notes.push(`Lifting is capped at about ${cappedAt} of your ${input.minutes} minutes (a coaching convention, not a measured limit): accessories and finishers give way before any main lift.`)
   }
   const setLimit = introductory ? 8 : capped ? buildUpLimit : undefined
+  // Only the finished split can spare time for another muscle. A gap in real logs
+  // can take one or two easy sets, never a missing main movement's place.
+  if (input.catchUp && !introductory && fits && items.length >= 3 && minutes >= 30 && factor >= 1 &&
+      focus !== 'full' && focus !== 'athletic' && !lightPress) {
+    const candidates = availableAt(location).filter((e) => !fitsGymFocus(focus, e) && !e.explosive && !e.technical && !e.dose &&
+      !items.some((it) => movement(exOf(it)) === movement(e)) &&
+      usable(e) && joinable(e) && roomFor(e) > 0 && !setAside.has(e.id) && !location?.hardHere?.includes(e.id) &&
+      ratings[e.id] !== 'dislike' && !e.primary.some((m) => spare.has(m) || input.catchUp!.protected.includes(m)))
+    for (const due of input.catchUp.due) {
+      if (items.some((it) => catchUpMuscles(exOf(it)).includes(due.muscle))) continue
+      const movement = candidates.filter((e) => e.primary.includes(due.muscle))
+        .sort((a, b) => scoreOf(a) - scoreOf(b) || Number(lastLogged.has(b.id)) - Number(lastLogged.has(a.id)))[0]
+      if (!movement) continue
+      const extra = { ...makeItem(movement, false, 2), catchUp: due }
+      extra.plan = { ...extra.plan, targetRpe: Math.min(7, extra.plan.targetRpe) }
+      extra.sets = Math.min(2, roomFor(movement))
+      // For a muscle the athlete explicitly chose, an optional accessory can
+      // lend its second set. All movements stay, including the split's direct arm work.
+      const chosenGap = input.athletePriority?.includes(due.muscle)
+      const protectedAccessory = (it: typeof items[number]) => isPriority(exOf(it)) || protectSets.has(it.exerciseId)
+      const donors = [...items].reverse().filter((it) => it.sets > (chosenGap ? 1 : 2) && !exOf(it).compound && !it.practice && !it.finisher &&
+        !['triceps', 'biceps'].includes(exOf(it).pattern) && !anchors.has(it.exerciseId) &&
+        !it.pairedWith && !exOf(it).primary.some((m) => input.athletePriority?.includes(m)) && (chosenGap || !protectedAccessory(it)))
+        .sort((a, b) => Number(protectedAccessory(a)) - Number(protectedAccessory(b)))
+      const countSets = () => items.reduce((sum, it) => sum + it.sets, 0)
+      items.push(extra)
+      const fitsExtra = () => total() <= minutes && countSets() <= (setLimit ?? Infinity)
+      if (!fitsExtra()) extra.sets = 1
+      const donor = !fitsExtra() ? donors[0] : undefined
+      if (donor) donor.sets--
+      if (fitsExtra()) {
+        putInOrder(items)
+        notes.push(catchUpLine(due))
+        break
+      }
+      if (donor) donor.sets++
+      items.pop()
+    }
+  }
   // A day that cannot have a movement it is named for says why, rather than handing over a Push day of one dead bug
   // (or nothing) under its name: the athlete's own switches, a rested joint, the kit, or a gate not reached yet. A
   // movement left out for time or rotated to the next visit is not refused, and the time fit already names it.
@@ -1552,12 +1744,22 @@ export function planGymExercises(input: GymSessionInput) {
       if (note) notes.push(note)
     }
   } else {
-    for (const group of namedGroups(focus, lightPress)) {
+    const groups = namedGroups(focus, lightPress)
+    const hasOnePull = (focus === 'full' || focus === 'upper') && items.some((it) => ['horizontal-pull', 'vertical-pull'].includes(exOf(it).pattern))
+    for (const group of hasOnePull ? mainGroups(focus, minutes, lightPress) : groups) {
       if (items.some((it) => group.includes(exOf(it).pattern))) continue
       const options = here.filter((e) => !e.explosive && group.includes(e.pattern))
       if (options.some(usable)) continue
       const note = refusal(namedGroupLabel(group), options)
       if (note) notes.push(note)
+    }
+    if (focus === 'full' && introductory && !requested.size) {
+      const hasKnee = items.some((it) => ['squat', 'lunge'].includes(exOf(it).pattern))
+      const hasHip = items.some((it) => exOf(it).pattern === 'hinge')
+      const omitted = hasKnee ? ['hinge'] : ['squat', 'lunge']
+      if (hasKnee !== hasHip && here.some((e) => omitted.includes(e.pattern) && !e.explosive && usable(e))) {
+        notes.push('Your starter plan covers one lower-body pattern today. Your logged squat, lunge and hinge sets help choose the next one.')
+      }
     }
   }
   const planned = new Set(items.map((it) => it.exerciseId))
@@ -1577,6 +1779,9 @@ export function buildGymSession(input: GymSessionInput): GymPlan {
     ...item,
     suggestion: suggestLoad({ exerciseId: item.exerciseId, location: input.location, sessions: input.sessions, plan: item.plan, youth: input.youth, now }),
   }))
+  for (const item of items) if (item.catchUp) {
+    item.suggestion = { ...item.suggestion, why: `${catchUpLine(item.catchUp)} ${item.suggestion.why}` }
+  }
   for (const item of items) if (item.practice) {
     const reps = item.plan.range[0]
     const firstPull = item.exerciseId === 'pull-up' && input.capacity?.tryPullup

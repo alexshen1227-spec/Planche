@@ -5,6 +5,7 @@ import { EXERCISE_BY_ID } from '../data/exercises'
 import { SKILLS } from '../data/skills'
 import { addDays, weekStart } from './time'
 import { isAssisted } from './progression'
+import { SKILL_PULLUP_PREPARATION } from '../data/skills/frontLever'
 
 /**
  * The week's work, in the three currencies that move a planche: practice time
@@ -55,6 +56,9 @@ export function workSets(skill: SkillId): { strength: Set<string>; support: Set<
         if (spec) ids.add(spec.exerciseId)
       }
     }
+    if (ids.has('pullup')) for (const easier of SKILL_PULLUP_PREPARATION) ids.add(easier)
+    if (ids.has('inverted-row')) ids.add('band-seated-row')
+    if (ids.has('pike-pushup')) ids.add('kneeling-pike-pushup')
     sets = { strength: new Set(), support: new Set() }
     for (const id of ids) {
       const exercise = EXERCISE_BY_ID[id]

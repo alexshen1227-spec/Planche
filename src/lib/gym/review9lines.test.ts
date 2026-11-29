@@ -169,6 +169,7 @@ describe('7, 9. lines the screens print', () => {
   it('left-out copy names the lifts own minutes, not the whole session', () => {
     expect(leftOutLine(['Curl'], 20, 25)).toContain('Left out to fit 20 minutes of lifting (the lifts’ own minutes, after a 25-minute opener): Curl.')
     expect(leftOutLine(['Curl'], 45)).toBe('Left out to fit 45 minutes of lifting: Curl.')
+    expect(leftOutLine(['Incline press'], 55, undefined, 11)).toBe('Today’s plan allows up to 11 working sets in 55 minutes of lifting. Exercises left out today include Incline press.')
     expect(leftOutLine([], 45)).toBeNull()
   })
 

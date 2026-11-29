@@ -5,6 +5,7 @@ import { SKILLS } from '../../data/skills'
 import type { AppState, Category, Session, SetLog, SkillId } from '../../types'
 import type { GoalWeights, GymSession, GymSet, OutsideActivity, SportLoadAreas, TrainingPrefs } from '../gym/types'
 import { sportBetween } from './sport'
+import { catchUpMuscles } from '../gym/catchUp'
 
 /**
  * One count for everything an athlete does: gym sets, skill sets and outside
@@ -465,21 +466,25 @@ export function emphasisFor(goals: GoalWeights): {
  * When each muscle was last trained — a working gym set (primary or
  * secondary) or a skill set that loads it. Absent means never in the history.
  */
-export function lastTrainedAt(state: Pick<AppState, 'sessions' | 'gym'>, now: number): Partial<Record<Muscle, number>> {
+export function lastTrainedAt(state: Pick<AppState, 'sessions' | 'gym'>, now: number, forCatchUp = false): Partial<Record<Muscle, number>> {
   const out: Partial<Record<Muscle, number>> = {}
   const mark = (credit: Credit, at: number) => {
     for (const m of Object.keys(credit) as Muscle[]) if (at <= now && (out[m] ?? 0) < at) out[m] = at
   }
   for (const s of state.sessions) {
+    if (s.startedAt > now) continue
     for (const set of s.sets) {
       const l = skillSetLoading(set.exerciseId, set.section)
-      if (l && skillVolumeCredit(set) > 0) mark(l.muscles, s.startedAt)
+      if (l && skillVolumeCredit(set) > 0) mark(l.muscles, set.at ?? s.startedAt)
     }
   }
   for (const s of state.gym?.sessions ?? []) {
+    if (s.startedAt > now) continue
     for (const log of s.exercises) {
       const l = gymSetLoading(log.exerciseId)
-      if (l && log.sets.some((x) => !x.warmup && x.reps > 0)) mark(l.muscles, s.startedAt)
+      if (!l) continue
+      const muscles = forCatchUp ? Object.fromEntries(catchUpMuscles(GYM_EXERCISE_BY_ID[log.exerciseId]).map((m) => [m, 1])) : l.muscles
+      for (const set of log.sets) if (!set.warmup && set.reps > 0) mark(muscles, set.at ?? s.startedAt)
     }
   }
   return out

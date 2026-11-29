@@ -36,33 +36,35 @@ const credit = (b: ReturnType<typeof buildGymSession>, m: string) =>
  * and spare minutes raise the day's own exercises to four sets before anything new. Re-pinned on 2026-11-26 by the
  * generator stress test: a 20-minute full-body day keeps one set of its pull rather than dropping it (the movements a
  * day is named for are trimmed last), and a lighter 45-minute lower day takes its last set off the calf raise rather
- * than the squat it is named for.
+ * than the squat it is named for. The November 29 split update gives rows and vertical pulls separate slots,
+ * trains both pressing directions on Upper, and funds curls on Pull after the back compounds. The triceps slot
+ * buys direct extension work, with a long-head variation first when none has recent working sets.
  */
 const BEFORE: Record<string, string> = {
   'full|20|1|y': '19:goblet-squatx2,db-bench-pressx2,pull-upx1',
   'full|20|1|a': '19:goblet-squatx2,db-bench-pressx2,pull-upx1',
   'full|20|0.8|y': '17:goblet-squatx2,db-bench-pressx1,pull-upx1',
   'full|20|0.8|a': '17:goblet-squatx2,db-bench-pressx1,pull-upx1',
-  'full|30|1|y': '27:goblet-squatx2,db-bench-pressx2,pull-upx2,romanian-deadliftx2',
-  'full|30|1|a': '27:goblet-squatx2,db-bench-pressx2,pull-upx2,romanian-deadliftx2',
-  'full|30|0.8|y': '22:goblet-squatx2,db-bench-pressx2,pull-upx1,romanian-deadliftx1',
-  'full|30|0.8|a': '22:goblet-squatx2,db-bench-pressx2,pull-upx1,romanian-deadliftx1',
-  'full|45|1|y': '42:goblet-squatx2,db-bench-pressx2,pull-upx2,romanian-deadliftx2,db-rowx2,db-lateral-raisex2,diamond-push-upx2',
-  'full|45|1|a': '42:goblet-squatx2,db-bench-pressx2,pull-upx2,romanian-deadliftx2,db-rowx2,db-lateral-raisex2,diamond-push-upx2',
-  'full|45|0.8|y': '35:goblet-squatx2,db-bench-pressx2,pull-upx2,romanian-deadliftx2,db-rowx1,db-lateral-raisex1,diamond-push-upx1',
-  'full|45|0.8|a': '35:goblet-squatx2,db-bench-pressx2,pull-upx2,romanian-deadliftx2,db-rowx1,db-lateral-raisex1,diamond-push-upx1',
+  'full|30|1|y': '27:goblet-squatx2,db-bench-pressx2,pull-upx2,db-rowx2',
+  'full|30|1|a': '27:goblet-squatx2,db-bench-pressx2,pull-upx2,db-rowx2',
+  'full|30|0.8|y': '22:goblet-squatx2,db-bench-pressx2,pull-upx1,db-rowx1',
+  'full|30|0.8|a': '22:goblet-squatx2,db-bench-pressx2,pull-upx1,db-rowx1',
+  'full|45|1|y': '44:goblet-squatx2,db-bench-pressx2,pull-upx2,db-rowx2,romanian-deadliftx2,overhead-cable-extensionx2,db-lateral-raisex2,hanging-leg-raisex2',
+  'full|45|1|a': '44:goblet-squatx2,db-bench-pressx2,pull-upx2,db-rowx2,romanian-deadliftx2,overhead-cable-extensionx2,db-lateral-raisex2,hanging-leg-raisex2',
+  'full|45|0.8|y': '35:goblet-squatx2,db-bench-pressx2,pull-upx2,db-rowx2,romanian-deadliftx1,db-lateral-raisex1,diamond-push-upx1',
+  'full|45|0.8|a': '35:goblet-squatx2,db-bench-pressx2,pull-upx2,db-rowx2,romanian-deadliftx1,db-lateral-raisex1,diamond-push-upx1',
   'upper|20|1|y': '17:incline-db-pressx2,pull-upx2',
   'upper|20|1|a': '17:incline-db-pressx2,pull-upx2',
   'upper|20|0.8|y': '14:incline-db-pressx2,pull-upx1',
   'upper|20|0.8|a': '14:incline-db-pressx2,pull-upx1',
-  'upper|30|1|y': '27:incline-db-pressx2,pull-upx2,db-bench-pressx2,db-rowx2',
-  'upper|30|1|a': '27:incline-db-pressx2,pull-upx2,db-bench-pressx2,db-rowx2',
-  'upper|30|0.8|y': '22:incline-db-pressx2,pull-upx2,db-bench-pressx1,db-rowx1',
-  'upper|30|0.8|a': '22:incline-db-pressx2,pull-upx2,db-bench-pressx1,db-rowx1',
-  'upper|45|1|y': '44:incline-db-pressx2,pull-upx2,db-bench-pressx2,db-rowx2,db-lateral-raisex2,diamond-push-upx2,barbell-curlx2,face-pullx2',
-  'upper|45|1|a': '44:incline-db-pressx2,pull-upx2,db-bench-pressx2,db-rowx2,db-lateral-raisex2,diamond-push-upx2,barbell-curlx2,face-pullx2',
-  'upper|45|0.8|y': '38:incline-db-pressx2,pull-upx2,db-bench-pressx2,db-rowx2,db-lateral-raisex1,diamond-push-upx2,barbell-curlx1,face-pullx1',
-  'upper|45|0.8|a': '38:incline-db-pressx2,pull-upx2,db-bench-pressx2,db-rowx2,db-lateral-raisex1,diamond-push-upx2,barbell-curlx1,face-pullx1',
+  'upper|30|1|y': '27:incline-db-pressx2,pull-upx2,db-rowx2,db-shoulder-pressx2',
+  'upper|30|1|a': '27:incline-db-pressx2,pull-upx2,db-rowx2,db-shoulder-pressx2',
+  'upper|30|0.8|y': '22:incline-db-pressx2,pull-upx2,db-rowx1,db-shoulder-pressx1',
+  'upper|30|0.8|a': '22:incline-db-pressx2,pull-upx2,db-rowx1,db-shoulder-pressx1',
+  'upper|45|1|y': '43:incline-db-pressx2,pull-upx2,db-rowx2,db-shoulder-pressx2,overhead-cable-extensionx2,db-lateral-raisex2,barbell-curlx2,face-pullx2',
+  'upper|45|1|a': '43:incline-db-pressx2,pull-upx2,db-rowx2,db-shoulder-pressx2,overhead-cable-extensionx2,db-lateral-raisex2,barbell-curlx2,face-pullx2',
+  'upper|45|0.8|y': '37:incline-db-pressx2,pull-upx2,db-rowx2,db-shoulder-pressx2,db-lateral-raisex2,cable-pushdownx1,barbell-curlx1,face-pullx1',
+  'upper|45|0.8|a': '37:incline-db-pressx2,pull-upx2,db-rowx2,db-shoulder-pressx2,db-lateral-raisex2,cable-pushdownx1,barbell-curlx1,face-pullx1',
   'lower|20|1|y': '17:goblet-squatx2,romanian-deadliftx2',
   'lower|20|1|a': '17:goblet-squatx2,romanian-deadliftx2',
   'lower|20|0.8|y': '14:goblet-squatx2,romanian-deadliftx1',
@@ -73,8 +75,8 @@ const BEFORE: Record<string, string> = {
   'lower|30|0.8|a': '26:goblet-squatx2,romanian-deadliftx2,bulgarian-split-squatx2,leg-curlx1,leg-extensionx1',
   'lower|45|1|y': '43:goblet-squatx3,romanian-deadliftx3,bulgarian-split-squatx2,leg-curlx2,leg-extensionx2,standing-calf-raisex2,hanging-leg-raisex2',
   'lower|45|1|a': '43:goblet-squatx3,romanian-deadliftx3,bulgarian-split-squatx2,leg-curlx2,leg-extensionx2,standing-calf-raisex2,hanging-leg-raisex2',
-  'lower|45|0.8|y': '36:goblet-squatx3,romanian-deadliftx2,bulgarian-split-squatx2,leg-curlx2,leg-extensionx2,standing-calf-raisex1,hanging-leg-raisex1',
-  'lower|45|0.8|a': '36:goblet-squatx3,romanian-deadliftx2,bulgarian-split-squatx2,leg-curlx2,leg-extensionx2,standing-calf-raisex1,hanging-leg-raisex1',
+  'lower|45|0.8|y': '37:goblet-squatx3,romanian-deadliftx3,bulgarian-split-squatx2,leg-curlx2,leg-extensionx1,standing-calf-raisex1,hanging-leg-raisex1',
+  'lower|45|0.8|a': '37:goblet-squatx3,romanian-deadliftx3,bulgarian-split-squatx2,leg-curlx2,leg-extensionx1,standing-calf-raisex1,hanging-leg-raisex1',
   'push|20|1|y': '19:db-bench-pressx3,db-shoulder-pressx2',
   'push|20|1|y|s': '19:cable-incline-pressx2,db-lateral-raisex4',
   'push|20|1|a': '19:db-bench-pressx3,db-shoulder-pressx2',
@@ -91,10 +93,10 @@ const BEFORE: Record<string, string> = {
   'push|30|0.8|y|s': '23:cable-incline-pressx2,db-lateral-raisex4,low-high-cable-flyx2',
   'push|30|0.8|a': '22:db-bench-pressx3,db-shoulder-pressx3',
   'push|30|0.8|a|s': '23:cable-incline-pressx2,db-lateral-raisex4,low-high-cable-flyx2',
-  'push|45|1|y': '44:db-bench-pressx4,db-shoulder-pressx4,incline-db-pressx2,diamond-push-upx2,db-lateral-raisex3',
-  'push|45|1|a': '44:db-bench-pressx4,db-shoulder-pressx4,incline-db-pressx2,diamond-push-upx2,db-lateral-raisex3',
-  'push|45|0.8|y': '37:db-bench-pressx4,db-shoulder-pressx4,incline-db-pressx2,db-lateral-raisex2',
-  'push|45|0.8|a': '37:db-bench-pressx4,db-shoulder-pressx4,incline-db-pressx2,db-lateral-raisex2',
+  'push|45|1|y': '44:db-bench-pressx4,db-shoulder-pressx4,incline-db-pressx2,overhead-cable-extensionx2,db-lateral-raisex4',
+  'push|45|1|a': '44:db-bench-pressx4,db-shoulder-pressx4,incline-db-pressx2,overhead-cable-extensionx2,db-lateral-raisex4',
+  'push|45|0.8|y': '35:db-bench-pressx4,db-shoulder-pressx4,db-lateral-raisex2,cable-pushdownx2',
+  'push|45|0.8|a': '35:db-bench-pressx4,db-shoulder-pressx4,db-lateral-raisex2,cable-pushdownx2',
   'pull|20|1|y': '19:pull-upx2,db-rowx3',
   'pull|20|1|a': '19:pull-upx2,db-rowx3',
   'pull|20|0.8|y': '17:pull-upx2,db-rowx2',
@@ -103,10 +105,10 @@ const BEFORE: Record<string, string> = {
   'pull|30|1|a': '27:pull-upx4,db-rowx4',
   'pull|30|0.8|y': '22:pull-upx3,db-rowx3',
   'pull|30|0.8|a': '22:pull-upx3,db-rowx3',
-  'pull|45|1|y': '45:pull-upx4,db-rowx4,straight-arm-pulldownx2,face-pullx4,barbell-curlx3',
-  'pull|45|1|a': '45:pull-upx4,db-rowx4,straight-arm-pulldownx2,face-pullx4,barbell-curlx3',
-  'pull|45|0.8|y': '35:pull-upx4,db-rowx4,straight-arm-pulldownx2,face-pullx2',
-  'pull|45|0.8|a': '35:pull-upx4,db-rowx4,straight-arm-pulldownx2,face-pullx2',
+  'pull|45|1|y': '45:pull-upx4,db-rowx4,barbell-curlx4,straight-arm-pulldownx2,face-pullx3',
+  'pull|45|1|a': '45:pull-upx4,db-rowx4,barbell-curlx4,straight-arm-pulldownx2,face-pullx3',
+  'pull|45|0.8|y': '35:pull-upx4,db-rowx4,barbell-curlx2,straight-arm-pulldownx2',
+  'pull|45|0.8|a': '35:pull-upx4,db-rowx4,barbell-curlx2,straight-arm-pulldownx2',
   'athletic|20|1|y': '13:landing-stickx3,goblet-squatx3',
   'athletic|20|1|a': '18:jump-squatx3,explosive-push-upx3,goblet-squatx2',
   'athletic|20|0.8|y': '12:landing-stickx2,goblet-squatx3',
@@ -219,7 +221,9 @@ describe('1. long days use their minutes', () => {
     // A lighter day is lighter: the same long day at 0.6 has well under the usual sets.
     expect(sets(build('full', 120, { volumeFactor: 0.6 }))).toBeLessThan(sets(build('full', 120)) * 0.75)
     // A harder day has more than the usual one where the hour has room, and never fewer.
-    expect(sets(build('upper', 40, { volumeFactor: 1.2 }))).toBeGreaterThan(sets(build('upper', 40)))
+    // The current upper day takes about 39 minutes. With 40 available the remaining minute cannot fund a set.
+    expect(sets(build('upper', 40, { volumeFactor: 1.2 }))).toBeGreaterThanOrEqual(sets(build('upper', 40)))
+    expect(sets(build('upper', 42, { volumeFactor: 1.2 }))).toBeGreaterThan(sets(build('upper', 42)))
     expect(sets(build('upper', 75, { volumeFactor: 1.2 }))).toBeGreaterThanOrEqual(sets(build('upper', 75)))
   })
 

@@ -54,7 +54,7 @@ export function easierDragonFlag(id: string): string | undefined {
 
 export function preparesFor(exerciseId: string): UnassistedLift | undefined {
   if (exerciseId === 'incline-push-up' || exerciseId === 'kneeling-push-up') return 'push-up'
-  if (exerciseId === 'band-assisted-pull-up' || exerciseId === 'negative-pull-up') return 'pull-up'
+  if (exerciseId === 'band-assisted-pull-up' || exerciseId === 'negative-pull-up' || exerciseId === 'foot-assisted-ring-pull-up') return 'pull-up'
   return undefined
 }
 

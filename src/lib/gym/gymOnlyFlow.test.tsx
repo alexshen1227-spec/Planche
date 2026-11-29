@@ -183,7 +183,7 @@ it('shows the earned two-by-two floor prescription and moves only unfinished set
   const place = gym.locations[0]
   const floor: DraftItem = { exerciseId: 'push-up', restSec: 90, unit: 'kg', plan: { range: [2, 2], targetRpe: 7 },
     suggestion: { kind: 'bodyweight', reps: [2, 2], targetReps: 2, targetRpe: 7, easierId: 'kneeling-push-up', why: 'Two clean reps per set.' },
-    sets: [{ reps: 2, done: true, rpe: 7, at: Date.now() }, { reps: 2, done: false }] }
+    sets: [{ reps: 1, done: false, warmup: true }, { reps: 2, done: true, rpe: 7, at: Date.now() }, { reps: 2, done: false }] }
   const easier: DraftItem = { exerciseId: 'kneeling-push-up', restSec: 90, unit: 'kg', plan: { range: [8, 12], targetRpe: 7 }, sets: [{ reps: 8, done: false }] }
   render(<StoreProvider><GymPlayer draft={{ id: 'split', name: 'Upper', startedAt: Date.now(), locationId: place.id, items: [floor, easier] }} location={place} onClose={() => {}} /></StoreProvider>)
   expect(screen.getByText(/2 × 2 reps · stop about RPE 7/)).toBeTruthy()
@@ -694,7 +694,9 @@ it('keeps finished sets and applies a new pain check when Home reopens an unfini
   saveDraft({ id: 'open-work', startedAt: at, name: 'Full body', locationId: gym.locations[0].id, notes: 'Lunch break',
     items: [block('goblet-squat', squat), block('db-bench-press', press), block('push-up')] })
   render(<StoreProvider><FirstRun /></StoreProvider>)
-  fireEvent.click(within(screen.getByRole('region', { name: 'Today’s session' })).getByRole('button'))
+  const openWork = within(screen.getByRole('region', { name: 'Today’s session' }))
+  expect(openWork.getByText('2 sets logged in this draft.')).toBeTruthy()
+  fireEvent.click(openWork.getByRole('button', { name: 'Resume Full body' }))
   fireEvent.click(screen.getByRole('button', { name: 'Shoulders' }))
   fireEvent.click(screen.getByRole('button', { name: /it hurts.*keep off it/i }))
   const player = within(screen.getByRole('dialog', { name: 'Gym session' }))

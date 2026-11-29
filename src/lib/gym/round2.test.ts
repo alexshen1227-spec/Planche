@@ -113,6 +113,23 @@ describe('2. holds are counted in seconds', () => {
     expect(countWord(GYM_EXERCISE_BY_ID.plank, 12)).toBe('12 s')
     expect(countWord(GYM_EXERCISE_BY_ID['push-up'], 12)).toBe('12 reps')
   })
+  it('starts the next hold at a repeatable duration and eases after a hard or incomplete visit', () => {
+    const ex = GYM_EXERCISE_BY_ID['bent-knee-side-plank']
+    const plan = repPlanFor(ex, 'muscle', true)
+    const visit = (seconds: number[], rpe?: number, planned = seconds.length) => {
+      const s = session('hold', home.id, T0, ex.id, seconds.map((t) => set(undefined, t, rpe)))
+      s.exercises[0].plannedWorkingSets = planned
+      return s
+    }
+    const next = (s: GymSession, now = SOON) => suggestLoad({ exerciseId: ex.id, location: home, sessions: [s], plan, youth: true, now })
+    expect(next(visit([12, 15], 6)).targetReps).toBe(13)
+    expect(next(visit([12, 15], 6, 3)).targetReps).toBe(12)
+    expect(next(visit([8, 5], 9)).targetReps).toBe(4)
+    expect(next(visit([12, 15])).targetReps).toBe(12)
+    expect(next(visit([20, 20], 6)).targetReps).toBe(20)
+    expect(next(visit([16, 20], 6), NOW).targetReps).toBeLessThan(16)
+    expect(draftItemFor(ex, home, [visit([12, 15], 6)], true, 2, SOON).sets.map((s) => s.reps)).toEqual([13, 13])
+  })
   it('keeps the longest hold as the record', () => {
     const hist = [session('p', 'home', T0, 'plank', [set(undefined, 25), set(undefined, 41), set(undefined, 30)])]
     expect(gymRecords(hist).plank.longestHold).toMatchObject({ sec: 41 })
@@ -125,6 +142,14 @@ describe('3. a lift with no effort logged still moves up, after two sessions at 
   const squat = (id: string, day: number, kg: number, reps: number[], rpe?: number) =>
     session(id, 'a', T0 + day * DAY, 'back-squat', reps.map((r) => set(kg, r, rpe)))
   const next = (sessions: GymSession[], youth = false) => suggestLoad({ exerciseId: 'back-squat', location: gymA, sessions, plan, youth, now: SOON })
+  it('uses a newer zero-rep attempt and keeps two unrated entries on one day from earning a heavier load', () => {
+    const prior = squat('good', 0, 60, [10, 10], 7)
+    expect(next([prior, squat('miss', 2, 60, [0], 8)]).kg).toBeLessThan(60)
+    expect(next([squat('am', 3, 60, [10, 10]), squat('pm', 3.01, 60, [10, 10])]).kind).toBe('repeat')
+    const missedTop = squat('top', 2, 60, [10, 10], 7)
+    missedTop.exercises[0].sets.push(set(62.5, 0, 9, missedTop.startedAt))
+    expect(next([prior, missedTop])).toMatchObject({ kg: 60, kind: 'repeat' })
+  })
   it('repeats after one unrated session at the top (the pinned rule)', () => {
     const s = next([squat('a', 0, 60, [12, 12, 12])])
     expect(s.kind).toBe('repeat')

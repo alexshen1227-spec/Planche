@@ -20,8 +20,8 @@ import { endTheDay, useDayMarks, useNextBlock } from '../../lib/plan/nextBlock'
 import { useTodayChoice } from '../../lib/plan/todayChoice'
 import { useStore } from '../../lib/store'
 import { useToday } from '../../lib/useToday'
-import { latestPartialToday } from '../../lib/gym/draft'
-import { PartialWorkout } from '../gym/PartialWorkout'
+import { latestPartialToday, type GymDraft } from '../../lib/gym/draft'
+import { OpenGymWorkout, PartialWorkout } from '../gym/PartialWorkout'
 import { PartialSkillWorkout } from './PartialSkillWorkout'
 import { countsSkillDay, latestSkillPartial } from '../../lib/skillSession'
 import type { WorkoutRequest } from '../../types'
@@ -35,7 +35,7 @@ import { WeekPreview } from './WeekPreview'
 export type { GymEntry, GymPreset }
 
 const QUICK = [15, 20, 30, 45, 60, 90]
-const READINESS_LABEL: Record<ReadinessLevel, string> = { light: 'Light day', normal: 'Normal day', push: 'Push day' }
+const READINESS_LABEL: Record<ReadinessLevel, string> = { light: 'Light day', normal: 'Normal day', push: 'Ready for extra volume' }
 
 /**
  * Today, as one recommended session: calisthenics, or the gym — opening with a
@@ -46,11 +46,13 @@ export function TodayPlanCard({
   startWorkout,
   onStartGym,
   onSwitch,
+  openGym,
 }: {
   startWorkout: (request: WorkoutRequest) => void
   onStartGym: (preset: GymEntry) => void
   /** Told when the athlete picks the other kind for today; the card re-plans today as that kind itself. */
   onSwitch?: (kind: 'calisthenics' | 'gym') => void
+  openGym?: GymDraft | null
 }) {
   const { state } = useStore()
   // "I have X minutes" and "Rather do … today?" are today's choice on every
@@ -78,6 +80,7 @@ export function TodayPlanCard({
   const remembered = useNextBlock<GymPreset>(todayKey)
   const stage = dayStage(state, plan, Date.now(), marks)
   const allDone = stage === 'done'
+  const endedAtRest = marks.ended && !skillDone && !gymDone
   const skillPartial = stage === 'skill-partial' ? latestSkillPartial(state.sessions) : undefined
   const partial = allDone ? latestPartialToday(state.gym?.sessions) : undefined
   // A gym day whose opener is saved: the lifts are what is left, whatever the planner now calls the day.
@@ -100,7 +103,7 @@ export function TodayPlanCard({
       : plan.gym.volumeFactor < 1
         ? 'Kept light today'
         : plan.gym.volumeFactor > 1
-          ? 'One more set on each lift today'
+          ? 'Extra sets where they fit today'
           : 'Built from your place’s equipment'
     : ''
   const start = () => {
@@ -134,7 +137,7 @@ export function TodayPlanCard({
     <Card className="mb-5">
       <div className="flex items-center justify-between gap-2">
         <h2 className="font-display text-title3 font-semibold">
-          {partial || skillPartial ? 'Today’s saved workout' : allDone ? 'Today: done' : liftsNext ? 'Today: the lifts are next' : plan.rest ? 'Today: rest' : `Today: ${plan.minutes} minutes`}
+          {openGym ? 'Your open workout' : partial || skillPartial ? 'Today’s saved workout' : endedAtRest ? 'Day ended' : allDone ? 'Today: done' : liftsNext ? 'Today: the lifts are next' : plan.rest ? 'Today: rest' : `Today: ${plan.minutes} minutes`}
         </h2>
         <button onClick={() => setSheet('settings')} className="min-h-11 px-1 text-footnote font-medium text-accent-text">
           Goals and schedule
@@ -161,6 +164,7 @@ export function TodayPlanCard({
         ))}
       </div>
 
+      {plan.gymUnavailable && !openGym && !allDone && !liftsNext && <p className="mt-3 rounded-control bg-raised p-3 text-footnote text-ink2">{plan.gymUnavailable}</p>}
       {plan.readiness && !plan.rest ? (
         <p className="mt-3 flex items-start gap-2 text-footnote leading-snug text-ink2">
           <span
@@ -174,7 +178,11 @@ export function TodayPlanCard({
         </p>
       ) : null}
 
-      {skillPartial ? (
+      {openGym ? (
+        <section className="mt-4 rounded-inner bg-raised p-4" aria-label="Today’s session">
+          <OpenGymWorkout draft={openGym} onContinue={() => onStartGym({ openDraftId: openGym.id })} />
+        </section>
+      ) : skillPartial ? (
         <section className="mt-4 rounded-inner bg-raised p-4" aria-label="Today’s session">
           <PartialSkillWorkout session={skillPartial} startWorkout={startWorkout} />
         </section>
@@ -182,8 +190,8 @@ export function TodayPlanCard({
         <section className="mt-4 rounded-inner bg-raised p-4" aria-label="Today’s session">
           {partial ? <PartialWorkout session={partial} onContinue={() => onStartGym({ resumeSessionId: partial.id })} /> : <div className="flex items-start gap-3">
             <span className="min-w-0 flex-1">
-              <span className="block text-body font-semibold">Today’s main session is done</span>
-              <span className="block text-caption text-ink3">Nothing more is planned today. Rest is part of the plan.</span>
+              <span className="block text-body font-semibold">{endedAtRest ? 'You ended training for today.' : 'Today’s main session is done'}</span>
+              {!endedAtRest && <span className="block text-caption text-ink3">Nothing more is planned today. Rest is part of the plan.</span>}
             </span>
             {marker(true, 1)}
           </div>}
@@ -266,7 +274,7 @@ export function TodayPlanCard({
         }}>Recalculate today’s session</button>
       )}
 
-      {plan.reasons.length && !allDone && !liftsNext ? (
+      {plan.reasons.length && !plan.gymUnavailable && !allDone && !liftsNext ? (
         <details className="group mt-3 rounded-inner border border-line" open={plan.rest || plan.readiness?.level === 'light' ? true : undefined}>
           <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-3 py-2 text-footnote font-semibold text-ink2">
             Why this session

@@ -451,6 +451,8 @@ function sanitizeRemainder(raw: unknown, lose: Lose, where: string): GymRemainde
       } : undefined
     if (sets.length) items.push({
       exerciseId: it.exerciseId, sets, unit: it.unit, restSec: clamp(it.restSec, 0, 1800, 90),
+      ...(MUSCLE_IDS.has(it.catchUp?.muscle) && Number.isSafeInteger(it.catchUp.days) && it.catchUp.days >= 7
+        ? { catchUp: { muscle: it.catchUp.muscle, days: it.catchUp.days } } : {}),
       ...(it.measure === 'seconds' && GYM_EXERCISE_BY_ID[it.exerciseId]?.pattern === 'carry' ? { measure: 'seconds' as const } : {}),
       ...(rackTarget ? { rackTarget } : {}),
       ...(it.countTarget && Number.isInteger(it.countTarget.count) && it.countTarget.count > 0 && it.countTarget.count <= maxCountFor(it.exerciseId)

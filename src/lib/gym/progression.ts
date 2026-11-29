@@ -205,6 +205,7 @@ export function lastPerformance(
   locationId?: string,
   before = Infinity,
   keep?: (set: GymSet) => boolean,
+  includeMisses = false,
 ): LastPerformance | null {
   let latest: LastPerformance | null = null
   for (let i = sessions.length - 1; i >= 0; i--) {
@@ -212,7 +213,8 @@ export function lastPerformance(
     if (s.startedAt >= before || (latest && s.startedAt <= latest.session.startedAt)) continue
     if (locationId !== undefined && s.locationId !== locationId) continue
     const sets = s.exercises.flatMap((log) => log.exerciseId === exerciseId
-      ? log.sets.filter((set) => !set.warmup && set.reps > 0 && (set.at ?? s.startedAt) <= before && (!keep || keep(set))) : [])
+      ? log.sets.filter((set) => !set.warmup && (set.reps > 0 || (includeMisses && set.reps === 0)) &&
+        (set.at ?? s.startedAt) <= before && (!keep || keep(set))) : [])
     if (sets.length) latest = { session: s, sets }
   }
   return latest
@@ -226,11 +228,11 @@ export function portableReps(ex: GymExercise): boolean {
     (ex.needs.every((group) => group.every((item) => item === 'floor')) || ex.id === 'sissy-squat')
 }
 
-export function comparablePerformance(sessions: GymSession[], exerciseId: string, locationId?: string, now = Infinity, keep?: (set: GymSet) => boolean): LastPerformance | null {
-  const local = lastPerformance(sessions, exerciseId, locationId, now, keep)
+export function comparablePerformance(sessions: GymSession[], exerciseId: string, locationId?: string, now = Infinity, keep?: (set: GymSet) => boolean, includeMisses = false): LastPerformance | null {
+  const local = lastPerformance(sessions, exerciseId, locationId, now, keep, includeMisses)
   const ex = GYM_EXERCISE_BY_ID[exerciseId]
   if (!ex || !portableReps(ex) || local?.sets.some((s) => (s.kg ?? 0) > 0)) return local
-  const latest = lastPerformance(sessions, exerciseId, undefined, now, (set) => !set.kg && (!keep || keep(set)))
+  const latest = lastPerformance(sessions, exerciseId, undefined, now, (set) => !set.kg && (!keep || keep(set)), includeMisses)
   return latest && (!local || latest.session.startedAt > local.session.startedAt) ? latest : local
 }
 
@@ -243,7 +245,7 @@ export function sharedEstimate(sessions: GymSession[], exerciseId: string, befor
   const ex = GYM_EXERCISE_BY_ID[exerciseId]
   if (!ex || !isFreeWeight(ex)) return null
   const cutoff = Number.isFinite(before) ? before - LOAD_HISTORY_WINDOW : -Infinity
-  const latest = lastPerformance(sessions, exerciseId, undefined, before, (set) => !isUnloadedSet(ex, set))
+  const latest = lastPerformance(sessions, exerciseId, undefined, before, (set) => !isUnloadedSet(ex, set), true)
   if (!latest || latest.session.startedAt < cutoff) return null
   let best: number | null = null
   for (const set of latest.sets) {
@@ -261,12 +263,10 @@ export const NO_STEP_UP_DAYS = 28
 export const STEP_DOWN_DAYS = 42
 
 /** What to say for work counted in contacts or runs: quality and rest, never "add reps". */
-function countedWhy(ex: GymExercise, plan: RepPlan, lastSeconds?: number[]): string {
+function countedWhy(ex: GymExercise, plan: RepPlan): string {
   const [lo, hi] = plan.range
   if (ex.count === 'seconds') {
-    return lastSeconds?.length
-      ? `Aim to beat last time’s ${lastSeconds.join(', ')} seconds: add a few seconds, and stop the moment the line breaks.`
-      : `Hold ${lo}–${hi} seconds a set, in a straight clean line. Stop when form goes, not at a number.`
+    return `Start with ${lo} seconds${ex.unilateral ? ' on each side' : ' per set'}. Breathe through the hold and finish while you can keep your position.`
   }
   const dist = ex.distanceM ? ` of about ${ex.distanceM} m` : ''
   if (ex.pattern === 'sprint') {
@@ -321,14 +321,14 @@ function failedStepsAbove(
   let failed = 0
   let before = from.startedAt
   for (let i = 0; i < 16; i++) {
-    const prev = lastPerformance(sessions, exerciseId, locationId, before, keep)
+    const prev = lastPerformance(sessions, exerciseId, locationId, before, keep, true)
     if (!prev) break
     if (from.startedAt - prev.session.startedAt > FAILED_STEP_MEMORY_DAYS * 86_400_000) break
     before = prev.session.startedAt
     const load = workingLoad(prev.sets.map((s) => s.kg ?? 0), 'heaviest')
     if (!(load > kg + 0.01)) continue
     const atHeavier = prev.sets.filter((s) => (s.kg ?? 0) === load)
-    const fell = atHeavier.some((s) => s.reps < lo && (s.rpe ?? 0) >= 9.5) ||
+    const fell = atHeavier.some((s) => s.reps === 0 || (s.reps < lo && (s.rpe ?? 0) >= 9.5)) ||
       shortAtHighEffort(atHeavier, lo, targetRpe) || failedWithoutEffort(atHeavier, lo)
     if (!fell) break
     failed++
@@ -424,7 +424,7 @@ export function suggestLoad(input: {
   const addedLoad = takesAddedLoad(ex, location)
   const keep = (set: GymSet) => countUnit(ex, set) === countUnit(ex) && !isUnloadedSet(ex, set) &&
     (!recordsZeroLoad(ex) || set.kg !== undefined) && (ex.load !== 'bodyweight' || !ex.stepFrom || addedLoad || !set.kg)
-  const previous = comparablePerformance(sessions, exerciseId, location?.id, now, keep)
+  const previous = comparablePerformance(sessions, exerciseId, location?.id, now, keep, true)
   const last = previous && (!Number.isFinite(now) || previous.session.startedAt >= now - LOAD_HISTORY_WINDOW) ? previous : null
   const step = stepKgFor(ex, location)
   const top = maxKgFor(ex, location)
@@ -511,7 +511,7 @@ export function suggestLoad(input: {
       (logs[0].plannedWorkingSets === 1 || (logs[0].plannedWorkingSets === undefined && s.completion === 'full' && !!logs[0].repRange))
   }
   const single = !stale && !unfinished && atLoad.length === 1 && hitTop(atLoad[0]) && singleDose(last.session)
-  const previousSingle = single ? lastPerformance(sessions, exerciseId, location?.id, last.session.startedAt, keep) : null
+  const previousSingle = single ? lastPerformance(sessions, exerciseId, location?.id, last.session.startedAt, keep, true) : null
   const repeatedSingle = Boolean(previousSingle && singleDose(previousSingle.session) &&
     dayKey(previousSingle.session.startedAt) !== dayKey(last.session.startedAt) &&
     last.session.startedAt - previousSingle.session.startedAt <= NO_STEP_UP_DAYS * 86_400_000 &&
@@ -520,7 +520,7 @@ export function suggestLoad(input: {
   // same repeatability. Stopping after one of several prescribed sets cannot.
   const allTop = !stale && !unfinished && (atLoad.length >= 2 || repeatedSingle) && atLoad.every(hitTop)
   const reachedTopOnPreviousVisit = () => {
-    const before = previousSingle ?? lastPerformance(sessions, exerciseId, location?.id, last.session.startedAt, keep)
+    const before = previousSingle ?? lastPerformance(sessions, exerciseId, location?.id, last.session.startedAt, keep, true)
     if (!before || dayKey(before.session.startedAt) === dayKey(last.session.startedAt) ||
         last.session.startedAt - before.session.startedAt > NO_STEP_UP_DAYS * 86_400_000 || unfinishedLiftSets(before.session, exerciseId)) return false
     const prior = before.sets.filter((s) => (s.kg ?? 0) === kg)
@@ -533,8 +533,9 @@ export function suggestLoad(input: {
   // in two sessions running is repeatable: that earns one step.
   const unratedTwice = (() => {
     if (stale || unfinished || allTop || atLoad.length < 2 || atLoad.some((s) => s.rpe !== undefined) || !atLoad.every((s) => s.reps >= hi)) return false
-    const before = lastPerformance(sessions, exerciseId, location?.id, last.session.startedAt, keep)
-    if (!before || unfinishedLiftSets(before.session, exerciseId)) return false
+    const before = lastPerformance(sessions, exerciseId, location?.id, last.session.startedAt, keep, true)
+    if (!before || unfinishedLiftSets(before.session, exerciseId) || dayKey(before.session.startedAt) === dayKey(last.session.startedAt) ||
+        last.session.startedAt - before.session.startedAt > NO_STEP_UP_DAYS * 86_400_000) return false
     const prior = before.sets.filter((s) => (s.kg ?? 0) === kg)
     return prior.length >= 2 && prior.every((s) => s.reps >= hi && (s.rpe === undefined || s.rpe <= plan.targetRpe + 0.5))
   })()
@@ -604,10 +605,32 @@ export function suggestLoad(input: {
       why: `One smooth ${ex.distanceM} m push per set. ${lighten ? 'Use a lighter load if needed to keep your speed.' : 'Keep the same plates while each push stays quick.'} Rest ${ex.dose!.restSec} seconds between pushes.` }
   }
   if (ex.load === 'bodyweight' && !(kg > 0)) {
-    if (ex.count) return { ...base, kind: 'bodyweight', why: countedWhy(ex, plan, working.map((s) => s.reps)) }
+    if (ex.count === 'seconds') {
+      const times = atLoad.map((s) => s.reps)
+      const shortest = Math.min(...times)
+      const hard = shortest === 0 || atLoad.some((s) => s.rpe !== undefined && s.rpe > plan.targetRpe + 0.5)
+      const controlled = !hard && !stale && !unfinished && atLoad.length >= 2 &&
+        atLoad.every((s) => s.rpe !== undefined && s.rpe <= plan.targetRpe)
+      // Use the hold the athlete could repeat. A small step also works for someone
+      // holding three seconds, for whom the default 20-second range is out of reach.
+      const stepSec = Math.max(1, Math.min(3, Math.round(shortest / 10)))
+      const next = away ? Math.min(lo, shortest - stepSec)
+        : shortest + (hard ? -stepSec : controlled ? stepSec : 0)
+      const targetReps = Math.max(1, Math.min(hi, next))
+      const reason = shortest === 0 ? 'Try a shorter lever or an easier hold from the exercise guide.'
+        : away ? 'Ease back in after time away.'
+        : hard ? 'Leave a little more time in reserve this visit.'
+        : unfinished ? 'Finish the planned sets at a comfortable duration before adding time.'
+        : controlled && targetReps > shortest ? 'Each set was under control, so try a little longer.'
+        : controlled && shortest >= hi ? 'You reached the top of the range. Keep that position steady or explore a harder version in the exercise guide.'
+        : 'Repeat a duration you can control across sets.'
+      return { ...base, kind: 'bodyweight', targetReps,
+        why: `Last time you held ${times.join(', ')} seconds. Aim for ${targetReps} seconds${ex.unilateral ? ' on each side' : ' per set'}. ${reason}` }
+    }
+    if (ex.count) return { ...base, kind: 'bodyweight', why: countedWhy(ex, plan) }
     const reps = atLoad.map((s) => s.reps).sort((a, b) => a - b)
     const typical = reps[Math.floor((reps.length - 1) / 2)]
-    const easy = !stale && !unfinished && atLoad.every((s) => s.rpe !== undefined && s.rpe <= plan.targetRpe)
+    const easy = !stale && !unfinished && atLoad.every((s) => s.reps > 0 && s.rpe !== undefined && s.rpe <= plan.targetRpe)
     // The printed range is a starting point. An easier variation can already be
     // well below the athlete's capacity, even on the first visit.
     const easyAtTop = reps[0] === hi && atLoad.every((s) => s.rpe !== undefined && s.rpe <= Math.min(6, plan.targetRpe - 1))
@@ -615,7 +638,7 @@ export function suggestLoad(input: {
       unloadedLabel(ex) !== 'Band' && (reps[0] > hi || easyAtTop) ? Math.min(30, reps[0] + (easyAtTop ? 1 : 0)) : undefined
     const targetReps = repeatable ?? Math.max(1, Math.min(hi, typical + (easy ? 1 : grinding || away ? -1 : 0)))
     let why = `Last time you did ${atLoad.map((s) => s.reps).join(', ')} reps. Aim for ${targetReps} clean reps per set.${incompleteWhy ? ' ' + incompleteWhy : ''}`
-    if (grinding && typical < lo) why += ` Swap to an easier version if you need help reaching ${lo} with reps to spare.`
+    if (reps[0] === 0 || (grinding && typical < lo)) why += ` Swap to an easier version if you need help reaching ${lo} with reps to spare.`
     if (allTop) why += ' When every set feels controlled, try a harder variation.'
     return { ...base, kind: 'bodyweight', targetReps, why }
   }
@@ -639,6 +662,13 @@ export function suggestLoad(input: {
       kind: 'decrease',
       why: `First time in ${weeksAway} weeks: a step lighter, then build back.`,
     }
+  }
+  if (kg > 0 && step > 0 && lowestReps === 0) {
+    return { ...base, kg: lower, kind: 'decrease', why: 'A working set ended with zero reps at this weight. Try a lighter step and leave reps in reserve.' }
+  }
+  if (working.some((set) => set.reps === 0 && (set.kg ?? 0) > kg)) {
+    return { ...base, kg: reach(kg), kind: 'repeat', targetReps: Math.max(1, Math.min(hi, lowestReps)),
+      why: 'You missed a rep at a heavier weight. Repeat the load you could control across your working sets.' }
   }
   const wantsUp = (allTop || unratedTwice) && step > 0
   const here = reach(kg)
@@ -753,10 +783,14 @@ function assistedSuggestion(
 ): LoadSuggestion {
   const help = workingLoad(working.map((s) => s.kg ?? 0), 'lightest')
   const atHelp = working.filter((s) => (s.kg ?? 0) === help)
+  if (atHelp.some((s) => s.reps === 0) && step > 0) {
+    return { ...base, kg: adjacent(help, true), kind: 'decrease', why: 'You logged a set with zero reps at this assistance. Add a step of help for your next set.' }
+  }
   if (gap.away && step > 0) {
     return { ...base, kg: adjacent(help, true), kind: 'decrease', why: `First time in ${gap.weeksAway} weeks: a step more help, then build back.` }
   }
-  const allTop = !gap.stale && !gap.incompleteWhy && atHelp.length >= 2 && atHelp.every((s) => s.reps >= hi && s.rpe !== undefined && s.rpe <= plan.targetRpe + 0.5)
+  const allTop = !gap.stale && !gap.incompleteWhy && !working.some((s) => s.reps === 0 && (s.kg ?? 0) < help) &&
+    atHelp.length >= 2 && atHelp.every((s) => s.reps >= hi && s.rpe !== undefined && s.rpe <= plan.targetRpe + 0.5)
   const anyShort = atHelp.some((s) => s.reps < lo)
   const grinding = atHelp.some((s) => s.rpe !== undefined && s.rpe >= 9.5)
   if (allTop) {

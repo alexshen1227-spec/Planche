@@ -18,6 +18,19 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    date: '2026-11-29',
+    title: 'Better Push and Pull days, with room for muscles you’ve missed',
+    area: 'coach',
+    notes: [
+      'With enough time and equipment, Pull pairs a vertical pull with a row and a curl. Upper and Full body make room for both directions of pulling alongside pressing. When you add an exercise during a workout, the first suggestions fill what your day is missing.',
+      'Pressing days can include direct triceps work. An overhead extension works the long head with the arm raised. The coach checks your equipment, recent extensions and the time left after your main lifts.',
+      'A split can include a labelled catch-up after at least a week since you last logged work for a muscle. For example, chest can join a Pull day you picked yourself. The coach keeps the main pulls and checks what you are training in the next two days.',
+      'New choices include foot-assisted ring pull-ups, band pulldowns, wall push-ups and shorter-lever core holds. The front lever coach uses your recent pull-up sets to pick a starting point and tells you when to try a single strict rep.',
+      'The planche coach can use the strict push-ups you logged at the gym. Timed gym holds build from the seconds you can repeat, and a missed set helps the coach choose the next target.',
+      'When only one training place has the kit for a second skill, the weekly plan can share that day between both skills. Home also shows your open gym workout and how many sets you have already logged, so you can pick up where you left off.',
+    ],
+  },
+  {
     date: '2026-11-28',
     title: 'The camera’s pick no longer looks like your answer',
     area: 'camera',

@@ -21,6 +21,7 @@ import { addDays, dayKey, weekStart } from '../time'
 import { readDay, weekdayOf } from '../weekPlan'
 import { planGymExercises, FOCUS_LABEL, focusMain, focusOpen, NAMED_PATTERNS, type GymFocus } from '../gym/builder'
 import { loggedFocus, trainedFocus } from '../gym/focus'
+import { catchUpContext, catchUpLine, catchUpMuscles, type CatchUpContext } from '../gym/catchUp'
 import { conservative } from '../gym/draft'
 import { bodyweightCapacity } from '../gym/bodyweight'
 import { estimateOneRepMax } from '../gym/progression'
@@ -485,6 +486,7 @@ function atPlace(state: AppState, location: GymLocation): AppState {
 
 /** A gym session for right now, as the coach plans it. */
 export interface GymToday {
+  catchUp?: CatchUpContext
   /** Today planned as a gym day at these minutes, by the same engine as every other day. */
   plan: TodayPlan
   /** The lifts' focus: the athlete's pick, or the plan's. None when nothing fits today and nothing was picked. */
@@ -634,6 +636,7 @@ export function gymToday(state: AppState, opts: { now: number; minutes: number; 
     plan,
     ...(focus ? { focus } : {}),
     ...limits,
+    ...(g?.catchUp && focus === g.focus ? { catchUp: g.catchUp } : {}),
     ...(opener ? { opener } : {}),
     ...(noOpener ? { noOpener } : {}),
     ...(!focus ? { noFocus: `Nothing fits today’s rules${place ? ` at ${place.name}` : ''} in ${opts.minutes} minutes. Pick a focus, or start an empty session.` } : {}),
@@ -792,6 +795,8 @@ export type DayKind = 'calisthenics' | 'gym' | 'rest'
 
 export interface TodayPlan {
   minutes: number
+  /** The selected split could not supply a workout at this place. */
+  gymUnavailable?: string
   /** A rest day in the schedule or the week plan. A training day the rules leave nothing to train in is `kind: 'rest'` without it. */
   rest: boolean
   /**
@@ -808,6 +813,7 @@ export interface TodayPlan {
    * athlete's own. `placeId` is where the day is planned: the gym place (`gymPlaceOf`), wherever the app is set now.
    */
   gym?: {
+    catchUp?: CatchUpContext
     minutes: number
     focus: GymFocus
     avoidJoints: Joint[]
@@ -2192,10 +2198,27 @@ function planSkills(state: AppState, places: Places, prefs: TrainingPrefs, days:
       if (skillFamily(skill) !== 'balance' && sl.blocked[skillFamily(skill) as Straight]) continue
       if (slots.some((other, j) => days[j].week === d.week && fullOn(other, skill))) continue
       const trial: Part[] = markHard(view, d.at, [sl.parts[0], { skill, role: 'partner', hard: false }], d.minutes)
-      if (!keepsDose(view, trial.map((p) => p.skill), d.minutes, d.at)) continue
-      const session = builtSkill(view, trial.map((p) => p.skill), d.minutes, d.at)
+      const line = trial.map((p) => p.skill)
+      const session = builtSkill(view, line, d.minutes, d.at)
+      if (!session.key[skill] || session.painSafe) continue
+      if (!keepsDose(view, line, d.minutes, d.at)) {
+        // Two other lead days can support a shorter shared visit when this is
+        // the secondary skill's only equipped date left in the calendar week.
+        if (d.assigned || !places.fixed(i) || (i === 0 && ctx.todayKind) || (session.key[first] ?? 0) < 2 ||
+            (session.key[skill] ?? 0) < 2 || session.minutes > d.minutes) continue
+        const otherDays = days.filter((other) => other.week === d.week && other.index !== i && !other.restDay && other.minutes >= MIN_SKILL_MINUTES[1])
+        if (otherDays.some((other) => available(skill, other.index))) continue
+        const elsewhere = new Set(otherDays.filter((other) => fullOn(slots[other.index], first)).map((other) => other.key))
+        for (const visit of state.sessions) {
+          if (visit.startedAt >= d.week && visit.startedAt < today && fullPartIn(visit, first) &&
+              visit.sets.some((s) => s.section === 'main' && s.value > 0 && skillOfExercise(s.exerciseId) === first)) elsewhere.add(dayKey(visit.startedAt))
+        }
+        if (elsewhere.size < 2) continue
+      }
       const families = new Set(trial.filter((p) => p.hard).map((p) => skillFamily(p.skill) as Straight))
-      slots[i] = { ...sl, skills: trial.map((p) => p.skill), parts: trial, families, presses: pressesHard(session, families), credit: session.credit, workingSets: session.key, repSets: session.repSets }
+      const presses = pressesHard(session, families)
+      if (presses && conflict('push', i)) continue
+      slots[i] = { ...sl, skills: line, parts: trial, families, presses, credit: session.credit, workingSets: session.key, repSets: session.repSets }
       record(i)
       break
     }
@@ -3033,17 +3056,18 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
   // A focus counts only when it builds two movements or more at the place with the day's limits —
   // checked by building it, once per distinct set of limits.
   const built = new Map<string, ReturnType<typeof planGymExercises>>()
-  const buildAt = (d: DayCtx, minutes: number, focus: GymFocus, spare: Muscle[] = [], extra: Muscle[] = []) => {
+  const buildAt = (d: DayCtx, minutes: number, focus: GymFocus, spare: Muscle[] = [], extra: Muscle[] = [], catchUp?: CatchUpContext) => {
     const factor = focus === 'athletic' ? Math.min(1, d.factor) : d.factor
     const off = [...d.off].sort()
     const spared = [...new Set(spare)].sort()
     const priority = [...new Set([...prefs.musclesPriority, ...extra])]
     const location = placeAt(d.index)
     const level = d.index < firstRegularDay ? capacity : afterIntro
-    const key = [focus, minutes, factor, [...d.liftJoints].sort().join(','), off.join(','), spared.join(','), extra.join(','), d.at, location?.id, level.introductory].join('|')
+    const key = [focus, minutes, factor, [...d.liftJoints].sort().join(','), off.join(','), spared.join(','), extra.join(','), d.at, location?.id, level.introductory, catchUp ? 'catch-up' : ''].join('|')
     if (!built.has(key)) {
       const plan = planGymExercises({
         location,
+        catchUp,
         capacity: level,
         minutes,
         focus,
@@ -3264,7 +3288,8 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
       const count = (skill: SkillId) => slots.filter((s, j) => days[j].week === d.week && practices(s, skill)).length +
         new Set(state.sessions.filter((s) => s.startedAt >= d.week && s.startedAt < Math.min(today, addDays(d.week, 7)) && fullPartIn(s, skill)).map((s) => dayKey(s.startedAt))).size
       const firstDays = count('handstand')
-      const wanted = skills.length === 1 && g.skills >= 3 ? 2 : 1
+      const anotherLeads = skills.slice(1).some((skill) => count(skill) > firstDays)
+      const wanted = g.skills >= 3 && (skills.length === 1 || anotherLeads) ? 2 : 1
       if (other ? other === 'handstand' || firstDays >= 2 || count(other) <= Math.max(1, firstDays) : firstDays >= wanted) continue
       const kit = kitAt(base, place)
       if (missingSkillKit(base, 'handstand', kit).length || FAMILY_JOINTS.push.some((joint) => d.avoidJoints.includes(joint))) continue
@@ -3856,7 +3881,29 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
   // What the athlete can actually start, after fitting, steering and any blocked
   // workout replacements. A partial workout today contributes only its logged sets.
   const weekSources = emptySetSources()
+  // Work from the logged history and the settled schedule. Do not project
+  // an unlogged catch-up into the future or give one to a day that already ended.
+  let catchUp: CatchUpContext | undefined
+  const day = days[0]
+  if (final[0].kind === 'gym' && !gymDone && !day.pain && !day.niggle && !day.held && day.factor >= 1 && !capacity.introductory) {
+    const reserved: Credit = { ...final[0].credit }
+    for (const next of days.slice(1, 3)) {
+      const slot = final[next.index]
+      addCredit(reserved, slot.credit)
+      const focus = slot.kind === 'gym' ? focusOf(next.index) : null
+      if (!focus) continue
+      const steering = steer.get(next.index)
+      const upcoming = buildAt(next, slot.gymMin, focus, [...(steering?.keepOut ?? []), ...lightSpareOf(next.index)], steering?.priority)
+      for (const it of upcoming.items) for (const m of catchUpMuscles(GYM_EXERCISE_BY_ID[it.exerciseId])) reserved[m] = 1
+    }
+    for (const family of ['push', 'pull'] as const) {
+      if (fixedNear(family, 0).length) for (const m of SPORT_UPPER_MUSCLES[family]) reserved[m] = 1
+    }
+    const protectedMuscles = MUSCLES.map((m) => m.id).filter((m) => (reserved[m] ?? 0) > 0 || (targets[m]?.[1] ?? 0) <= 0)
+    catchUp = catchUpContext(lastTrainedAt(state, now, true), now, prefs.musclesPriority, protectedMuscles)
+  }
   const remainingLifts: WeekAhead['remainingLifts'] = []
+  let catchUpReason: string | undefined
   const weekTotal = setsPerMuscle(state.sessions, gymSessions, thisWeek, now + 1, weekSources)
   for (const i of cur) {
     const slot = final[i]
@@ -3868,7 +3915,9 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
     const location = placeAt(i)
     if (!focus || !location || slot.gymMin < MIN_GYM_MINUTES || (i === 0 && gymDone)) continue
     const steerDay = steer.get(i)
-    const plan = buildAt(days[i], slot.gymMin, focus, [...(steerDay?.keepOut ?? []), ...lightSpareOf(i)], steerDay?.priority)
+    const plan = buildAt(days[i], slot.gymMin, focus, [...(steerDay?.keepOut ?? []), ...lightSpareOf(i)], steerDay?.priority, i === 0 ? catchUp : undefined)
+    const extra = i === 0 ? plan.items.find((it) => it.catchUp) : undefined
+    if (extra?.catchUp) catchUpReason = `${GYM_EXERCISE_BY_ID[extra.exerciseId].name} · ${catchUpLine(extra.catchUp)}`
     for (const item of plan.items) addLiftVolume(weekTotal, item.exerciseId, item.sets, weekSources)
     if (plan.items.length) remainingLifts.push({ at: days[i].at, placeId: location.id, minutes: slot.gymMin, estimatedMin: plan.estimatedMin,
       setLimit: plan.setLimit, items: plan.items.map(({ exerciseId, sets }) => ({ exerciseId, sets })) })
@@ -4008,13 +4057,20 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
       calPlace ? hereKit(state, calPlace) : d.index === 0 ? base.profile.equipment : undefined
     const at = placeAt(d.index)
     const steerDay = steer.get(d.index)
-    const work = focus ? liftCredit(d, slot.gymMin, focus, [...(steerDay?.keepOut ?? []), ...lightSpareOf(d.index)], steerDay?.priority) : {}
+    const spare = [...(steerDay?.keepOut ?? []), ...lightSpareOf(d.index)]
+    const work = focus ? liftCredit(d, slot.gymMin, focus, spare, steerDay?.priority) : {}
+    const selected = d.index === 0 && opts.todayFocus && focus && at
+      ? buildAt(d, slot.gymMin, focus, spare, steerDay?.priority) : undefined
     const located = calPlace && (fixed || calPlace.id !== 'home') && !slot.placeId ? { ...slot, placeId: calPlace.id } : slot
     const plan = assembleDay(state, prefs, d, located, focus, d.index === 0 ? weekSets : null, ctx.lastHit, skills, {
+      ...(d.index === 0 && catchUp ? { catchUp } : {}),
       ...((calPlace ?? at) ? { place: calPlace ?? at } : {}),
       ...(calKit ? { calKit } : {}),
-      notes: notes.long,
+      notes: d.index === 0 && catchUpReason ? [...notes.long, catchUpReason] : notes.long,
       work,
+      ...(selected && !selected.items.length && focus && at ? {
+        gymUnavailable: `No ${FOCUS_LABEL[focus]} exercises fit at ${at.name} with today’s equipment, time and settings. Choose another focus or place.`,
+      } : {}),
       // Today picked as a gym day needs only the place: the athlete asked for it.
       wantsGym: (gymWanted || (d.index === 0 && (slot.why === 'picked' || slot.why === 'followed') && slot.kind === 'gym')) && Boolean(at),
       week: kinds,
@@ -4138,7 +4194,9 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
 
 /** What `assembleDay` needs beside the day's decisions. */
 interface DayExtra {
+  catchUp?: CatchUpContext
   work: Credit
+  gymUnavailable?: string
   sharedSkillDay: boolean
   place?: GymLocation
   notes: string[]
@@ -4415,6 +4473,13 @@ function assembleDay(
         }
       : undefined
   const wantsGym = extra.wantsGym
+  if (extra.gymUnavailable) {
+    const unavailable = { gymUnavailable: extra.gymUnavailable, reasons: [extra.gymUnavailable], rest: false }
+    if (skillBlock) {
+      return { ...unavailable, minutes: skillBlock.minutes, kind: 'calisthenics', skill: { ...skillBlock, opener: undefined } }
+    }
+    return { ...unavailable, minutes: d.minutes, kind: 'rest' }
+  }
   if (d.assigned && slot.kind === 'calisthenics') {
     const left = d.assigned.filter((s) => !slot.skills.includes(s))
     reasons.push(
@@ -4450,7 +4515,7 @@ function assembleDay(
   const factor = focus === 'athletic' ? Math.min(1, d.factor) : d.factor
   const readiness =
     d.readiness && focus === 'athletic' && d.readiness.level === 'push'
-      ? { ...d.readiness, reason: d.readiness.reason.replace('one more set on each lift, same weights', 'speed and power work keeps its usual dose — it is done fresh, for quality, not volume') }
+      ? { ...d.readiness, reason: 'Your recent sets felt manageable. Speed and power work keeps its usual set count so you can perform each rep fresh.' }
       : d.readiness
 
   const muscles = FOCUS_MUSCLES[focus].filter((m) => !prefs.musclesOff.includes(m) && (extra.work[m] ?? 0) >= 1)
@@ -4533,6 +4598,7 @@ function assembleDay(
     gym: {
       minutes: slot.gymMin,
       focus,
+      ...(extra.catchUp ? { catchUp: extra.catchUp } : {}),
       avoidJoints: d.liftJoints,
       volumeFactor: factor,
       deload: d.deload.due,
@@ -4704,7 +4770,7 @@ function whyFor(
   else if (d.legsCovered) why.push(`Legs out of the gym: ${namedSport(d.legsCovered)} on ${dayName(d.legsCovered.at)}.`)
   else if (d.upcoming) why.push(`Legs stay fresh for the ${sportName(d.upcoming.kind)} tomorrow.`)
   if (plan.readiness?.level === 'light') why.push('A light day.')
-  else if (plan.readiness?.level === 'push') why.push(plan.gym && plan.gym.volumeFactor > 1 ? 'A push day: one more set on each lift.' : 'A push day — speed work keeps its usual dose.')
+  else if (plan.readiness?.level === 'push') why.push(plan.gym && plan.gym.volumeFactor > 1 ? 'Extra sets fit where time and recovery allow.' : 'Speed work keeps its usual set count.')
   return why
 }
 

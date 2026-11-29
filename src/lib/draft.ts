@@ -1,6 +1,7 @@
 import type { AppState, CheckIn, SetLog, Settings, Workout } from '../types'
 import { readinessTimeline } from './signals'
 import { pushToast } from './toast'
+import { calendarDaysBetween } from './time'
 
 /**
  * Crash-proof live-session storage.
@@ -143,17 +144,6 @@ export function loadDraft(now = Date.now(), epoch?: string): SessionDraft | null
   } catch {
     return null
   }
-}
-
-const DAY_MS = 86_400_000
-
-/** Local calendar days between two moments (0 = the same day). */
-function calendarDaysBetween(from: number, to: number): number {
-  const a = new Date(from)
-  const b = new Date(to)
-  const dayA = new Date(a.getFullYear(), a.getMonth(), a.getDate()).getTime()
-  const dayB = new Date(b.getFullYear(), b.getMonth(), b.getDate()).getTime()
-  return Math.round((dayB - dayA) / DAY_MS)
 }
 
 /**

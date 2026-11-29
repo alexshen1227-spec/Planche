@@ -98,9 +98,12 @@ export function unfinishedLine(draft: GymDraft): string | null {
 /* ---------- copy ---------- */
 
 /** What the planner left out, in the minutes the lifts really had (the opener's are not theirs). */
-export function leftOutLine(dropped: string[], liftMinutes: number, openerMinutes?: number): string | null {
+export function leftOutLine(dropped: string[], liftMinutes: number, openerMinutes?: number, setLimit?: number): string | null {
   if (!dropped.length) return null
   const own = openerMinutes ? ` (the lifts’ own minutes, after a ${openerMinutes}-minute opener)` : ''
+  if (setLimit !== undefined) {
+    return `Today’s plan allows up to ${setLimit} working sets in ${Math.round(liftMinutes)} minutes of lifting${own}. Exercises left out today include ${dropped.join(', ')}.`
+  }
   return `Left out to fit ${Math.round(liftMinutes)} minutes of lifting${own}: ${dropped.join(', ')}.`
 }
 
@@ -151,7 +154,7 @@ export function nextTimeLines(
   context?: { state: AppState; avoidJoints?: Joint[]; volumeFactor?: number },
 ): NextTimeLine[] {
   const all = [...sessions.filter((s) => s.id !== session.id && s.startedAt <= now), session].sort((a, b) => a.startedAt - b.startedAt)
-  const items = session.exercises.filter((log) => log.sets.some((s) => !s.warmup && s.reps > 0)).map((log) => {
+  const items = session.exercises.filter((log) => log.sets.some((s) => !s.warmup)).map((log) => {
     const ex = GYM_EXERCISE_BY_ID[log.exerciseId]
     const usual = ex ? repPlanFor(ex, 'muscle', youth) : { range: [8, 12] as [number, number], targetRpe: 7 }
     const plan = { ...usual, range: ex?.dose ? usual.range : log.repRange ?? usual.range, targetRpe: log.targetRpe ?? usual.targetRpe }
@@ -178,6 +181,8 @@ export function nextTimeLines(
     const text =
       s.chooseAlternative ? 'Next time: choose an easier variation or use lighter equipment' :
       ex.pattern === 'carry' ? `Next time: ${countWord(ex, prescribedCount(plan, s))}${ex.unilateral ? ' each side' : ' per set'}${s.kg !== undefined ? ` · ${formatLoad(s.kg, unit, ex)}` : ''}` :
+      countUnit(ex) === 'seconds' && ex.load === 'bodyweight'
+        ? `Next time: ${countWord(ex, prescribedCount(plan, s))}${ex.unilateral ? ' each side' : ' per set'}` :
       countUnit(ex) === 'trips' || countUnit(ex) === 'contacts'
         ? `Next time: ${countWord(ex, prescribedCount(plan, s))} per set${ex.stepFrom === 'sled' && s.kg !== undefined ? ` · ${formatLoad(s.kg, unit, ex)}` : ''}`
         : hasLoad && s.repsToMoveUp !== undefined
