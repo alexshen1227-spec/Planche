@@ -308,6 +308,18 @@ export function trackedSkills(stateIn: AppState): SkillId[] {
 }
 
 /**
+ * The steps a change to history opened and closed, on every road the athlete has. A review given after the session
+ * replays history, so it can do either, and nothing else on the review screen shows it: a 22s tuck saved without
+ * its Clean answer, and rated later from its clip, moved the athlete to the advanced tuck in silence.
+ */
+export function unlockChanges(before: AppState, after: AppState): { opened: StepId[]; closed: StepId[] } {
+  const unlocked = (state: AppState) => new Set(trackedSkills(state).flatMap((skill) => trackOf(state, skill).unlocked))
+  const was = unlocked(before)
+  const now = unlocked(after)
+  return { opened: [...now].filter((id) => !was.has(id)), closed: [...was].filter((id) => !now.has(id)) }
+}
+
+/**
  * The per-skill notes a session saved now should carry: the step every tracked
  * skill other than the planche is on, so the session can be read for that
  * skill later whatever happens to the track in between.

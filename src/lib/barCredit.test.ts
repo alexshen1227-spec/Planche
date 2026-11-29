@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AppState, AutoForm, Session, SetLog } from '../types'
 import { ALL_STEPS, skillOfStep, STEP_BY_ID, stepAfter } from '../data/progressions'
 import { EXERCISE_BY_ID } from '../data/exercises'
-import { autoFromResult, mergeHumanReview, mergeModelReading, suggestedRatingFor } from '../components/FormCheckRow'
+import { autoFromResult, mergeHumanReview, mergeModelReading, suggestedRatingFor, type HumanReview } from '../components/FormCheckRow'
 import { EARLY_PROMOTION_SHARE } from './bridge'
 import { applySession } from './engine'
 import { chooseSampleCount, judgeTrackedFrames } from './poseForm'
@@ -19,6 +19,7 @@ import {
   unseenVariantCriteria,
 } from './progression'
 import { makeAthlete } from './plan/wholeAthleteLoop'
+import { reducer } from './store'
 import { trackOf, trackedSkills } from './skills'
 
 // "When the camera says clean and I rate it clean, does the app make me progress?" — asked by the athlete, and
@@ -40,8 +41,8 @@ function clipFor(id: string, clipSec: number, analysedSec: number, seed: number)
   return { ...clip, tracked: clip.tracked.map((f, i) => ({ ...f, t: times[i] })), times, from, to, holdWindow: window, duration: clipSec, creditedHoldSec: analysedSec }
 }
 
-/** A stopwatch hold filmed from `lateStartSec` after Go, judged, then rated Clean and confirmed (both sides if one-sided). */
-function filmedHold(id: string, value: number, lateStartSec: number, at: number, target: number): SetLog[] {
+/** A stopwatch hold filmed from `lateStartSec` after Go and judged by the camera, not yet rated (both sides if one-sided). */
+function judgedHold(id: string, value: number, lateStartSec: number, at: number, target: number): SetLog[] {
   const sides: (undefined | 'left' | 'right')[] = EXERCISE_BY_ID[id].perSide ? ['left', 'right'] : [undefined]
   return sides.map((side, k) => {
     const set: SetLog = { exerciseId: id, kind: 'hold', value, target, section: 'main', at: at + k * 60_000,
@@ -51,13 +52,19 @@ function filmedHold(id: string, value: number, lateStartSec: number, at: number,
     // The clip runs on through the walk back to the phone; the analysis stops where the hold's counted stretch does.
     const result = judgeTrackedFrames(clipFor(id, value - lateStartSec + 5, window.lengthSec, 7 + k), id)
     expect(result.ok, `${id}: ${result.reason}`).toBe(true)
-    let form = mergeModelReading(undefined, { auto: autoFromResult(result, window.lengthSec, 0), suggestedRating: suggestedRatingFor(result), suggestedIssues: result.issues })
-    form = mergeHumanReview(form, {
-      rating: 'clean', issues: [], flightConfirmed: requiresFlightConfirmation(id), armsConfirmed: requiresArmsConfirmation(id),
-      variantConfirmed: unseenVariantCriteria(id, form.auto).length > 0,
-    })
-    return { ...set, form }
+    return { ...set, form: mergeModelReading(undefined, { auto: autoFromResult(result, window.lengthSec, 0), suggestedRating: suggestedRatingFor(result), suggestedIssues: result.issues }) }
   })
+}
+
+/** The athlete's answer as the rating row sends it once every button is tapped: Clean, and what the camera cannot see. */
+const cleanAndConfirmed = (id: string, form: SetLog['form']): HumanReview => ({
+  rating: 'clean', issues: [], flightConfirmed: requiresFlightConfirmation(id), armsConfirmed: requiresArmsConfirmation(id),
+  variantConfirmed: unseenVariantCriteria(id, form?.auto).length > 0,
+})
+
+/** The same hold, rated Clean and confirmed the way the rating row does it. */
+function filmedHold(id: string, value: number, lateStartSec: number, at: number, target: number): SetLog[] {
+  return judgedHold(id, value, lateStartSec, at, target).map((set) => ({ ...set, form: mergeHumanReview(set.form, cleanAndConfirmed(id, set.form)) }))
 }
 
 function sessionOf(state: AppState, at: number, sets: SetLog[]): Session {
@@ -114,6 +121,27 @@ describe('a clean filmed hold the athlete rated clean', () => {
     expect(cases).toBeGreaterThan(10)
     expect(missed).toEqual([])
   }, 120_000)
+
+  it('unlocks it when the athlete rates the hold later, from its clip in Learn', () => {
+    // The athlete's own case: a 22s tuck, filmed and judged clean, saved without tapping Clean.
+    expect(requiresFlightConfirmation('tuck-planche')).toBe(true)
+    let state = athleteAt('tuck')
+    const [hold] = judgedHold('tuck-planche', 22, 0, T0, 20)
+    const session = sessionOf(state, T0, [hold])
+    state = applySession(state, session).next
+    expect(state.stepId).toBe('tuck')
+    // Learn → Tuck planche → Your recorded sets → Review set. The row sends each tap as it is made, and the gallery
+    // folds it into the set's current form (ClipGallery's `commit`).
+    const tap = (review: HumanReview) => {
+      const current = state.sessions.find((s) => s.id === session.id)!.sets[0]
+      state = reducer(state, { type: 'UPDATE_SET_FORM', sessionId: session.id, setAt: current.at, form: mergeHumanReview(current.form, { ...review, clipKey: 'clip-1' }) })
+    }
+    tap({ rating: 'clean', issues: [] })
+    expect(state.stepId, 'Clean alone: the camera cannot tell whether the feet touched').toBe('tuck')
+    tap({ rating: 'clean', issues: [], flightConfirmed: true })
+    expect(state.stepId).toBe(stepAfter('tuck')!.id)
+    expect(state.unlocked).toContain(stepAfter('tuck')!.id)
+  })
 })
 
 describe('progression credit', () => {

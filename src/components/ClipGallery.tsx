@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { FormCheck, Session, SetLog } from '../types'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { AppState, FormCheck, Session, SetLog } from '../types'
 import { listClips, getClipBlob, deleteClip, setPinned, type ClipMeta } from '../lib/clips'
 import { releaseMilestonePin } from '../lib/highlights'
 import { analyseClip, emptyResult, friendlyResult, type PoseFormResult } from '../lib/poseForm'
 import { useStore } from '../lib/store'
 import { EXERCISE_BY_ID } from '../data/exercises'
+import { STEP_BY_ID } from '../data/progressions'
+import { confetti } from '../lib/confetti'
+import { unlockChanges } from '../lib/skills'
 import { fmtDate, fmtHold } from '../lib/time'
 import { pushToast } from '../lib/toast'
 import { Icon } from './Icon'
@@ -67,17 +70,35 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
     }
   }
 
+  /** History as it was before the last review, until the replay it caused has been compared with it. */
+  const beforeReview = useRef<AppState | null>(null)
+
   /** Fold a change into the set's *current* saved form, then replay history. */
   const commit = (owner: ClipOwner, merge: (current: FormCheck | undefined) => FormCheck) => {
-    const latest = getState()
+    const now = getState()
+    const latest = now
       .sessions.find((s) => s.id === owner.session.id)
       ?.sets.find((set) => set.at === owner.set.at)
     if (!latest) {
       pushToast('That set is no longer in your history, so nothing was saved.', 'danger')
       return
     }
+    beforeReview.current ??= now
     dispatch({ type: 'UPDATE_SET_FORM', sessionId: owner.session.id, setAt: owner.set.at, form: merge(latest.form) })
   }
+
+  // The replay can open a step, or close one this hold had opened: say so, as a session does.
+  useEffect(() => {
+    const before = beforeReview.current
+    if (!before || before === state) return
+    beforeReview.current = null
+    const { opened, closed } = unlockChanges(before, state)
+    for (const id of opened) {
+      confetti(2)
+      pushToast(`Unlocked: ${STEP_BY_ID[id].name}!`, 'pr', 5000)
+    }
+    for (const id of closed) pushToast(`${STEP_BY_ID[id].name} is locked again: with this answer, the hold no longer counts toward it.`, 'info', 6000)
+  }, [state])
 
   const load = () => {
     void listClips(exerciseId).then(setClips)

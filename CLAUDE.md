@@ -1302,3 +1302,8 @@ across on its own. The PNG icons come from `scripts/make-icons.mjs`.
   real judge, rates and confirms it like the row, and saves it through the
   engine; `creditShortfall` says why a hold counts for less than its time
   (only filmed time counts — a late start is not a breakdown).
+- A review given after the session (Learn → exercise → Your recorded sets →
+  Review set, `ClipGallery`) replays history like any edit (`UPDATE_SET_FORM`
+  → `rebuildDerivedState`), so it can open a step or close one; the gallery
+  announces both (`unlockChanges`, as a session does). Pinned on the real
+  screen in `ClipGallery.test.tsx` and at the reducer in `barCredit.test.ts`.

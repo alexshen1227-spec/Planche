@@ -19,6 +19,15 @@ export interface ChangeEntry {
 export const CHANGELOG: ChangeEntry[] = [
   {
     date: '2026-11-28',
+    title: 'Rate a filmed hold after the session, and see it unlock',
+    area: 'camera',
+    notes: [
+      'Forgot to tap Clean after a filmed hold? Open Learn, pick the exercise, and tap Review set on that clip under Your recorded sets. Answer there as you would in the session: Clean, then the confirmation under it, such as Feet stayed off the floor. Your history is recalculated from the answer.',
+      'If that answer completes the evidence for your step, the app now says “Unlocked” straight away, as it does at the end of a session. Before, the step changed without a word and you only saw it on the Path. Changing an answer so that the hold no longer counts says so too.',
+    ],
+  },
+  {
+    date: '2026-11-28',
     title: 'A hold verified at the bar always unlocks',
     area: 'camera',
     notes: [
