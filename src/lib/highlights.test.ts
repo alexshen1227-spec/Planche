@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Session, SetLog } from '../types'
-import { milestoneClips, planMilestonePins } from './highlights'
+import { milestoneClips, planMilestonePins, progressClips } from './highlights'
+import { clipAlignment, comparisonWindow } from './clipAlignment'
+import { ALL_STEPS } from '../data/progressions'
 
 const DAY = 86_400_000
 const NOW = Date.UTC(2026, 10, 1, 12)
@@ -92,9 +94,50 @@ describe('keeping milestone clips pinned', () => {
     const plan = planMilestonePins(['first'], ['first'], [clip('first', false)], ['first'])
     expect(plan.pin).toEqual([])
     expect(plan.ours).toEqual([])
+    expect(planMilestonePins([], ['first'], [clip('first', true)], ['first']).unpin).toEqual([])
   })
 
   it('skips milestones whose footage is already gone', () => {
     expect(planMilestonePins(['deleted'], ['deleted'], [])).toEqual({ pin: [], unpin: [], ours: [] })
+  })
+})
+
+describe('the local progress library', () => {
+  const meta = (s: SetLog) => ({ key: s.clipKey ?? s.form!.clipKey!, at: s.at, exerciseId: s.exerciseId, seconds: s.kind === 'hold' ? s.value : 0,
+    ...(s.kind === 'reps' ? { reps: s.value } : {}), bytes: 20 })
+  it('covers every calisthenics road, uses surviving footage and accepts older form-only clip links', () => {
+    for (const skill of ['handstand', 'frontlever', 'planche', 'flag', 'ninety']) {
+      const step = ALL_STEPS.find((s) => s.skill === skill)!
+      const sets = ['gone', 'unpin', 'exists'].map((key, i) => ({ ...tuck(3, 20 - i, undefined, false), exerciseId: step.keyExerciseId,
+        form: { rating: 'slipped' as const, clipKey: key } }))
+      const library = progressClips({ sessions: [session(sets)] }, sets.slice(1).map(meta), ['unpin'])
+      expect(library.find((c) => c.reason === 'first hold')).toMatchObject({ key: 'exists', skill })
+      expect(library.find((c) => c.key === 'unpin')?.reason).toBeUndefined()
+    }
+  })
+  it('keeps first, reviewed best, latest and no more than three intervening references per skill', () => {
+    const sets = Array.from({ length: 28 }, (_, i): SetLog => ({
+      ...tuck(i === 18 ? 12 : i + 1, (27 - i) * 7, String(i), false), exerciseId: 'wall-hspu', kind: 'reps', section: 'strength',
+      ...(i === 18 ? { form: { rating: 'clean', confirmed: true, visualReviewPassed: true } } : {}),
+    }))
+    const orphan = { ...meta(sets[0]), key: 'manual', pinned: true }
+    const result = progressClips({ sessions: [session(sets)] }, [...sets.map(meta), orphan])
+    expect(result.find((c) => c.key === '0')?.reason).toBe('first rep set')
+    expect(result.find((c) => c.key === '18')).toMatchObject({ reason: 'best reviewed reps', credited: 12 })
+    expect(result.find((c) => c.key === '27')?.reason).toBe('latest')
+    expect(result.filter((c) => c.reason === 'timeline')).toHaveLength(3)
+    expect(result.find((c) => c.key === 'manual')).toMatchObject({ pinned: true, set: undefined })
+    expect(result.filter((c) => c.reason)).toHaveLength(6)
+  })
+  it('aligns the shared hold interval using both frame marks and actual camera latency', () => {
+    const marked = { ...tuck(5, 1, 'marked', false), timing: { method: 'video' as const, videoStartSec: 3, videoEndSec: 8 } }
+    const late = { ...tuck(9, 3, 'late', false), leadInSec: 8, recordingOffsetSec: 2 }
+    const l = clipAlignment({ key: 'marked', set: marked }, 12)
+    const r = clipAlignment({ key: 'late', set: late }, 8)
+    expect(comparisonWindow(l, r)).toEqual({ from: 2, to: 5 })
+    expect(l.origin + 2).toBe(5)
+    expect(r.origin + 2).toBe(0)
+    expect(clipAlignment({ key: 'reps', reps: 8 }, 7)).toEqual({ origin: 0, end: 7, label: 'Start of rep recording' })
+    expect(clipAlignment({ key: 'old' }, 7).label).toBe('Recording start')
   })
 })

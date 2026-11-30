@@ -95,7 +95,7 @@ export function TodayPlanCard({
     plan.kind === 'calisthenics' && plan.skill
       ? { ...calisthenicsTitle(plan.skill), place: calisthenicsPlaceLine(state, plan.skill, pickedId) }
       : plan.kind === 'gym' && plan.gym
-        ? { title: `Gym · ${FOCUS_LABEL[plan.gym.focus]} · ${(opener?.minutes ?? 0) + plan.gym.minutes} min`, line: '', place: gymPlaceLine(where) }
+        ? { title: `Gym · ${plan.gym.routine?.name ?? FOCUS_LABEL[plan.gym.focus]} · ${(opener?.minutes ?? 0) + plan.gym.minutes} min`, line: '', place: gymPlaceLine(where) }
         : null
   const liftsLine = plan.gym
     ? plan.gym.deload
@@ -205,7 +205,7 @@ export function TodayPlanCard({
             <span className="min-w-0 flex-1">
               <span className="block text-body font-semibold">Your skill opener is saved. The lifts are next.</span>
               <span className="block text-caption text-ink3">
-                {liftsPreset ? `${FOCUS_LABEL[liftsPreset.focus]} · ${liftsPreset.minutes} min — the day is not done until they are.` : 'Pick the lifts on the Gym side — the day is not done until they are.'}
+                {liftsPreset ? `${liftsPreset.routine?.name ?? FOCUS_LABEL[liftsPreset.focus]} · ${liftsPreset.minutes} min — the day is not done until they are.` : 'Pick the lifts on the Gym side — the day is not done until they are.'}
               </span>
             </span>
             {marker(true, 1)}

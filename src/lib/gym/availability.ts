@@ -18,6 +18,16 @@ export function hasEquipment(location: Pick<GymLocation, 'equipment'> | undefine
   return meetsNeeds(equipmentAt(location), needs)
 }
 
+/** A busy station is a restriction on this visit. The saved location keeps its equipment. */
+export function visitLocation(location: GymLocation, unavailable: readonly LocationEquipment[] = []): GymLocation {
+  return unavailable.length ? { ...location, equipment: location.equipment.filter((id) => !unavailable.includes(id)) } : location
+}
+
+export function needsUnavailableGear(exercise: GymExercise, location: GymLocation, unavailable: readonly LocationEquipment[] = []): boolean {
+  return unavailable.length > 0 && exercise.needs.some((group) => group.some((id) => unavailable.includes(id)) &&
+    !group.some((id) => !unavailable.includes(id) && (id === 'floor' || location.equipment.includes(id))))
+}
+
 export function canDoHere(exerciseId: string, location: GymLocation | undefined): boolean {
   const ex = GYM_EXERCISE_BY_ID[exerciseId]
   return Boolean(ex) && hasEquipment(location, ex.needs)

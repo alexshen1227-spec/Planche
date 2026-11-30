@@ -2,13 +2,14 @@ import { lazy, startTransition, Suspense, useEffect, useLayoutEffect, useRef, us
 import type { CheckIn, Tab, Workout, WorkoutRequest } from './types'
 import { useStore } from './lib/store'
 import { loadDraft } from './lib/draft'
+import { BACKUP_RESUME_EVENT, type OpenBackupWorkout } from './lib/backupWorkouts'
 import { resumeSkillWorkout } from './lib/resumeSkillWorkout'
 import { pushToast } from './lib/toast'
 import { finalizeWorkout, finalizeWorkoutWithPlan, requestFor } from './data/workouts'
 import { LONG_GAP_DAYS } from './lib/signals'
 import type { CoachPlan } from './lib/coach'
 import { MeasurePrompt, measurementDue } from './components/MeasurePrompt'
-import { pruneClips } from './lib/clips'
+import { CLIP_LIBRARY_CHANGED, pruneClips } from './lib/clips'
 import { syncMilestonePins } from './lib/highlights'
 import { Icon, type IconName } from './components/Icon'
 import type { CheckInContext } from './views/SessionPlayer'
@@ -83,7 +84,7 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
   const setTab = (next: Tab) => startTransition(() => setTabNow(next))
   // An interrupted session (phone slept, tab discarded) is picked back up
   // automatically on the next load instead of being silently lost.
-  const [resumeDraft] = useState(() => loadDraft(Date.now(), state.epoch))
+  const [resumeDraft, setResumeDraft] = useState(() => loadDraft(Date.now(), state.epoch))
   const [activeWorkout, setActiveWorkout] = useState<Workout | null>(() => {
     const workout = resumeDraft?.workout
     if (!workout) return null
@@ -98,6 +99,27 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
   /** A just-saved session to open in History, from the celebration screen. */
   const [focusSessionId, setFocusSessionId] = useState<string | null>(null)
   const [checkInContext, setCheckInContext] = useState<CheckInContext>({})
+
+  useEffect(() => {
+    const resume = (event: Event) => {
+      const chosen = (event as CustomEvent<Pick<OpenBackupWorkout, 'kind' | 'id'>>).detail
+      if (!chosen) return
+      event.preventDefault()
+      if (chosen.kind === 'gym') {
+        setGymEntry({ openDraftId: chosen.id })
+        startTransition(() => setTabNow('train'))
+        return
+      }
+      const latest = loadDraft(Date.now(), state.epoch)
+      if (!latest || (latest.sessionId ?? `skill-${latest.startedAt || latest.savedAt}`) !== chosen.id) {
+        pushToast('Your open workout changed. Review your latest training before downloading.', 'info')
+        return
+      }
+      setResumeDraft(latest); setResuming(true); setAskCheckIn(false); setActiveWorkout(latest.workout)
+    }
+    window.addEventListener(BACKUP_RESUME_EVENT, resume)
+    return () => window.removeEventListener(BACKUP_RESUME_EVENT, resume)
+  }, [state.epoch])
 
   // Updates has no nav entry of its own; it lives under Settings, so Settings
   // stays lit while you are reading it rather than nothing being selected.
@@ -118,12 +140,17 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
   // unpin every milestone, and the sweep straight after would delete them.
   const swept = useRef(false)
   useEffect(() => {
-    const sync = syncMilestonePins(state).catch(() => undefined)
+    const refreshPins = () => syncMilestonePins({ sessions: state.sessions }).catch(() => undefined)
+    const sync = refreshPins()
     if (!swept.current) {
       swept.current = true
       void sync.then(() => pruneClips())
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const libraryChanged = (event: Event) => {
+      if ((event as CustomEvent).detail !== 'auto-pins') void refreshPins()
+    }
+    window.addEventListener(CLIP_LIBRARY_CHANGED, libraryChanged)
+    return () => window.removeEventListener(CLIP_LIBRARY_CHANGED, libraryChanged)
   }, [state.sessions])
   // Asked once on open when it comes due, never mid-workout.
   const [showMeasure, setShowMeasure] = useState(false)

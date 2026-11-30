@@ -21,11 +21,12 @@ import { partnerIndex, restoreSetRest } from './pairedSets'
  * is not another lift's back-off; and a day that cannot have a movement it is named for says why.
  * 6: rows and vertical pulls have their own slots on mixed days, with the main actions first on introductory visits.
  * 7: an equipped split can include a small, labelled catch-up for a muscle with a real gap in the log.
+ * 8: named routines keep their eligible anchor lifts, and a stalled fixed-dose lift can return after a variation.
  */
-export const GYM_PLAN_REVISION = 7
+export const GYM_PLAN_REVISION = 8
 
 export function untouchedGymPlan(draft: GymDraft): boolean {
-  return !!focusFromName(draft.name) && !draft.edited && draft.resumeFrom === undefined && !draft.stopReport &&
+  return !!(draft.routine?.focus ?? focusFromName(draft.name)) && !draft.edited && draft.resumeFrom === undefined && !draft.stopReport &&
     !draft.notes && !draft.deferred?.length && !draft.rest && !draft.effortFor &&
     draft.items.every((it) => !it.held && !it.swappedFrom && it.sets.every((s) =>
       !s.done && !s.warmup && !s.repsEdited && !s.loadEdited))

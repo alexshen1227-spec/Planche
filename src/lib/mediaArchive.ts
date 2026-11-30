@@ -32,7 +32,8 @@ function isClipEntry(value: unknown): value is ClipEntry {
     Number.isSafeInteger(c.at) && c.at! >= 0 && Number.isFinite(c.seconds) && c.seconds! >= 0 &&
     Number.isSafeInteger(c.bytes) && c.bytes! > 0 &&
     (c.reps === undefined || (Number.isSafeInteger(c.reps) && c.reps >= 0)) &&
-    (c.pinned === undefined || typeof c.pinned === 'boolean')
+    (c.pinned === undefined || typeof c.pinned === 'boolean') &&
+    (c.pinSource === undefined || c.pinSource === 'manual' || c.pinSource === 'auto')
 }
 
 export async function readMediaArchive(file: Blob): Promise<{ raw: unknown; clips: BackupClip[] }> {
@@ -62,8 +63,8 @@ export async function readMediaArchive(file: Blob): Promise<{ raw: unknown; clip
       if (!recording || recording.uncompressedSize !== entry.bytes) throw new Error('Missing video')
       files.delete(entry.file)
       const blob = await recording.getData(new BlobWriter(entry.mime), integrity)
-      const { key, exerciseId, at, seconds, bytes, pinned, reps } = entry
-      clips.push({ meta: { key, exerciseId, at, seconds, bytes, pinned, reps }, blob })
+      const { key, exerciseId, at, seconds, bytes, pinned, reps, pinSource } = entry
+      clips.push({ meta: { key, exerciseId, at, seconds, bytes, pinned, reps, pinSource }, blob })
     }
     return { raw, clips }
   } catch {

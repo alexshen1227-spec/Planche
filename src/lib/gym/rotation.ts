@@ -1,5 +1,5 @@
 import type { GymExercise } from '../../data/gym/exercises'
-import type { GymSession, Rating } from './types'
+import type { GymExerciseLog, GymSession, Rating } from './types'
 
 /**
  * How the athlete's ratings set how often a movement comes up (their ask: rate the exercises, and the plan still tries
@@ -41,7 +41,10 @@ export interface RotationResult {
   explored: boolean
 }
 
-const logged = (log: GymSession['exercises'][number]) => log.sets.length > 0
+const logged = (log: GymExerciseLog) => log.sets.some((s) => !s.warmup && s.reps > 0)
+function declinedLift(log: GymExerciseLog): log is GymExerciseLog & { swappedFrom: string } {
+  return log.swapReason !== 'equipment' && Boolean(log.swappedFrom)
+}
 
 /**
  * The slot's pick under the athlete's ratings, or undefined when the slot keeps its usual pick (nothing comparable
@@ -75,20 +78,21 @@ export function rotateSlot(input: {
   const declined = new Set<string>()
   for (const s of past) {
     for (const log of s.exercises) {
-      if (log.swappedFrom) declined.add(log.swappedFrom)
+      if (declinedLift(log)) declined.add(log.swappedFrom)
       if (!logged(log)) continue
       const at = firstDone.get(log.exerciseId)
       if (at === undefined || s.startedAt < at) firstDone.set(log.exerciseId, s.startedAt)
     }
   }
-  const inSlot = (s: GymSession) => s.exercises.some((log) => (logged(log) && ids.has(log.exerciseId)) || (log.swappedFrom !== undefined && ids.has(log.swappedFrom)))
+  const inSlot = (s: GymSession) => s.exercises.some((log) => (logged(log) && ids.has(log.exerciseId)) ||
+    (declinedLift(log) && ids.has(log.swappedFrom)))
   const recent = past.filter(inSlot).slice(0, ROTATION_WINDOW)
 
   // Something new in a slot session: a movement done there for the first time, or one planned and swapped away
   // before it was ever done.
   const brandNew = (s: GymSession) => s.exercises.some((log) =>
     (logged(log) && ids.has(log.exerciseId) && firstDone.get(log.exerciseId) === s.startedAt) ||
-    (log.swappedFrom !== undefined && ids.has(log.swappedFrom) && !((firstDone.get(log.swappedFrom) ?? Infinity) < s.startedAt)))
+    (declinedLift(log) && ids.has(log.swappedFrom) && !((firstDone.get(log.swappedFrom) ?? Infinity) < s.startedAt)))
   const lastNew = recent.findIndex(brandNew)
   const sinceNew = lastNew < 0 ? recent.length : lastNew
   if (sinceNew >= EXPLORE_EVERY - 1) {

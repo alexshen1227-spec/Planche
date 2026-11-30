@@ -67,6 +67,8 @@ export interface GymExerciseLog {
   plannedWorkingSets?: number
   /** What it replaced on the day ("this machine is taken"). */
   swappedFrom?: string
+  /** A temporarily busy station does not express a preference against the original lift. */
+  swapReason?: 'equipment'
   /** The rep range and effort it was programmed with. */
   repRange?: [number, number]
   targetRpe?: number
@@ -97,6 +99,7 @@ export interface RemainingLift {
   unit: Unit
   sets: GymSetEntry[]
   swappedFrom?: string
+  swapReason?: 'equipment'
   trialReps?: number
   variationTrial?: { id: string; reps: number }
   /** An individual working target, in this lift's own unit, retained across a saved interruption. */
@@ -107,10 +110,21 @@ export interface RemainingLift {
 
 export interface GymRemainder {
   items: RemainingLift[]
+  unavailableEquipment?: LocationEquipment[]
   avoidJoints?: Joint[]
   musclesOff?: Muscle[]
   volumeFactor?: number
   goals?: GoalWeights
+}
+
+export interface GymRoutine {
+  id: string
+  name: string
+  focus: import('./focus').GymFocus
+  anchors: string[]
+  /** Total time available for the visit, including any skill opener. */
+  defaultMinutes?: number
+  updatedAt: number
 }
 
 export interface GymSession {
@@ -120,6 +134,7 @@ export interface GymSession {
   endedAt: number
   name: string
   exercises: GymExerciseLog[]
+  routine?: GymRoutine
   notes?: string
   completion?: 'full' | 'partial'
   /** The unlogged prescription, kept separately from completed sets. */
@@ -129,6 +144,8 @@ export interface GymSession {
 
 export interface GymState {
   locations: GymLocation[]
+  routines?: GymRoutine[]
+  deletedRoutineIds?: string[]
   activeLocationId?: string
   sessions: GymSession[]
   /** Tombstones, so a deletion on one tab is not undone by another's merge. */

@@ -2,7 +2,7 @@ import type { AppState, EquipmentId, SkillId, Workout, WorkoutRequest } from '..
 import type { Joint, Muscle } from '../../data/gym/catalog'
 import type { GymFocus } from '../gym/builder'
 import type { CatchUpContext } from '../gym/catchUp'
-import type { GymLocation } from '../gym/types'
+import type { GymLocation, GymRoutine } from '../gym/types'
 import { latestPartialToday } from '../gym/draft'
 import { addDays, weekStart } from '../time'
 import { goalDaysInWeekOf } from '../stats'
@@ -230,6 +230,7 @@ export const GOAL_HERE_TEXT = 'You’re practicing your goal. Verify the hold to
  * at: a gym day is planned at the gym even when Home is the place set now.
  */
 export interface GymPreset {
+  routine?: GymRoutine
   catchUp?: CatchUpContext
   focus: GymFocus
   minutes: number
@@ -253,6 +254,7 @@ export type GymEntry = GymPreset | { resumeSessionId: string } | { openDraftId: 
 
 /** What a preset takes from a plan's gym block (or a `GymToday`, which has the same limits). */
 export interface GymLimits {
+  routine?: GymRoutine
   catchUp?: CatchUpContext
   focus: GymFocus
   minutes: number
@@ -267,6 +269,7 @@ export interface GymLimits {
 /** A preset from the plan's limits: every limit the planner returns reaches the builder, empty ones left out. */
 export function gymPreset(g: GymLimits, extra: { placeId?: string; warmUpMin?: number } = {}): GymPreset {
   return {
+    ...(g.routine ? { routine: g.routine } : {}),
     ...(g.catchUp ? { catchUp: g.catchUp } : {}),
     focus: g.focus,
     minutes: g.minutes,

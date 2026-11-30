@@ -9,12 +9,14 @@ import { SPORT_KINDS, sportStart } from '../plan/sport'
 import { LEG_VARIATIONS, preparesFor } from './bodyweightSteps'
 import { recordsZeroLoad } from './units'
 import { FOCUS_LABEL, type GymFocus } from './focus'
+import { readRoutine, routineLibrary } from './routines'
 import { canPairExercises, partnerIndex } from './pairedSets'
 import type {
   ActivityKind,
   GymExerciseLog,
   GymLocation,
   GymRemainder,
+  GymRoutine,
   GymSession,
   GymSet,
   GymState,
@@ -251,6 +253,10 @@ export function newGymSessionId(): string {
   return newId('gym')
 }
 
+export function newGymRoutineId(): string {
+  return newId('routine')
+}
+
 /** Per-exercise times: only known exercises, only real times. */
 function sanitizeTimes(raw: unknown): Record<string, number> {
   const out: Record<string, number> = {}
@@ -406,7 +412,8 @@ function sanitizeLog(raw: unknown, lose: Lose = noLoss, where = 'an exercise'): 
     exerciseId: id,
     sets,
     ...(typeof r.plannedWorkingSets === 'number' && Number.isInteger(r.plannedWorkingSets) && r.plannedWorkingSets > 0 && r.plannedWorkingSets <= 1000 ? { plannedWorkingSets: r.plannedWorkingSets } : {}),
-    ...(typeof r.swappedFrom === 'string' && r.swappedFrom ? { swappedFrom: r.swappedFrom } : {}),
+    ...(typeof r.swappedFrom === 'string' && r.swappedFrom ? { swappedFrom: r.swappedFrom,
+      ...(r.swapReason === 'equipment' ? { swapReason: r.swapReason } : {}) } : {}),
     ...(range ? { repRange: range } : {}),
     ...(validTargetCount(r.targetCount, id) ? { targetCount: r.targetCount } : {}),
     ...(typeof r.targetRpe === 'number' && r.targetRpe >= 5 && r.targetRpe <= 10 ? { targetRpe: r.targetRpe } : {}),
@@ -425,7 +432,7 @@ function sanitizeRemainder(raw: unknown, lose: Lose, where: string): GymRemainde
       lose(`${where}: an unfinished lift could not be restored`)
       continue
     }
-    const plan = sanitizeLog({ exerciseId: it.exerciseId, repRange: it.repRange, targetRpe: it.targetRpe, swappedFrom: it.swappedFrom }, lose, where)
+    const plan = sanitizeLog({ exerciseId: it.exerciseId, repRange: it.repRange, targetRpe: it.targetRpe, swappedFrom: it.swappedFrom, swapReason: it.swapReason }, lose, where)
     if (!plan?.repRange || plan.targetRpe === undefined) continue
     const sets: RemainingLift['sets'] = []
     for (const set of it.sets) {
@@ -460,6 +467,7 @@ function sanitizeRemainder(raw: unknown, lose: Lose, where: string): GymRemainde
           why: typeof it.countTarget.why === 'string' ? it.countTarget.why.slice(0, 500) : '' } } : {}),
       ...(typeof it.pairedWith === 'string' && canPairExercises(it.exerciseId, it.pairedWith) ? { pairedWith: it.pairedWith } : {}),
       repRange: plan.repRange, targetRpe: plan.targetRpe, ...(plan.swappedFrom ? { swappedFrom: plan.swappedFrom } : {}),
+      ...(plan.swapReason ? { swapReason: plan.swapReason } : {}),
       ...(preparesFor(it.exerciseId) && Number.isInteger(it.trialReps) && it.trialReps >= 1 && it.trialReps <= 4 ? { trialReps: it.trialReps } : {}),
       ...(LEG_VARIATIONS[it.exerciseId]?.includes(it.variationTrial?.id) && Number.isInteger(it.variationTrial.reps) &&
         it.variationTrial.reps >= 1 && it.variationTrial.reps <= 6 ? { variationTrial: { id: it.variationTrial.id, reps: it.variationTrial.reps } } : {}),
@@ -475,6 +483,7 @@ function sanitizeRemainder(raw: unknown, lose: Lose, where: string): GymRemainde
   return {
     items,
     ...(Array.isArray(r.avoidJoints) ? { avoidJoints: joints.filter((j) => (r.avoidJoints as unknown[]).includes(j)) } : {}),
+    ...(Array.isArray(r.unavailableEquipment) ? { unavailableEquipment: [...new Set(r.unavailableEquipment.filter(isEquipment).filter((id) => id !== 'floor'))] } : {}),
     ...(Array.isArray(r.musclesOff) ? { musclesOff: prefs.musclesOff } : {}),
     ...(typeof r.volumeFactor === 'number' ? { volumeFactor: clamp(r.volumeFactor, 0, 2, 1) } : {}),
     ...(r.goals ? { goals: prefs.goals } : {}),
@@ -497,6 +506,7 @@ function sanitizeSession(raw: unknown, lose: Lose = noLoss): GymSession | null {
     : []
   if (!(isTime(r.endedAt) && r.endedAt >= r.startedAt)) lose(`${where}: end time unreadable, read as its start`)
   const remaining = r.completion === 'partial' ? sanitizeRemainder(r.remaining, lose, where) : undefined
+  const routine = readRoutine(r.routine)
   return {
     id: r.id,
     locationId: typeof r.locationId === 'string' ? r.locationId : 'home',
@@ -505,6 +515,7 @@ function sanitizeSession(raw: unknown, lose: Lose = noLoss): GymSession | null {
     name: typeof r.name === 'string' && r.name ? r.name.slice(0, 80) : 'Gym session',
     exercises,
     ...(remaining ? { remaining } : {}),
+    ...(routine ? { routine } : {}),
     ...(typeof r.notes === 'string' && r.notes ? { notes: r.notes.slice(0, 2000) } : {}),
     ...(r.completion === 'full' || r.completion === 'partial' ? { completion: r.completion } : {}),
     ...(isTime(r.updatedAt) ? { updatedAt: r.updatedAt } : {}),
@@ -569,6 +580,12 @@ function readGym(r: Record<string, unknown>, lose: Lose): StampedGym {
     Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string'))].slice(-MAX_TOMBSTONES) : []
   const deletedSessionIds = ids(r.deletedSessionIds)
   const deletedLocationIds = ids(r.deletedLocationIds)
+  const deletedRoutineIds = ids(r.deletedRoutineIds)
+  const routines = routineLibrary(Array.isArray(r.routines) ? r.routines.flatMap((value) => {
+    const routine = readRoutine(value)
+    if (!routine) lose('a gym routine: name, split or anchors unreadable, left out')
+    return routine ? [routine] : []
+  }) : [], deletedRoutineIds)
   const prefs = sanitizePrefs(r.prefs)
   if (r.prefs !== undefined && !prefs) lose('training preferences: not readable, left out')
   const activityRows = Array.isArray(r.activities) ? r.activities.map(sanitizeActivity) : []
@@ -586,6 +603,8 @@ function readGym(r: Record<string, unknown>, lose: Lose): StampedGym {
       : uniqueLocations[0]?.id
   return {
     locations: uniqueLocations,
+    ...(routines.length ? { routines } : {}),
+    ...(deletedRoutineIds.length ? { deletedRoutineIds } : {}),
     ...(active ? { activeLocationId: active } : {}),
     ...(active && isTime(r.activeLocationAt) ? { activeLocationAt: r.activeLocationAt } : {}),
     sessions: uniqueSessions,
@@ -651,7 +670,7 @@ export function doubtedLoad(
 export function continueGymSession(previous: GymSession, segment: GymSession): GymSession {
   const exercises = previous.exercises.slice()
   for (const log of segment.exercises) {
-    const i = exercises.findIndex((e) => e.exerciseId === log.exerciseId && e.swappedFrom === log.swappedFrom &&
+    const i = exercises.findIndex((e) => e.exerciseId === log.exerciseId && e.swappedFrom === log.swappedFrom && e.swapReason === log.swapReason &&
       e.repRange?.[0] === log.repRange?.[0] && e.repRange?.[1] === log.repRange?.[1] && e.targetRpe === log.targetRpe && e.targetCount === log.targetCount)
     if (i < 0) exercises.push(log)
     else {
@@ -660,7 +679,8 @@ export function continueGymSession(previous: GymSession, segment: GymSession): G
       exercises[i] = { ...earlier, sets: [...earlier.sets, ...log.sets], ...(planned ? { plannedWorkingSets: planned } : {}) }
     }
   }
-  return { ...segment, id: previous.id, locationId: previous.locationId, startedAt: previous.startedAt, name: previous.name, exercises }
+  return { ...segment, id: previous.id, locationId: previous.locationId, startedAt: previous.startedAt, name: previous.name,
+    ...(previous.routine ? { routine: previous.routine } : {}), exercises }
 }
 
 /** Across tabs, retain the latest continuation and the latest correction to each performed set. */
@@ -710,6 +730,8 @@ export function mergeGym(localIn: GymState | undefined, incomingIn: GymState | u
   if (!local) return incoming
   const deadSessions = [...new Set([...(local.deletedSessionIds ?? []), ...(incoming.deletedSessionIds ?? [])])].slice(-MAX_TOMBSTONES)
   const deadLocations = [...new Set([...(local.deletedLocationIds ?? []), ...(incoming.deletedLocationIds ?? [])])].slice(-MAX_TOMBSTONES)
+  const deadRoutines = [...new Set([...(local.deletedRoutineIds ?? []), ...(incoming.deletedRoutineIds ?? [])])].slice(-MAX_TOMBSTONES)
+  const routines = routineLibrary([...(local.routines ?? []), ...(incoming.routines ?? [])], deadRoutines)
   const deadS = new Set(deadSessions)
   const deadL = new Set(deadLocations)
   const sessions = new Map<string, GymSession>()
@@ -764,6 +786,8 @@ export function mergeGym(localIn: GymState | undefined, incomingIn: GymState | u
   const sportChanges = mergeSportChanges([...(local.sportChanges ?? []), ...(incoming.sportChanges ?? [])])
   const merged: GymState = {
     locations: [...locations.values()],
+    ...(routines.length ? { routines } : {}),
+    ...(deadRoutines.length ? { deletedRoutineIds: deadRoutines } : {}),
     ...activeChoice(local, incoming, locations),
     sessions: [...sessions.values()].sort((a, b) => a.startedAt - b.startedAt),
     ...(deadSessions.length ? { deletedSessionIds: deadSessions } : {}),
@@ -873,8 +897,10 @@ function stableJson(v: unknown): string {
 }
 
 export type GymOp =
+  | { op: 'saveRoutine'; routine: Omit<GymRoutine, 'updatedAt'> }
+  | { op: 'deleteRoutine'; id: string }
   | { op: 'init'; gym: GymState }
-  | { op: 'saveSession'; session: GymSession; resumeFrom?: number }
+  | { op: 'saveSession'; session: GymSession; resumeFrom?: number; revisedRemainder?: true }
   | { op: 'endPartial'; id: string; resumeFrom: number }
   | { op: 'deleteSession'; id: string }
   /** Fix one logged set. `kg: null` makes it a bodyweight set. Records re-derive by replay. */
@@ -906,6 +932,17 @@ export function reduceGym(gym: GymState | undefined, action: GymOp, now = Date.n
   }
   if (!gym) return gym
   switch (action.op) {
+    case 'saveRoutine': {
+      if (gym.deletedRoutineIds?.includes(action.routine.id)) return gym
+      const previous = gym.routines?.find((r) => r.id === action.routine.id)
+      const routine = readRoutine({ ...action.routine, updatedAt: Math.max(now, (previous?.updatedAt ?? -1) + 1) })
+      return routine ? { ...gym, routines: routineLibrary([...(gym.routines ?? []), routine], gym.deletedRoutineIds ?? []) } : gym
+    }
+    case 'deleteRoutine': {
+      if (!gym.routines?.some((r) => r.id === action.id)) return gym
+      const routines = gym.routines.filter((r) => r.id !== action.id)
+      return { ...gym, routines, deletedRoutineIds: [...(gym.deletedRoutineIds ?? []), action.id].slice(-MAX_TOMBSTONES) }
+    }
     case 'endPartial': {
       const previous = gym.sessions.find((s) => s.id === action.id)
       if (!previous?.remaining || previous.endedAt !== action.resumeFrom) return gym
@@ -918,7 +955,8 @@ export function reduceGym(gym: GymState | undefined, action: GymOp, now = Date.n
       let next = action.session
       const previous = gym.sessions.find((s) => s.id === next.id)
       if (action.resumeFrom !== undefined) {
-        if (previous?.completion !== 'partial' || previous.endedAt !== action.resumeFrom || !next.exercises.length) return gym
+        if (previous?.completion !== 'partial' || previous.endedAt !== action.resumeFrom ||
+            (!next.exercises.length && !(action.revisedRemainder && previous.remaining && next.endedAt > previous.endedAt))) return gym
         next = continueGymSession(previous, next)
       } else if (previous) return gym
       const session = { ...next, updatedAt: now }

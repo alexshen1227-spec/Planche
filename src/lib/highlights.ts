@@ -1,7 +1,9 @@
-import type { AppState, SetLog, StepId } from '../types'
-import { STEPS } from '../data/progressions'
+import type { AppState, SetLog, SkillId, StepId } from '../types'
+import { ALL_STEPS, STEP_BY_ID } from '../data/progressions'
+import { skillOfExercise } from '../data/skills'
 import { progressionCredit } from './progression'
-import { listClips, setPinned, type ClipMeta } from './clips'
+import { verifiedReps } from './repLadder'
+import { listClips, setPinned, notifyClipLibrary, type ClipMeta } from './clips'
 
 /**
  * Clips worth keeping past the 30-day window.
@@ -20,24 +22,19 @@ export interface MilestoneClip {
   at: number
 }
 
-export function milestoneClips(state: Pick<AppState, 'sessions'>): MilestoneClip[] {
+export function milestoneClips(state: Pick<AppState, 'sessions'>, available?: ReadonlySet<string>): MilestoneClip[] {
   const out: MilestoneClip[] = []
-  for (const step of STEPS) {
-    const filmed: SetLog[] = []
-    for (const session of state.sessions) {
-      for (const set of session.sets) {
-        if (
-          set.exerciseId === step.keyExerciseId &&
-          set.kind === 'hold' &&
-          set.section === 'main' &&
-          set.value > 0 &&
-          set.clipKey
-        ) {
-          filmed.push(set)
-        }
-      }
-    }
-    if (!filmed.length) continue
+  const recorded = new Map<string, SetLog[]>()
+  for (const session of state.sessions) for (const set of session.sets) {
+    const key = set.clipKey ?? set.form?.clipKey
+    if (!key || (available && !available.has(key)) || set.kind !== 'hold' || set.section !== 'main' || !(set.value > 0)) continue
+    const group = recorded.get(set.exerciseId) ?? []
+    group.push(set.clipKey ? set : { ...set, clipKey: key })
+    recorded.set(set.exerciseId, group)
+  }
+  for (const step of ALL_STEPS) {
+    const filmed = recorded.get(step.keyExerciseId)
+    if (!filmed?.length) continue
     filmed.sort((a, b) => a.at - b.at)
     // The first clip the camera could read: one it refused (front-on, or a
     // recording with almost no footage) may have nothing to watch.
@@ -53,6 +50,83 @@ export function milestoneClips(state: Pick<AppState, 'sessions'>): MilestoneClip
     }
   }
   return out
+}
+
+export interface ProgressClip extends ClipMeta {
+  skill?: SkillId
+  set?: SetLog
+  reason?: 'first hold' | 'best verified hold' | 'first rep set' | 'best reviewed reps' | 'timeline' | 'latest'
+  credited?: number
+}
+
+/** Only the device library says which saved recordings still exist. An imported log alone has no footage. */
+export function progressClips(state: Pick<AppState, 'sessions'>, stored: ClipMeta[], decided: readonly string[] = []): ProgressClip[] {
+  const owners = new Map<string, { set: SetLog; skill?: SkillId; eligible: boolean }>()
+  for (const session of state.sessions) for (const set of session.sets) {
+    const key = set.clipKey ?? set.form?.clipKey
+    if (key) owners.set(key, {
+      set, skill: skillOfExercise(set.exerciseId) ?? STEP_BY_ID[session.stepId]?.skill,
+      eligible: session.workoutName !== 'Quick Log' && set.section !== 'warmup' && set.section !== 'cooldown' && !set.repaired?.length,
+    })
+  }
+  const clips: ProgressClip[] = stored.map((meta) => {
+    const owner = owners.get(meta.key)
+    const set = owner?.set.exerciseId === meta.exerciseId ? owner.set : undefined
+    return { ...meta, at: set?.at ?? meta.at, skill: set ? owner?.skill : skillOfExercise(meta.exerciseId), set }
+  }).sort((a, b) => a.at - b.at || a.key.localeCompare(b.key))
+  const excluded = new Set(decided)
+  const auto = clips.filter((c) => c.pinSource !== 'manual' && !excluded.has(c.key) && owners.get(c.key)?.eligible && c.set && c.set.value > 0)
+  // One first/best hold per step and one first/reviewed best per rep movement.
+  // Only a small, spaced selection of intervening sessions is retained for each skill.
+  const eligible = new Map(auto.map((c) => [c.key, c]))
+  for (const mark of milestoneClips(state, new Set(eligible.keys()))) {
+    const clip = eligible.get(mark.clipKey)!
+    clip.reason = mark.kind === 'first' ? 'first hold' : 'best verified hold'
+    if (mark.kind === 'best') clip.credited = mark.value
+  }
+  const reps = new Map<string, ProgressClip[]>()
+  const bySkill = new Map<SkillId, ProgressClip[]>()
+  for (const clip of auto) {
+    if (clip.set?.kind === 'reps') {
+      const group = reps.get(clip.exerciseId) ?? []
+      group.push(clip)
+      reps.set(clip.exerciseId, group)
+    }
+    if (clip.skill) {
+      const group = bySkill.get(clip.skill) ?? []
+      group.push(clip)
+      bySkill.set(clip.skill, group)
+    }
+  }
+  for (const group of reps.values()) {
+    group[0].reason = 'first rep set'
+    let best: ProgressClip | undefined
+    let count = 0
+    for (const clip of group) {
+      const reviewed = verifiedReps(clip.set!)
+      if (reviewed > count) { count = reviewed; best = clip }
+    }
+    if (best && best !== group[0]) { best.reason = 'best reviewed reps'; best.credited = count }
+  }
+  for (const group of bySkill.values()) {
+    const latest = group[group.length - 1]
+    latest.reason ??= 'latest'
+    const anchors = group.filter((c) => c.reason)
+    // Fill at most three gaps, taking the clip furthest from its nearest retained reference.
+    for (let i = 0; i < 3; i++) {
+      let next: ProgressClip | undefined
+      let gap = 14 * 86_400_000 - 1
+      for (const clip of group) {
+        if (clip.reason) continue
+        const distance = Math.min(...anchors.map((anchor) => Math.abs(anchor.at - clip.at)))
+        if (distance > gap) { next = clip; gap = distance }
+      }
+      if (!next) break
+      next.reason = 'timeline'
+      anchors.push(next)
+    }
+  }
+  return clips.reverse()
 }
 
 /**
@@ -72,49 +146,41 @@ export function planMilestonePins(
   const byKey = new Map(clips.map((clip) => [clip.key, clip]))
   const want = new Set(wanted.filter((key) => byKey.has(key) && !decided.includes(key)))
   const pin = [...want].filter((key) => !byKey.get(key)!.pinned)
-  const unpin = ours.filter((key) => !want.has(key) && byKey.get(key)?.pinned === true)
+  const unpin = ours.filter((key) => !want.has(key) && !decided.includes(key) && byKey.get(key)?.pinned === true)
   const kept = new Set([...pin, ...[...want].filter((key) => ours.includes(key))])
   return { pin, unpin, ours: [...kept] }
 }
 
-const AUTO_PINS_KEY = 'planchelab.autopins'
-const DECIDED_KEY = 'planchelab.pinchoices'
-
-function readKeys(storageKey: string): string[] {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]')
-    return Array.isArray(parsed) ? parsed.filter((key): key is string => typeof key === 'string') : []
-  } catch {
-    return []
-  }
+let pending: Promise<unknown> = Promise.resolve()
+function changePins<T>(fn: () => Promise<T>): Promise<T> {
+  const next = pending.then(async () => typeof navigator !== 'undefined' && navigator.locks
+    ? await navigator.locks.request('planchelab-clip-pins', fn) : await fn())
+  pending = next.catch(() => undefined)
+  return next
 }
 
-function writeKeys(storageKey: string, keys: string[]): void {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(keys))
-  } catch {
-    // Without the list a superseded milestone stays pinned — the safe side.
-  }
-}
-
-/** The athlete pinned or unpinned this one by hand: it is theirs from now on. */
-export function releaseMilestonePin(key: string): void {
-  writeKeys(AUTO_PINS_KEY, readKeys(AUTO_PINS_KEY).filter((k) => k !== key))
-  const decided = readKeys(DECIDED_KEY)
-  if (!decided.includes(key)) writeKeys(DECIDED_KEY, [...decided, key].slice(-200))
+/** A deliberate choice has priority over automatic retention, including a sync already under way. */
+export function chooseClipPin(key: string, pinned: boolean): Promise<boolean> {
+  return changePins(async () => {
+    const saved = await setPinned(key, pinned, 'manual')
+    if (saved) notifyClipLibrary()
+    return saved
+  })
 }
 
 /** Apply `planMilestonePins` to the clip store. */
-export async function syncMilestonePins(state: Pick<AppState, 'sessions'>): Promise<void> {
-  const clips = await listClips()
-  const plan = planMilestonePins(
-    milestoneClips(state).map((m) => m.clipKey),
-    readKeys(AUTO_PINS_KEY),
-    clips,
-    readKeys(DECIDED_KEY),
-  )
-  const pinned: string[] = []
-  for (const key of plan.pin) if (await setPinned(key, true)) pinned.push(key)
-  for (const key of plan.unpin) await setPinned(key, false)
-  writeKeys(AUTO_PINS_KEY, plan.ours.filter((key) => !plan.pin.includes(key) || pinned.includes(key)))
+export function syncMilestonePins(state: Pick<AppState, 'sessions'>): Promise<void> {
+  return changePins(async () => {
+    const clips = await listClips()
+    if (!clips.length) return
+    const plan = planMilestonePins(
+      progressClips(state, clips).filter((c) => c.reason).map((c) => c.key),
+      clips.filter((c) => c.pinSource === 'auto' && c.pinned).map((c) => c.key),
+      clips, clips.filter((c) => c.pinSource === 'manual').map((c) => c.key),
+    )
+    let changed = false
+    for (const key of plan.pin) if (await setPinned(key, true, 'auto')) changed = true
+    for (const key of plan.unpin) if (await setPinned(key, false, 'auto')) changed = true
+    if (changed) notifyClipLibrary('auto-pins')
+  })
 }

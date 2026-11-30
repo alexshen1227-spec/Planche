@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { dayKey } from '../time'
 import { FOCUS_LABEL, type GymFocus } from '../gym/focus'
+import type { GymRoutine } from '../gym/types'
+import { MAX_DAY_MINUTES } from '../sessionRoom'
 
 /**
  * Today's choice — "Rather do the gym today?" and "I have X min" — kept for
@@ -13,6 +15,7 @@ export interface TodayChoice {
   kind?: 'calisthenics' | 'gym'
   minutes?: number
   gymFocus?: GymFocus
+  routineId?: string
   skipOpener?: true
   /** The place the athlete said they are at today, when it is not where the plan had the day (an explicit pick, never the place the app happens to be set to). */
   placeId?: string
@@ -21,12 +24,13 @@ export interface TodayChoice {
 const KEY = 'planchelab.todayChoice'
 const EVENT = 'planchelab:todaychoice'
 
-function clean(x: { kind?: unknown; minutes?: unknown; placeId?: unknown; gymFocus?: unknown; skipOpener?: unknown }): TodayChoice {
-  const minutes = typeof x.minutes === 'number' && Number.isFinite(x.minutes) && x.minutes >= 5 && x.minutes <= 240 ? Math.round(x.minutes) : undefined
+function clean(x: { kind?: unknown; minutes?: unknown; placeId?: unknown; gymFocus?: unknown; routineId?: unknown; skipOpener?: unknown }): TodayChoice {
+  const minutes = typeof x.minutes === 'number' && Number.isFinite(x.minutes) && x.minutes >= 5 && x.minutes <= MAX_DAY_MINUTES ? Math.round(x.minutes) : undefined
   return {
     ...(x.kind === 'calisthenics' || x.kind === 'gym' ? { kind: x.kind } : {}),
     ...(minutes !== undefined ? { minutes } : {}),
     ...(x.kind === 'gym' && typeof x.gymFocus === 'string' && Object.hasOwn(FOCUS_LABEL, x.gymFocus) ? { gymFocus: x.gymFocus as GymFocus } : {}),
+    ...(x.kind === 'gym' && typeof x.routineId === 'string' && x.routineId && x.routineId.length <= 80 ? { routineId: x.routineId } : {}),
     ...(x.kind === 'gym' && x.skipOpener === true ? { skipOpener: true } : {}),
     ...(typeof x.placeId === 'string' && x.placeId && x.placeId.length <= 80 ? { placeId: x.placeId } : {}),
   }
@@ -65,6 +69,13 @@ export function choiceOptions(c: TodayChoice): { minutes?: number; kind?: 'calis
   return { ...(c.minutes !== undefined ? { minutes: c.minutes } : {}), ...(c.kind ? { kind: c.kind } : {}) }
 }
 
+/** Selecting a fresh routine starts at its time. Later changes belong to this visit, including when the template is edited. */
+export function chooseGymRoutine(choice: TodayChoice, routine: Pick<GymRoutine, 'id' | 'focus' | 'defaultMinutes'> | undefined, previousDefaultMinutes?: number): TodayChoice {
+  const minutes = routine?.defaultMinutes === undefined ? (choice.minutes ?? previousDefaultMinutes)
+    : choice.routineId === routine.id ? choice.minutes : undefined
+  return { ...choice, kind: 'gym', gymFocus: routine?.focus ?? choice.gymFocus, routineId: routine?.id, minutes }
+}
+
 /**
  * Today's choice for a screen, kept in step with every other screen and read
  * again when the day changes (`todayKey` from `useToday`).
@@ -76,7 +87,7 @@ export function useTodayChoice(todayKey: string): [TodayChoice, (next: TodayChoi
       setChoice((cur) => {
         const next = readTodayChoice()
         return next.kind === cur.kind && next.minutes === cur.minutes && next.placeId === cur.placeId &&
-          next.gymFocus === cur.gymFocus && next.skipOpener === cur.skipOpener ? cur : next
+          next.gymFocus === cur.gymFocus && next.routineId === cur.routineId && next.skipOpener === cur.skipOpener ? cur : next
       })
     sync()
     window.addEventListener(EVENT, sync)

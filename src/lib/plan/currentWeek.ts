@@ -9,14 +9,16 @@ import { planClockTick } from './usePlanClock'
 const current = new WeakMap<AppState, { key: string; week: WeekAhead }>()
 
 export function weekForChoice(state: AppState, choice: TodayChoice, now = Date.now()): WeekAhead {
-  const key = JSON.stringify([dayKey(now), planClockTick(now), choice.minutes, choice.kind, choice.placeId, choice.gymFocus, choice.skipOpener])
+  const key = JSON.stringify([dayKey(now), planClockTick(now), choice.minutes, choice.kind, choice.placeId, choice.gymFocus, choice.routineId, choice.skipOpener])
   const cached = current.get(state)
   if (cached?.key === key) return cached.week
   const place = state.gym?.locations.find((location) => location.id === choice.placeId)
+  const routine = state.gym?.routines?.find((r) => r.id === choice.routineId && r.focus === choice.gymFocus)
   const week = planWeekAhead(state, now, {
-    todayMinutes: choice.minutes,
+    todayMinutes: choice.minutes ?? routine?.defaultMinutes,
     todayKind: choice.kind,
     todayFocus: choice.gymFocus,
+    todayRoutine: routine,
     todaySkipOpener: choice.skipOpener,
     todayPlace: place,
   })

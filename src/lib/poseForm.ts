@@ -1887,7 +1887,7 @@ function median(xs: number[]): number | undefined {
  * recording (Firefox, and Chromium builds without proprietary codecs).
  * Seeking far past the end forces the browser to compute the real duration.
  */
-function resolveDuration(video: HTMLVideoElement): Promise<number> {
+export function resolveDuration(video: HTMLVideoElement): Promise<number> {
   const d = video.duration
   if (Number.isFinite(d) && d > 0) return Promise.resolve(d)
   return new Promise((resolve) => {

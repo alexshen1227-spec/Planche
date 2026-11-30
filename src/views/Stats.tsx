@@ -45,8 +45,8 @@ import {
   readFormTrends,
   type FormComparison,
 } from '../lib/formTrend'
-import { ClipPlayer } from '../components/ClipPlayer'
-import { CLIP_RETENTION_DAYS } from '../lib/clips'
+import { ClipComparison } from '../components/ClipComparison'
+import { ProgressClips } from '../components/ProgressClips'
 import { Icon } from '../components/Icon'
 import { BadgeGlyph } from '../components/ds/BadgeGlyph'
 import { Modal, SectionTitle } from '../components/ui'
@@ -279,9 +279,7 @@ function FormTrendCard({ skill }: { skill: SkillId }) {
               at the moment it is relevant — not as a standing banner. */}
           {result.comparison === null ? (
             <p className="mt-3 text-footnote leading-relaxed text-ink3">
-              No two clips far enough apart to compare yet. The first clip the camera could read on each step’s key
-              hold is kept for good, so your “then” will still be here in months; other recordings clear after{' '}
-              {CLIP_RETENTION_DAYS} days unless you pin them from the exercise guide in Learn.
+              A camera trend needs two comparable readings at least three days apart. You can compare saved footage in Skill clips over time.
             </p>
           ) : null}
 
@@ -324,7 +322,9 @@ function FormTrendCard({ skill }: { skill: SkillId }) {
  * showing a dead frame.
  */
 function ThenAndNow({ comparison, exerciseId }: { comparison: FormComparison; exerciseId: string }) {
-  const [missing, setMissing] = useState<{ from: boolean; to: boolean }>({ from: false, to: false })
+  const { state } = useStore()
+  const filmed = useMemo(() => new Map(state.sessions.flatMap((session) => session.sets.map((set) =>
+    [set.clipKey ?? set.form?.clipKey, set] as const))), [state.sessions])
   const days = Math.max(1, Math.round((comparison.to.at - comparison.from.at) / 86_400_000))
 
   return (
@@ -332,35 +332,24 @@ function ThenAndNow({ comparison, exerciseId }: { comparison: FormComparison; ex
       <div className="pr-10">
         <h2 className="font-display text-title2 font-bold text-ink">Then and now</h2>
         <p className="mt-1 text-footnote leading-relaxed text-ink2">
-          Your oldest and newest kept clips of the {EXERCISE_BY_ID[exerciseId]?.name.toLowerCase() ?? 'exercise'},{' '}
-          {days} day{days === 1 ? '' : 's'} apart. Clips are only kept for a while, so this is the widest window still
-          on your device — not necessarily the whole trend.
+          These readings of the {EXERCISE_BY_ID[exerciseId]?.name.toLowerCase() ?? 'exercise'} were recorded {days} day{days === 1 ? '' : 's'} apart.
         </p>
       </div>
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      <div className="mt-4 grid grid-cols-2 gap-2 sm:gap-3">
         {(['from', 'to'] as const).map((side) => (
           <div key={side}>
             <div className="mb-1.5 flex items-baseline justify-between gap-2">
               <span className="text-footnote font-semibold text-ink">{side === 'from' ? 'Then' : 'Now'}</span>
               <span className="text-footnote text-ink3">{fmtDate(comparison[side].at)}</span>
             </div>
-            {missing[side] ? (
-              <div className="grid h-40 place-items-center rounded-control border border-dashed border-line-strong px-4 text-center text-footnote leading-relaxed text-ink3">
-                This recording has been cleared. Pin a clip from the exercise guide to keep it as a reference.
-              </div>
-            ) : (
-              <ClipPlayer
-                clipKey={comparison[side].clipKey}
-                label={`${side === 'from' ? 'Earlier' : 'Latest'} form clip`}
-                onAvailabilityChange={(available: boolean) =>
-                  setMissing((m) => (m[side] === !available ? m : { ...m, [side]: !available }))
-                }
-              />
-            )}
           </div>
         ))}
       </div>
+      <ClipComparison clips={[
+        { key: comparison.from.clipKey, set: filmed.get(comparison.from.clipKey) },
+        { key: comparison.to.clipKey, set: filmed.get(comparison.to.clipKey) },
+      ]} labels={['Earlier form clip', 'Latest form clip']} />
 
       <p className="sr-only">What the camera measured in each clip</p>
       <ul className="mt-4 divide-y divide-line border-t border-line">
@@ -440,6 +429,7 @@ export function Stats(props: StatsProps = {}) {
         <Consistency state={state} />
         <div id="history" className="scroll-mt-5"><GymHistory /></div>
         <BodyweightHistory />
+        <ProgressClips hideWhenEmpty />
         <div id="volume" className="scroll-mt-5"><WeekVolume /></div>
       </div>
     )
@@ -660,7 +650,7 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
       <h1 className="font-display text-title1 font-bold text-ink">Progress</h1>
       <ProgressNavigation sections={[
         ['records', 'Records'], ['history', 'History'], ['trends', 'Trends'],
-        ['form-trend', 'Form over time'], ['insights', 'Coach insights'], ['achievements', 'Achievements'],
+        ['skill-clips', 'Skill clips'], ['form-trend', 'Form over time'], ['insights', 'Coach insights'], ['achievements', 'Achievements'],
       ]} />
       <h2 className="sr-only">This week</h2>
       <div className="mt-6">
@@ -795,6 +785,7 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
       </div>
 
       {/* What the camera has measured about one position over weeks */}
+      <ProgressClips />
       <FormTrendCard key={viewSkill} skill={viewSkill} />
 
       {/* Weekly volume */}

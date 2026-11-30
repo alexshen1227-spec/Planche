@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { StepId } from '../types'
 import { useStore } from '../lib/store'
-import { listClips } from '../lib/clips'
+import { CLIP_LIBRARY_CHANGED, listClips, type ClipMeta } from '../lib/clips'
 import { milestoneClips, type MilestoneClip } from '../lib/highlights'
 import { fmtDate, fmtHold } from '../lib/time'
 import { ClipPlayer } from './ClipPlayer'
@@ -13,24 +13,19 @@ import { ClipPlayer } from './ClipPlayer'
  */
 export function MilestoneClips({ stepId }: { stepId: StepId }) {
   const { state } = useStore()
-  const clips = useMemo(
-    () => milestoneClips(state).filter((clip) => clip.stepId === stepId),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state.sessions, stepId],
-  )
-  // Asked of the clip store directly: the player reports "unavailable" while
-  // it is still loading, which is not the same as gone.
-  const [stored, setStored] = useState<Set<string> | null>(null)
+  const [stored, setStored] = useState<ClipMeta[]>([])
   useEffect(() => {
     let cancelled = false
-    void listClips().then((list) => {
-      if (!cancelled) setStored(new Set(list.map((meta) => meta.key)))
-    })
+    const load = () => { void listClips().then((list) => { if (!cancelled) setStored(list) }) }
+    load()
+    window.addEventListener(CLIP_LIBRARY_CHANGED, load)
     return () => {
       cancelled = true
+      window.removeEventListener(CLIP_LIBRARY_CHANGED, load)
     }
-  }, [clips])
-  const shown = stored ? clips.filter((clip) => stored.has(clip.clipKey)) : []
+  }, [state.sessions])
+  const shown = useMemo(() => milestoneClips({ sessions: state.sessions }, new Set(stored.map((c) => c.key)))
+    .filter((clip) => clip.stepId === stepId), [state.sessions, stored, stepId])
   if (!shown.length) return null
   return (
     <section className="mt-4" aria-label="Your clips on this step">
@@ -41,8 +36,7 @@ export function MilestoneClips({ stepId }: { stepId: StepId }) {
         ))}
       </div>
       <p className="mt-2 text-[12px] leading-relaxed text-ink3">
-        Kept for good, while other clips clear after 30 days. To let one go, unpin it under “Your recorded sets” on this
-        exercise in Learn.
+        Open Skill clips in Progress to compare recordings and choose which ones to keep pinned.
       </p>
     </section>
   )

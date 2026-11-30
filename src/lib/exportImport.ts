@@ -3,6 +3,9 @@ import { dayKey } from './time'
 import { readClipBackup, restoreClipBackup, type BackupClip } from './clips'
 import { GYM_EXERCISE_BY_ID } from '../data/gym/exercises'
 import { countUnit } from './gym/progression'
+import { openBackupWorkouts, sameOpenWorkouts, type OpenBackupWorkout } from './backupWorkouts'
+import { forgetUnfinishedWork } from './store'
+import { GYM_WRITER_KEY } from './gym/draft'
 
 /**
  * Save the whole state to a file the athlete keeps.
@@ -27,16 +30,28 @@ function download(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000)
 }
 
-export async function exportData(state: AppState, logsOnly = false): Promise<void> {
+export class OpenWorkBeforeExport extends Error {
+  constructor(readonly workouts: OpenBackupWorkout[]) { super('Review the workouts in progress before downloading.') }
+}
+export class BackupChanged extends Error {}
+
+export async function exportData(state: AppState, logsOnly = false, reviewed: OpenBackupWorkout[] = [], getCurrent = () => state): Promise<boolean> {
+  const check = () => {
+    const current = getCurrent()
+    if (current.epoch !== state.epoch || current.rev !== state.rev) throw new BackupChanged('Your training changed while the backup was being prepared. Download again to include the latest work.')
+    const open = openBackupWorkouts(current)
+    if (open.length && !sameOpenWorkouts(open, reviewed)) throw new OpenWorkBeforeExport(open)
+    return open.length > 0
+  }
+  check()
   const clips = logsOnly ? [] : await readClipBackup()
   const prefix = logsOnly ? 'fitness-lab-training' : 'fitness-lab-backup'
   const filename = `${prefix}-${dayKey(Date.now())}`
-  if (clips.length) {
-    const { makeMediaArchive } = await import('./mediaArchive')
-    download(await makeMediaArchive(state, clips), filename + '.zip')
-  } else {
-    download(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }), filename + '.json')
-  }
+  const blob = clips.length ? await (await import('./mediaArchive')).makeMediaArchive(state, clips)
+    : new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' })
+  const omitted = check()
+  download(blob, filename + (clips.length ? '.zip' : '.json'))
+  return omitted
 }
 
 export const BACKUP_ACCEPT = '.json,.zip,application/json,application/zip,application/x-zip-compressed'
@@ -61,9 +76,16 @@ export async function readImportFile(file: File): Promise<{ raw: unknown; clips:
   return { raw, clips: [] }
 }
 
-export function restoreTrainingBackup(state: AppState, clips: BackupClip[], commit: (next: AppState) => boolean) {
-  return restoreClipBackup(clips, (keys) => {
-    if (!keys.size) return commit(state)
+export function restoreTrainingBackup(state: AppState, clips: BackupClip[], commit: (next: AppState) => boolean,
+  destination?: { reviewed: OpenBackupWorkout[]; getState: () => AppState }): Promise<boolean> {
+  const replace = (next: AppState) => {
+    if (destination && !sameOpenWorkouts(destination.reviewed, openBackupWorkouts(destination.getState()))) return false
+    const applied = commit(next)
+    if (applied && destination) forgetUnfinishedWork()
+    return applied
+  }
+  const restore = () => restoreClipBackup(clips, (keys) => {
+    if (!keys.size) return replace(state)
     const sessions = state.sessions.map((session) => ({
       ...session,
       sets: session.sets.map((set) => {
@@ -74,8 +96,16 @@ export function restoreTrainingBackup(state: AppState, clips: BackupClip[], comm
           ...(evidence && set.form && { form: { ...set.form, clipKey: evidence } }) }
       }),
     }))
-    return commit({ ...state, sessions })
+    return replace({ ...state, sessions })
   })
+  const locks = globalThis.navigator?.locks
+  if (!destination || !locks) return restore()
+  // A player in another tab owns its live data. Keep both writers out from final review through replacement.
+  const withWriter = async (key: string, next: () => Promise<boolean>): Promise<boolean> => locks.request(key, { ifAvailable: true }, (lock) => {
+    if (!lock) throw new Error('A workout is open in another tab. Save or close it there, then choose the backup again.')
+    return next()
+  })
+  return withWriter('planchelab.skillWriter', () => withWriter(GYM_WRITER_KEY, restore))
 }
 
 /** Why a file was refused, so a caller can act on the reason rather than the wording. */

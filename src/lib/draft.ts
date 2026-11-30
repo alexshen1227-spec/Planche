@@ -12,7 +12,7 @@ import { calendarDaysBetween } from './time'
  * picked up exactly where it left off, even after a full reload.
  */
 
-const KEY = 'planchelab.draft'
+export const SKILL_DRAFT_KEY = 'planchelab.draft'
 /**
  * Older than this, a draft with nothing logged (a hold that was running when
  * the page went away) is yesterday's session, not an interruption. A draft
@@ -108,7 +108,7 @@ export function restoredSessionSetup(
 export function saveDraft(input: DraftInput): void {
   try {
     const draft: SessionDraft = { ...input, v: 2, savedAt: Date.now() }
-    localStorage.setItem(KEY, JSON.stringify(draft))
+    localStorage.setItem(SKILL_DRAFT_KEY, JSON.stringify(draft))
   } catch {
     // Storage unavailable — the session still runs, it just can't be resumed.
   }
@@ -116,7 +116,7 @@ export function saveDraft(input: DraftInput): void {
 
 export function loadDraft(now = Date.now(), epoch?: string): SessionDraft | null {
   try {
-    const raw = localStorage.getItem(KEY)
+    const raw = localStorage.getItem(SKILL_DRAFT_KEY)
     if (!raw) return null
     const d = JSON.parse(raw) as SessionDraft
     if ((d?.v !== 1 && d?.v !== 2) || !d.workout || !Array.isArray(d.logs)) return null
@@ -124,7 +124,7 @@ export function loadDraft(now = Date.now(), epoch?: string): SessionDraft | null
     // Nothing logged and nothing mid-hold means nothing to lose — don't force
     // someone back into a session they only opened and walked away from. An
     // interrupted first hold still counts as work worth recovering.
-    const holdInFlight = d.wasHolding && d.holdElapsed > 1
+    const holdInFlight = d.wasHolding && d.holdElapsed > 1 || (d.interrupted ?? 0) > 0
     if (d.skippedByBlock) {
       d.skippedByBlock = Object.fromEntries(Object.entries(d.skippedByBlock).filter(([index, count]) =>
         Number.isInteger(Number(index)) && Number.isInteger(count) && count > 0 && count <= (d.workout.blocks?.[Number(index)]?.sets ?? 0)))
@@ -170,7 +170,7 @@ function announceOldDraft(draft: SessionDraft, now: number) {
 
 export function clearDraft(): void {
   try {
-    localStorage.removeItem(KEY)
+    localStorage.removeItem(SKILL_DRAFT_KEY)
   } catch {
     /* nothing to clean up */
   }

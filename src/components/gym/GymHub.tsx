@@ -12,7 +12,7 @@ import { weekForChoice } from '../../lib/plan/currentWeek'
 import { dayStage, gymPlaceLine, gymPreset, openerLine, remainingLifts, resolveGymPlace, steerInput, trainedToday, type GymEntry, type GymPreset } from '../../lib/plan/screens'
 import { usePlanClock } from '../../lib/plan/usePlanClock'
 import { useDayMarks, useNextBlock } from '../../lib/plan/nextBlock'
-import { useTodayChoice } from '../../lib/plan/todayChoice'
+import { chooseGymRoutine, useTodayChoice } from '../../lib/plan/todayChoice'
 import { useToday } from '../../lib/useToday'
 import type { AppState, SkillId, WorkoutRequest } from '../../types'
 import { countWord, FIRST_ESTIMATE_NOTE, gymRecords, isFirstEstimate, prescribedCount } from '../../lib/gym/progression'
@@ -32,8 +32,10 @@ import { canReplanGym, GYM_PLAN_REVISION, gymWriterBusy, outdatedGymPlan, regene
 import { GymHistory } from './GymHistory'
 import { GymExerciseGuide } from './ExerciseGuide'
 import { ExerciseRatings } from './ExerciseRatings'
+import { GymRoutines } from './GymRoutines'
+import { GymTimePicker } from './GymTimePicker'
+import { visitLocation } from '../../lib/gym/availability'
 
-const MINUTES = [15, 20, 30, 45, 60, 75, 90]
 const SKILL_NAME: Record<SkillId, string> = { planche: 'planche', frontlever: 'front lever', handstand: 'handstand', ninety: '90° hold', flag: 'human flag' }
 const FOCI: (GymFocus | 'auto')[] = ['auto', 'full', 'upper', 'lower', 'push', 'pull', 'athletic']
 
@@ -58,6 +60,8 @@ export function GymHub({
   const clock = usePlanClock()
   const capacity = useMemo(() => bodyweightCapacity(state, Date.now()), [state, todayKey, clock])
   const [choice, setChoice] = useTodayChoice(todayKey)
+  const focus = choice.gymFocus ?? 'auto'
+  const selectedRoutine = gym?.routines?.find((r) => r.id === choice.routineId && r.focus === focus)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const today = weekForChoice(state, choice).days[0].plan
   // The pain memory applies whoever picks the focus: it once applied only to a
@@ -66,7 +70,7 @@ export function GymHub({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const sore = useMemo(() => soreJoints(state, Date.now()), [state, todayKey, clock])
   // The whole session's minutes, an opener included (a gym day's total).
-  const minutes = Math.max(MIN_GYM_MINUTES, choice.minutes ?? (today.minutes > 0 ? today.minutes : 45))
+  const minutes = Math.max(MIN_GYM_MINUTES, choice.minutes ?? selectedRoutine?.defaultMinutes ?? (today.minutes > 0 ? today.minutes : 45))
   // A tab left open past midnight starts the new day at that day's minutes, not yesterday's pick.
   const minutesDay = useRef(todayKey)
   useEffect(() => {
@@ -91,7 +95,6 @@ export function GymHub({
   const remaining = liftsNext && !editingLifts ? remainingLifts(today, remembered, choice.placeId) : null
   const block = pending?.preset ?? preset ?? remaining
   const skipOpener = choice.skipOpener
-  const focus = choice.gymFocus ?? 'auto'
   const [editing, setEditing] = useState<string | 'new' | null>(null)
   const [historyOf, setHistoryOf] = useState<string | null>(null)
   const [guideId, setGuideId] = useState<string | null>(null)
@@ -134,14 +137,15 @@ export function GymHub({
     [state, gym, location, minutes, todayKey, clock],
   )
   const withOpener = useMemo(
-    () => (focus === 'auto' ? auto : gym && location ? gymToday(state, { now: Date.now(), minutes, focus, location }) : null),
+    () => (focus === 'auto' ? auto : gym && location ? gymToday(state, { now: Date.now(), minutes, focus, routine: selectedRoutine, location }) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [auto, state, gym, location, minutes, focus, todayKey, clock],
+    [auto, state, gym, location, minutes, focus, selectedRoutine, todayKey, clock],
   )
   const coach = useMemo(() => skipOpener && gym && location
-    ? gymToday(state, { now: Date.now(), minutes, focus, location, skipOpener: true }) : withOpener,
-    [withOpener, skipOpener, state, gym, minutes, focus, location])
+    ? gymToday(state, { now: Date.now(), minutes, focus, routine: selectedRoutine, location, skipOpener: true }) : withOpener,
+    [withOpener, skipOpener, state, gym, minutes, focus, selectedRoutine, location])
   const resolvedFocus: GymFocus | undefined = block?.focus ?? coach?.focus
+  const routine = block?.routine ?? (selectedRoutine?.focus === resolvedFocus ? selectedRoutine : undefined)
   // A saved opener or a shortcut can predate the latest set. Read catch-up
   // eligibility again at the current location before building the remaining lifts.
   const currentCatchUp = useMemo(() => {
@@ -164,6 +168,7 @@ export function GymHub({
             capacity,
             minutes: liftMinutes,
             focus: resolvedFocus,
+            routine,
             musclesOff: limits.musclesOff,
             avoidJoints: [...new Set([...(limits.avoidJoints ?? []), ...sore.joints])],
             volumeFactor: limits.volumeFactor,
@@ -181,7 +186,7 @@ export function GymHub({
           })
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [gym, location, liftMinutes, resolvedFocus, youth, limits, warmUpMin, capacity, sore, regenerated, currentCatchUp],
+    [gym, location, liftMinutes, resolvedFocus, routine, youth, limits, warmUpMin, capacity, sore, regenerated, currentCatchUp],
   )
   const records = useMemo(() => (gym ? gymRecords(gym.sessions, location?.id) : {}), [gym, location?.id])
   const ratedCount = gym ? Object.keys(gym.ratings).filter((id) => GYM_EXERCISE_BY_ID[id]).length : 0
@@ -191,8 +196,9 @@ export function GymHub({
    * type and place, the minutes it was built for and the limits its check-in set. Null when anything is logged.
    */
   const rebuildUntouched = (open: GymDraft): GymDraft | null => {
-    const place = gym?.locations.find((l) => l.id === open.locationId)
-    const day = focusFromName(open.name)
+    const originalPlace = gym?.locations.find((l) => l.id === open.locationId)
+    const place = originalPlace && visitLocation(originalPlace, open.unavailableEquipment)
+    const day = open.routine?.focus ?? focusFromName(open.name)
     if (!gym || !place || !day || !untouchedGymPlan(open)) return null
     const now = Date.now()
     const budget = open.planMinutes ?? liftMinutes
@@ -203,6 +209,7 @@ export function GymHub({
       capacity,
       minutes: budget,
       focus: day,
+      routine: open.routine,
       musclesOff: open.musclesOff ?? limits?.musclesOff ?? gym.prefs?.musclesOff ?? [],
       avoidJoints: [...new Set([...(open.avoidJoints ?? []), ...sore.joints])],
       volumeFactor: open.volumeFactor ?? 1,
@@ -361,6 +368,7 @@ export function GymHub({
       const gymAfter = gymPreset(
           {
             focus: resolvedFocus ?? 'full',
+            routine,
             minutes: liftMinutes,
             avoidJoints: [...new Set([...(coach?.avoidJoints ?? []), ...joints])],
             volumeFactor: coach?.volumeFactor ?? 1,
@@ -391,6 +399,7 @@ export function GymHub({
           capacity,
           minutes: p.minutes,
           focus: g.focus,
+          routine: g.focus === routine?.focus ? routine : undefined,
           musclesOff: g.musclesOff,
           avoidJoints: [...new Set([...g.avoidJoints, ...joints])],
           volumeFactor: kind === 'pain' ? Math.min(g.volumeFactor, 0.6) : g.volumeFactor,
@@ -431,10 +440,13 @@ export function GymHub({
     // day's extra set was once clamped away here, so it never reached the lifts.
     const volumeFactor = Math.min(base.volumeFactor, previous?.volumeFactor ?? Infinity, kind === 'pain' ? 0.6 : Infinity)
     const planMinutes = p?.minutes ?? (previous ? liftMinutes : minutes)
+    const requestedRoutine = pending.replanId ? routine : refreshOpen ? open.routine : routine
+    const launchRoutine = requestedRoutine?.focus === base.focus ? requestedRoutine : undefined
     const built = pending.empty
       ? null
       : buildGymSession({
-          location,
+          location: refreshOpen ? visitLocation(location, open.unavailableEquipment) : location,
+          routine: launchRoutine,
           capacity,
           minutes: planMinutes,
           favoriteAt: gym.favoriteAt,
@@ -457,6 +469,10 @@ export function GymHub({
         : `No exercises fit this session at ${location.name}. Choose another focus or place, or use Quick log.`, 'info')
       return
     }
+    if (built && launchRoutine && (joints.length || refreshOpen)) {
+      const held = built.notes.filter((note) => note.includes(`saved in ${launchRoutine.name}, is out today`))
+      if (held.length) pushToast(held.join(' '), 'info')
+    }
     const fresh: GymDraft = {
       id: newGymSessionId(),
       ...(built ? { planRevision: GYM_PLAN_REVISION, planMinutes, ...(warmUpMin !== undefined ? { warmUpMin } : {}) } : {}),
@@ -464,6 +480,8 @@ export function GymHub({
       locationId: location.id,
       // An empty start is a quick log: the athlete picks each exercise as they go.
       name: built?.name ?? QUICK_LOG_NAME,
+      ...(built && launchRoutine ? { routine: launchRoutine } : {}),
+      ...(refreshOpen && open.unavailableEquipment?.length ? { unavailableEquipment: open.unavailableEquipment } : {}),
       items: (built?.items ?? []).map(toDraftItem),
       ...(avoidJoints.length ? { avoidJoints } : {}),
       ...(musclesOff.length ? { musclesOff } : {}),
@@ -594,29 +612,26 @@ export function GymHub({
             dispatch({ type: 'GYM', op: { op: 'setPrefs', prefs: { ...(gym.prefs ?? defaultPrefs()), pullupStartingSet } } })} />}
         {remaining ? (
           <div className="mt-3 flex items-center justify-between gap-2 rounded-inner bg-raised px-3">
-            <span className="text-footnote font-semibold">{FOCUS_LABEL[remaining.focus]} · {remaining.minutes} min</span>
+            <span className="text-footnote font-semibold">{remaining.routine?.name ?? FOCUS_LABEL[remaining.focus]} · {remaining.minutes} min</span>
             <Button variant="ghost" onClick={() => {
               setChoice({ ...choice, kind: 'gym', minutes: remaining.minutes, gymFocus: remaining.focus, skipOpener: true })
               setEditingLifts(true)
             }}>Change lifts</Button>
           </div>
         ) : <>
-        <p className="mt-3 text-caption font-medium text-ink3">Time</p>
-        <div className="mt-1 flex flex-wrap gap-2">
-          {[...new Set([...MINUTES, minutes])].sort((a, b) => a - b).map((m) => (
-            <ToggleChip key={m} active={minutes === m} onClick={() => setChoice({ ...choice, kind: 'gym', minutes: m })}>
-              {m} min
-            </ToggleChip>
-          ))}
-        </div>
+        <GymTimePicker key={todayKey} minutes={minutes} onChange={(m) => setChoice({ ...choice, kind: 'gym', minutes: m })} />
         <p className="mt-3 text-caption font-medium text-ink3">Focus</p>
         <div className="mt-1 flex flex-wrap gap-2">
           {FOCI.map((f) => (
-            <ToggleChip key={f} active={focus === f} onClick={() => setChoice({ ...choice, kind: 'gym', gymFocus: f === 'auto' ? undefined : f })}>
+            <ToggleChip key={f} active={focus === f} onClick={() => setChoice({ ...chooseGymRoutine(choice, undefined, selectedRoutine?.defaultMinutes), gymFocus: f === 'auto' ? undefined : f })}>
               {f === 'auto' ? (autoFocus ? `Auto (${FOCUS_LABEL[autoFocus]})` : 'Auto') : FOCUS_LABEL[f]}
             </ToggleChip>
           ))}
         </div>
+        <GymRoutines routines={gym.routines ?? []} selectedId={selectedRoutine?.id} focus={resolvedFocus ?? autoFocus ?? 'full'} location={location}
+          onSelect={(r) => setChoice(chooseGymRoutine(choice, r, selectedRoutine?.defaultMinutes))}
+          onSave={(r) => { dispatch({ type: 'GYM', op: { op: 'saveRoutine', routine: r } }); setChoice(chooseGymRoutine(choice, r, selectedRoutine?.defaultMinutes)) }}
+          onRemove={(id) => { dispatch({ type: 'GYM', op: { op: 'deleteRoutine', id } }); if (choice.routineId === id) setChoice(chooseGymRoutine(choice, undefined, selectedRoutine?.defaultMinutes)) }} />
         </>}
         {offeredOpener ? (
           <div className="mt-4 flex items-center justify-between gap-3 rounded-inner bg-accent-soft p-3">
@@ -653,6 +668,7 @@ export function GymHub({
                   <span className="min-w-0">
                     {it.finisher ? <span className="block text-caption font-semibold uppercase tracking-wide text-accent-text">{FINISHER_LABEL}</span> : null}
                     <span className="block text-body font-medium">{ex.name}</span>
+                    {routine?.anchors.includes(ex.id) && <span className="block text-caption text-accent-text">Routine anchor</span>}
                     <span className="block text-caption text-ink3">{it.suggestion.why}</span>
                   </span>
                   <span className="shrink-0 text-right text-footnote tnum text-ink2">

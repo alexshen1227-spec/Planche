@@ -17,7 +17,8 @@ import { stepOfSkill } from '../skills'
 import { initialState, reducer } from '../store'
 import { addDays, dayKey, weekStart } from '../time'
 import { setsPerMuscle, volumeTarget } from './load'
-import { AFTER_OPENER_WARM_UP_MIN, planWeekAhead, skillRequest, soreJoints, type TodayPlan, type WeekAhead } from './planner'
+import { AFTER_OPENER_WARM_UP_MIN, planWeekAhead, soreJoints, type TodayPlan, type WeekAhead } from './planner'
+import { calisthenicsRequest, steerInput } from './screens'
 
 /**
  * The whole athlete, closed: every day the screens' own recommendation is
@@ -143,7 +144,8 @@ export interface GymRun {
   at: number
   focus: GymFocus
   estimatedMin: number
-  items: { id: string; sets: number; kg?: number; reps: number[] }[]
+  notes: string[]
+  items: { id: string; sets: number; kg?: number; reps: number[]; target: [number, number]; targetRpe: number }[]
   /** Chest was under its weekly lower target when the day was planned. */
   chestUnder: boolean
   /** A movement with chest as a primary muscle was in the session. */
@@ -181,6 +183,10 @@ export interface LoopOpts {
   truthStart: Record<string, number>
   /** Called with each day's moment before anything is planned, for a fake clock. */
   setClock?: (at: number) => void
+  /** Change the athlete's real settings before planning, or miss the planned day without logging work. */
+  beforeDay?: (state: AppState, day: number, at: number) => { state?: AppState; skip?: boolean } | undefined
+  /** Reps and perceived effort the athlete actually logs when the prescribed bodyweight set exceeds their capacity. */
+  bodyweightSet?: (id: string, day: number, target: number, set: number) => Pick<GymSet, 'reps' | 'rpe'> | undefined
   /** Re-plan after following today's plan and record what moved (the days with an index below it; all when true). */
   stability?: boolean | number
   /** Called with the state and moment of each day, after it is planned and before it is trained. */
@@ -255,27 +261,33 @@ export function runLoop(start: AppState, opts: LoopOpts): LoopOut {
     const date = addDays(new Date(opts.from.getFullYear(), opts.from.getMonth(), opts.from.getDate()).getTime(), d)
     const at = new Date(date).setHours(opts.hour ?? 17, 0, 0, 0)
     opts.setClock?.(at)
+    const change = opts.beforeDay?.(state, d, at)
+    if (change?.state) state = change.state
     const week = planWeekAhead(state, at)
     const plan = week.days[0].plan
     const run: DayRun = { at, plan, week, skill: [], moved: [] }
     opts.observe?.(state, at, plan)
+    if (change?.skip) {
+      days.push(run)
+      continue
+    }
     const stable = opts.stability === true || (typeof opts.stability === 'number' && d < opts.stability)
     const before = stable ? exposureDays(week, first) : []
     // Gym days are planned at the gym (`TodayPlan.gym.placeId`): the lifts are built there, wherever the app is set.
     const place = state.gym!.locations.find((l) => l.id === (plan.gym?.placeId ?? state.gym!.activeLocationId))!
     let t = at
     if (plan.kind === 'calisthenics' && plan.skill) {
-      t = doSkill(skillRequest(plan.skill), t, false, run)
+      t = doSkill(calisthenicsRequest(state, plan.skill), t, false, run)
     } else if (plan.kind === 'gym' && plan.gym) {
       if (plan.skill?.opener) {
-        t = doSkill(skillRequest(plan.skill), t, true, run) + 5 * 60_000
+        t = doSkill(calisthenicsRequest(state, plan.skill), t, true, run) + 5 * 60_000
         if (stable) {
           opts.setClock?.(t)
           const mid = planWeekAhead(state, t).days[0].plan
           run.afterOpener = { kind: mid.kind, ...(mid.gym ? { focus: mid.gym.focus } : {}), ...(mid.skill ? { skills: mid.skill.skills } : {}) }
         }
       }
-      run.gym = doGym(plan, t, place)
+      run.gym = doGym(plan, t, place, d)
       t += 60 * 60_000
     }
     if (stable && run.skill.length + (run.gym ? 1 : 0) > 0) {
@@ -287,7 +299,7 @@ export function runLoop(start: AppState, opts: LoopOpts): LoopOut {
   }
   return { days, state, truth, reached }
 
-  function doGym(plan: TodayPlan, t: number, place: GymLocation): GymRun {
+  function doGym(plan: TodayPlan, t: number, place: GymLocation, day: number): GymRun | undefined {
     const g = plan.gym!
     const opener = Boolean(plan.skill?.opener)
     const sore = soreJoints(state, t)
@@ -299,21 +311,20 @@ export function runLoop(start: AppState, opts: LoopOpts): LoopOut {
       capacity: bodyweightCapacity(state, t),
       minutes: g.minutes,
       focus: g.focus,
+      routine: g.routine,
       sessions: state.gym!.sessions,
       ratings: state.gym!.ratings,
       favoriteAt: state.gym!.favoriteAt,
       youth,
       goals: prefs.goals,
       musclesOff: g.musclesOff,
-      ...(g.spare?.length ? { spare: g.spare } : {}),
-      priority: [...new Set([...prefs.musclesPriority, ...(g.priority ?? [])])],
-      athletePriority: prefs.musclesPriority,
-      weeklyPriority: g.priority,
+      ...steerInput(g, prefs.musclesPriority),
       avoidJoints: [...new Set([...g.avoidJoints, ...sore.joints])],
       volumeFactor: g.volumeFactor,
       ...(opener ? { warmUpMin: AFTER_OPENER_WARM_UP_MIN } : {}),
       now: t,
     })
+    if (!built.items.length) return undefined
     let clock = t
     const exercises = built.items.map((it) => {
       const ex = GYM_EXERCISE_BY_ID[it.exerciseId]
@@ -326,7 +337,8 @@ export function runLoop(start: AppState, opts: LoopOpts): LoopOut {
       for (let s = 0; s < it.sets; s++) {
         clock += 3 * 60_000
         if (kg === undefined) {
-          sets.push({ reps: hi, rpe: rpeT, at: clock })
+          const observed = opts.bodyweightSet?.(it.exerciseId, day, it.suggestion.targetReps ?? hi, s)
+          sets.push({ reps: hi, rpe: rpeT, ...observed, at: clock })
           continue
         }
         const max = 30 * (e1Of(it.exerciseId) / kg - 1) - 0.7 * s
@@ -335,16 +347,19 @@ export function runLoop(start: AppState, opts: LoopOpts): LoopOut {
         const rpe = Math.max(6, Math.min(10, Math.round((10 - (max - reps)) * 2) / 2))
         sets.push({ kg, reps, rpe, unit: 'kg', at: clock })
       }
-      return { exerciseId: it.exerciseId, sets, repRange: [lo, hi] as [number, number], targetRpe: rpeT }
+      return { exerciseId: it.exerciseId, sets, repRange: [lo, hi] as [number, number], targetRpe: rpeT, plannedWorkingSets: it.sets }
     })
-    const session: GymSession = { id: `g-${t}`, locationId: place.id, startedAt: t, endedAt: clock + 60_000, name: built.name, exercises, completion: 'full' }
+    const session: GymSession = { id: `g-${t}`, locationId: place.id, startedAt: t, endedAt: clock + 60_000, name: built.name,
+      ...(g.routine ? { routine: g.routine } : {}), exercises, completion: 'full' }
     state = reducer(state, { type: 'GYM', op: { op: 'saveSession', session } })
     for (const e of exercises) if (e.sets.length >= 2 && e.sets[0].kg) e1rm.set(e.exerciseId, e1Of(e.exerciseId) * 1.008)
     return {
       at: t,
       focus: g.focus,
       estimatedMin: built.estimatedMin,
-      items: exercises.map((e) => ({ id: e.exerciseId, sets: e.sets.length, ...(e.sets[0]?.kg !== undefined ? { kg: e.sets[0].kg } : {}), reps: e.sets.map((s) => s.reps) })),
+      notes: built.notes,
+      items: exercises.map((e) => ({ id: e.exerciseId, sets: e.sets.length, ...(e.sets[0]?.kg !== undefined ? { kg: e.sets[0].kg } : {}),
+        reps: e.sets.map((s) => s.reps), target: e.repRange, targetRpe: e.targetRpe })),
       chestUnder,
       chestPress: exercises.some((e) => { const ex = GYM_EXERCISE_BY_ID[e.exerciseId]; return Boolean(ex) && (ex.pattern === 'horizontal-press' || ex.pattern === 'incline-press') && (ex.primary.includes('chest') || ex.primary.includes('chest-upper')) }),
     }

@@ -82,6 +82,18 @@ describe('a slot shared out by the athlete’s ratings', () => {
     const ratings: Record<string, Rating> = { 'db-curl': 'love', 'hammer-curl': 'like' }
     expect(season(ratings, 25).picks).toEqual(season(ratings, 25).picks)
   })
+
+  it('still offers a cable curl when the station is free again, including after a warm-up-only visit', () => {
+    const at = START - DAY
+    const busy: GymSession = { id: 'busy', name: 'Pull', locationId: 'g', startedAt: at, endedAt: at + 60_000,
+      exercises: [{ exerciseId: 'db-curl', swappedFrom: 'cable-curl', swapReason: 'equipment', sets: [{ at, reps: 10 }] },
+        { exerciseId: 'cable-curl', sets: [{ at, reps: 5, warmup: true }] }] }
+    const ratings: Record<string, Rating> = { 'db-curl': 'love' }
+    const choices = ranked.filter((r) => ['db-curl', 'cable-curl'].includes(r.exercise.id))
+    expect(season(ratings, 10, [busy], choices).picks.some((p) => p.explored && p.id === 'cable-curl')).toBe(true)
+    const deliberate: GymSession = { ...busy, exercises: [{ ...busy.exercises[0], swapReason: undefined }] }
+    expect(season(ratings, 10, [deliberate], choices).count('cable-curl')).toBe(0)
+  })
 })
 
 describe('the builder with ratings, run like a season of Pull days', () => {

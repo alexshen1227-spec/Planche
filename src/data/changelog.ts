@@ -19,6 +19,28 @@ export interface ChangeEntry {
 export const CHANGELOG: ChangeEntry[] = [
   {
     date: '2026-11-29',
+    title: 'Keep your skill clips and build your own gym routines',
+    area: 'training',
+    notes: [
+      'Progress now pins clips for you. Skill clips over time keeps first attempts, reviewed bests and a few recordings along the way. You can see why each was kept and pin or unpin it yourself.',
+      'Choose two recordings and play or scrub them together. Marked holds line up at the start of the hold. You can set a starting point for either clip yourself.',
+      'Save routines such as Pull A and Pull B with the lifts and time you want. A 40-minute routine can be 37 minutes today. The coach fills the remaining slots for your equipment and recent training.',
+      'During a gym workout, open Adjust remaining workout to enter the minutes you have left or mark equipment as busy. Preview the sets and swaps before applying. Your logged sets stay with the original lift, and the coach can offer a busy machine again on a later visit.',
+      'The pull-up coach recognises progress when you do more clean reps across your working sets. After a genuine stall, it checks your original movement again after two completed visits using the substitute.',
+    ],
+  },
+  {
+    date: '2026-11-29',
+    title: 'Take your clips and unfinished training to another phone',
+    area: 'app',
+    notes: [
+      'If a workout is still open when you make a backup, you can see its logged sets and reopen it to save them. When restoring a backup, you can see which open workouts it would replace.',
+      'Full backups carry your pin and unpin choices to another phone. The new phone can still replace an automatic pick when you film a better set. Videos saved with the first version of the camera also survive the upgrade.',
+      'When a movement reaches its clip limit, a new recording can use the space from the oldest unpinned clip. If the new video fails to save, you keep the old one.',
+    ],
+  },
+  {
+    date: '2026-11-29',
     title: 'Better Push and Pull days, with room for muscles you’ve missed',
     area: 'coach',
     notes: [

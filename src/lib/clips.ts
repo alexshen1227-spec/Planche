@@ -17,6 +17,10 @@ const META = 'meta'
  */
 export const CLIP_RETENTION_DAYS = 30
 export const CLIPS_PER_EXERCISE = 16
+export const CLIP_LIBRARY_CHANGED = 'planchelab:clips-changed'
+export function notifyClipLibrary(change: 'library' | 'auto-pins' = 'library'): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(CLIP_LIBRARY_CHANGED, { detail: change }))
+}
 
 export interface ClipMeta {
   key: string
@@ -28,6 +32,40 @@ export interface ClipMeta {
   bytes: number
   /** Pinned clips are never auto-evicted — the reference to compare against. */
   pinned?: boolean
+  /** Manual choices include an explicit unpin. Automatic pins can move to a newer reference. */
+  pinSource?: 'manual' | 'auto'
+}
+
+// Older installations kept ownership in separate browser keys. Resolve those
+// once per library read so an existing choice is portable on the next export.
+function legacyPins() {
+  const keys = (name: string) => {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem(name) ?? '[]')
+      return new Set<string>(Array.isArray(value) ? value.filter((k): k is string => typeof k === 'string') : [])
+    } catch { return new Set<string>() }
+  }
+  return { manual: keys('planchelab.pinchoices'), auto: keys('planchelab.autopins') }
+}
+
+function resolvePin(meta: ClipMeta, legacy: ReturnType<typeof legacyPins>): ClipMeta {
+  if (meta.pinSource) return meta
+  if (legacy.manual.has(meta.key)) return { ...meta, pinSource: 'manual' }
+  if (legacy.auto.has(meta.key)) return { ...meta, pinSource: 'auto' }
+  return meta.pinned ? { ...meta, pinSource: 'manual' } : meta
+}
+
+/** On a duplicate recording, the athlete's choice on this device comes first. */
+function mergeClipPin(local: ClipMeta, imported: ClipMeta): ClipMeta {
+  if (local.pinSource === 'manual') return local
+  const source = imported.pinSource ?? (imported.pinned ? 'manual' : undefined)
+  if (source === 'manual' || (imported.pinned && !local.pinned))
+    return { ...local, pinned: Boolean(imported.pinned), pinSource: source }
+  return local
+}
+
+function samePin(a: ClipMeta, b: ClipMeta) {
+  return Boolean(a.pinned) === Boolean(b.pinned) && a.pinSource === b.pinSource
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -35,14 +73,33 @@ function openDb(): Promise<IDBDatabase> {
     const req = indexedDB.open(DB_NAME, 2)
     req.onupgradeneeded = (event) => {
       const db = req.result
-      // v1 kept blob and metadata in one store with an in-line key. Writing a
-      // bare blob into that store throws, so the old store is replaced rather
-      // than reused. Clips are re-recordable, so dropping them is acceptable.
-      if (event.oldVersion < 2 && db.objectStoreNames.contains(BLOBS)) db.deleteObjectStore(BLOBS)
+      // The first version stored each video and its metadata together. Rename
+      // that store, then copy each record within the same upgrade transaction.
+      // If the copy runs out of space, IndexedDB rolls the whole upgrade back.
+      const tx = req.transaction!
+      const legacy = event.oldVersion === 1 && db.objectStoreNames.contains(BLOBS) ? tx.objectStore(BLOBS) : undefined
+      if (legacy) legacy.name = 'legacy-clips'
       if (!db.objectStoreNames.contains(BLOBS)) db.createObjectStore(BLOBS)
       if (!db.objectStoreNames.contains(META)) db.createObjectStore(META, { keyPath: 'key' })
+      if (legacy) {
+        const bytes = tx.objectStore(BLOBS), metadata = tx.objectStore(META)
+        const cursor = legacy.openCursor()
+        cursor.onsuccess = () => {
+          const row = cursor.result
+          if (!row) { db.deleteObjectStore(legacy.name); return }
+          const { blob, ...meta } = row.value as ClipMeta & { blob: Blob }
+          if (!(blob instanceof Blob)) { tx.abort(); return }
+          bytes.add(blob, row.primaryKey)
+          metadata.add({ ...meta, bytes: blob.size })
+          row.continue()
+        }
+      }
     }
-    req.onsuccess = () => resolve(req.result)
+    req.onsuccess = () => {
+      const db = req.result
+      db.onversionchange = () => db.close()
+      resolve(db)
+    }
     req.onerror = () => reject(req.error ?? new Error('clip store unavailable'))
   })
 }
@@ -105,7 +162,8 @@ export async function listClips(exerciseId?: string): Promise<ClipMeta[]> {
     const all = await withTx([META], 'readonly', (tx) =>
       reqAsPromise(tx.objectStore(META).getAll() as IDBRequest<ClipMeta[]>),
     )
-    return all.filter((c) => !exerciseId || c.exerciseId === exerciseId).sort((a, b) => b.at - a.at)
+    const legacy = legacyPins()
+    return all.filter((c) => !exerciseId || c.exerciseId === exerciseId).map((c) => resolvePin(c, legacy)).sort((a, b) => b.at - a.at)
   } catch {
     return []
   }
@@ -128,6 +186,7 @@ export interface BackupClip { meta: ClipMeta; blob: Blob }
 
 /** Read a consistent library, including pins and clips without a surviving set. */
 export function readClipBackup(): Promise<BackupClip[]> {
+  const legacy = legacyPins()
   return withTx([META, BLOBS], 'readonly', async (tx) => {
     const blobStore = tx.objectStore(BLOBS)
     const [metas, size] = await Promise.all([
@@ -137,7 +196,7 @@ export function readClipBackup(): Promise<BackupClip[]> {
     return Promise.all(metas.map(async (meta) => {
       const blob: Blob | undefined = await reqAsPromise(blobStore.get(meta.key))
       if (!blob || !blob.size || blob.size !== meta.bytes) throw new Error('A saved video could not be read.')
-      return { meta, blob }
+      return { meta: resolvePin(meta, legacy), blob }
     }))
   })
 }
@@ -164,6 +223,7 @@ export async function restoreClipBackup(
   const keys = new Map<string, string>()
   if (!clips.length) return commit(keys)
   const restore = async () => {
+    const legacy = legacyPins()
     const reserved = new Set(clips.map(({ meta }) => meta.key))
     const additions: BackupClip[] = []
     const matches: ClipMeta[] = []
@@ -188,7 +248,7 @@ export async function restoreClipBackup(
       reserved.add(key)
       if (key !== meta.key) keys.set(meta.key, key)
     }
-    const previouslyUnpinned: ClipMeta[] = []
+    const changedPins: { before: ClipMeta; after: ClipMeta }[] = []
     await withTx([META, BLOBS], 'readwrite', async (tx) => {
       const metas = tx.objectStore(META)
       for (const { meta, blob } of additions) {
@@ -198,28 +258,30 @@ export async function restoreClipBackup(
       for (const meta of matches) {
         const local: ClipMeta | undefined = await reqAsPromise(metas.get(meta.key))
         if (!local || !sameRecording(local, meta)) throw new Error('A video changed during restore. Pick the file again.')
-        if (meta.pinned && !local.pinned) {
-          previouslyUnpinned.push(local)
-          metas.put({ ...local, pinned: true })
+        const next = mergeClipPin(resolvePin(local, legacy), meta)
+        if (!samePin(local, next)) {
+          changedPins.push({ before: local, after: next })
+          metas.put(next)
         }
       }
     })
     let committed = false
     try {
       committed = commit(keys)
+      if (committed) notifyClipLibrary()
       return committed
     } finally {
       if (!committed) await withTx([META, BLOBS], 'readwrite', async (tx) => {
         const metas = tx.objectStore(META)
         for (const { meta } of additions) {
           const local: ClipMeta | undefined = await reqAsPromise(metas.get(meta.key))
-          if (!sameRecording(local, meta) || Boolean(local?.pinned) !== Boolean(meta.pinned)) continue
+          if (!local || !sameRecording(local, meta) || !samePin(local, meta)) continue
           metas.delete(meta.key)
           tx.objectStore(BLOBS).delete(meta.key)
         }
-        for (const previous of previouslyUnpinned) {
-          const local: ClipMeta | undefined = await reqAsPromise(metas.get(previous.key))
-          if (local?.pinned && sameRecording(local, previous)) metas.put(previous)
+        for (const { before, after } of changedPins) {
+          const local: ClipMeta | undefined = await reqAsPromise(metas.get(before.key))
+          if (local && sameRecording(local, after) && samePin(local, after)) metas.put(before)
         }
       })
     }
@@ -235,35 +297,65 @@ export async function deleteClip(key: string): Promise<boolean> {
       tx.objectStore(BLOBS).delete(key)
       tx.objectStore(META).delete(key)
     })
+    notifyClipLibrary()
     return true
   } catch {
     return false
   }
 }
 
-export async function setPinned(key: string, pinned: boolean): Promise<boolean> {
+export async function setPinned(key: string, pinned: boolean, pinSource: 'auto' | 'manual'): Promise<boolean> {
   try {
-    await withTx([META], 'readwrite', async (tx) => {
+    const legacy = legacyPins()
+    return await withTx([META], 'readwrite', async (tx) => {
       const store = tx.objectStore(META)
       const rec = await reqAsPromise(store.get(key) as IDBRequest<ClipMeta | undefined>)
-      if (rec) store.put({ ...rec, pinned })
+      if (!rec || (pinSource === 'auto' && resolvePin(rec, legacy).pinSource === 'manual')) return false
+      store.put({ ...rec, pinned, pinSource })
+      return true
     })
-    return true
   } catch {
     return false
   }
 }
 
-/** Save a clip and evict the oldest unpinned ones for that exercise. */
+/** Make room inside the same transaction that will commit the replacement recording. */
+async function evictOldClips(tx: IDBTransaction, now: number, exerciseId?: string, incoming = false): Promise<number> {
+  const metas = tx.objectStore(META)
+  const blobs = tx.objectStore(BLOBS)
+  const all: ClipMeta[] = await reqAsPromise(metas.getAll())
+  const kept = new Map<string, number>()
+  if (incoming && exerciseId) kept.set(exerciseId, 1)
+  const cutoff = now - CLIP_RETENTION_DAYS * 86_400_000
+  let removed = 0
+  for (const clip of all.sort((a, b) => b.at - a.at)) {
+    if (clip.pinned || (exerciseId && clip.exerciseId !== exerciseId)) continue
+    const count = kept.get(clip.exerciseId) ?? 0
+    if (clip.at >= cutoff && count < CLIPS_PER_EXERCISE) {
+      kept.set(clip.exerciseId, count + 1)
+    } else {
+      metas.delete(clip.key)
+      blobs.delete(clip.key)
+      removed++
+    }
+  }
+  return removed
+}
+
+/** A failed write rolls back its evictions so the athlete keeps the previous recordings. */
 export async function saveClip(exerciseId: string, blob: Blob, seconds: number, reps?: number): Promise<string | null> {
-  const key = `${exerciseId}:${Date.now()}:${crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}`
+  if (!exerciseId || !blob.size || !Number.isFinite(seconds) || seconds < 0 ||
+      (reps !== undefined && (!Number.isSafeInteger(reps) || reps < 0))) return null
+  const at = Date.now()
+  const key = `${exerciseId}:${at}:${globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)}`
   try {
-    await withTx([BLOBS, META], 'readwrite', (tx) => {
+    await withTx([BLOBS, META], 'readwrite', async (tx) => {
+      await evictOldClips(tx, at, exerciseId, true)
       tx.objectStore(BLOBS).add(blob, key)
       tx.objectStore(META).add({
         key,
         exerciseId,
-        at: Date.now(),
+        at,
         seconds,
         ...(reps !== undefined ? { reps } : {}),
         bytes: blob.size,
@@ -272,7 +364,7 @@ export async function saveClip(exerciseId: string, blob: Blob, seconds: number, 
   } catch {
     return null // quota or storage failure: no dangling reference is handed back
   }
-  void pruneClips(exerciseId)
+  notifyClipLibrary()
   return key
 }
 
@@ -283,25 +375,9 @@ export async function saveClip(exerciseId: string, blob: Blob, seconds: number, 
  */
 export async function pruneClips(exerciseId?: string): Promise<number> {
   try {
-    const cutoff = Date.now() - CLIP_RETENTION_DAYS * 86_400_000
-    return await withTx([META, BLOBS], 'readwrite', async (tx) => {
-      const metas = tx.objectStore(META)
-      const all: ClipMeta[] = await reqAsPromise(metas.getAll())
-      const kept = new Map<string, number>()
-      let removed = 0
-      for (const clip of all.sort((a, b) => b.at - a.at)) {
-        if (clip.pinned || (exerciseId && clip.exerciseId !== exerciseId)) continue
-        const count = kept.get(clip.exerciseId) ?? 0
-        if (clip.at >= cutoff && count < CLIPS_PER_EXERCISE) {
-          kept.set(clip.exerciseId, count + 1)
-          continue
-        }
-        metas.delete(clip.key)
-        tx.objectStore(BLOBS).delete(clip.key)
-        removed++
-      }
-      return removed
-    })
+    const removed = await withTx([META, BLOBS], 'readwrite', (tx) => evictOldClips(tx, Date.now(), exerciseId))
+    if (removed) notifyClipLibrary()
+    return removed
   } catch {
     return 0
   }
@@ -317,6 +393,7 @@ export async function clearAllClips(): Promise<boolean> {
       tx.objectStore(BLOBS).clear()
       tx.objectStore(META).clear()
     })
+    notifyClipLibrary()
     return true
   } catch {
     return false

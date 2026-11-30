@@ -6,7 +6,7 @@ import {
   type IntensityTier,
 } from '../../data/gym/exercises'
 import { formatLoad, maxKgFor, minKgFor, recordsZeroLoad, roundToStep, stepKgFor, takesAddedLoad, unitFor, unloadedLabel } from './units'
-import type { GymSession, GymSet } from './types'
+import type { GymExerciseLog, GymSession, GymSet } from './types'
 import type { StampedLocation } from './state'
 import { addDays, dayKey } from '../time'
 
@@ -895,11 +895,17 @@ export const STALL_SESSIONS = 3
 /** A stall is about now: a lift last done longer ago than this says nothing about today. */
 const STALL_CURRENT_DAYS = 21
 
+function fixedBodyweightPractice(row: GymExerciseLog): boolean {
+  return (row.exerciseId === 'pull-up' || row.exerciseId === 'push-up') && Boolean(row.repRange &&
+    row.repRange[0] === row.repRange[1] && row.repRange[0] <= 8)
+}
+
 /**
  * Whether a lift is still progressing, from each session's best working set
  * over the last eight weeks: the estimated max for loaded sets, the most reps
- * for bodyweight ones. Stalled means the latest three sessions all failed to
- * beat the best before them, unless those three rose one after another (an
+ * for bodyweight ones. Short fixed-dose pull-up and push-up practice builds
+ * total reps across sets, so compare that to other fixed-dose practice.
+ * Stalled means the latest three sessions all failed to beat the best before them, unless those three rose one after another (an
  * old lucky high is not a stall). A coaching reading, not a measurement — and
  * never about fatigue or anything else it cannot see.
  */
@@ -907,18 +913,25 @@ export function liftTrend(sessions: GymSession[], exerciseId: string, now: numbe
   const ex = GYM_EXERCISE_BY_ID[exerciseId]
   if (!ex || ex.assisted || ex.count || ex.explosive || ex.dose) return { status: 'unknown', sessions: 0 }
   const from = now - TREND_WINDOW_DAYS * 86_400_000
-  const points: { at: number; value: number; kind: 'e1rm' | 'reps' }[] = []
+  const points: { at: number; value: number; kind: 'e1rm' | 'reps' | 'practice' }[] = []
   const machinePlace = ex.load === 'machine' || ex.load === 'cable'
     ? locationId ?? lastPerformance(sessions, exerciseId, undefined, now)?.session.locationId
     : undefined
   for (const s of [...sessions].sort((a, b) => a.startedAt - b.startedAt)) {
     if (s.startedAt >= now || s.startedAt < from) continue
     if (machinePlace !== undefined && s.locationId !== machinePlace) continue
-    const sets = s.exercises.filter((e) => e.exerciseId === exerciseId).flatMap((e) => e.sets.filter((x) => !x.warmup && x.reps > 0))
+    const rows = s.exercises.filter((e) => e.exerciseId === exerciseId)
+    const sets = rows.flatMap((e) => e.sets.filter((x) => !x.warmup && x.reps > 0 && (x.at ?? s.startedAt) <= now))
     if (!sets.length) continue
     const e1rm = Math.max(-1, ...sets.map((x) => estimateOneRepMax(x, exerciseId) ?? -1))
     if (e1rm > 0) points.push({ at: s.startedAt, value: e1rm, kind: 'e1rm' })
-    else if (ex.load === 'bodyweight' && sets.every((x) => !(x.kg && x.kg > 0))) points.push({ at: s.startedAt, value: Math.max(...sets.map((x) => x.reps)), kind: 'reps' })
+    else if (ex.load === 'bodyweight' && sets.every((x) => !(x.kg && x.kg > 0))) {
+      const practice = rows.every(fixedBodyweightPractice)
+      // A visit cut short says little about the athlete's capacity for a whole prescribed dose.
+      if (practice && unfinishedLiftSets(s, exerciseId)) continue
+      const value = practice ? sets.reduce((sum, x) => sum + x.reps, 0) : Math.max(...sets.map((x) => x.reps))
+      points.push({ at: s.startedAt, value, kind: practice ? 'practice' : 'reps' })
+    }
   }
   // One kind of number only: the latest session's.
   const kind = points[points.length - 1]?.kind
@@ -930,6 +943,38 @@ export function liftTrend(sessions: GymSession[], exerciseId: string, now: numbe
   const rising = recent.every((v, i) => i === 0 || v > recent[i - 1] + 1e-6)
   const stalled = !rising && Math.max(...recent) <= before + 1e-6
   return { status: stalled ? 'stalled' : 'progressing', sessions: series.length }
+}
+
+/** Fixed-dose strength practice gets a fresh working set after two actual visits on an alternative. */
+export function useStallVariation(sessions: GymSession[], exercise: GymExercise, now: number, locationId?: string): boolean {
+  if (liftTrend(sessions, exercise.id, now, locationId).status !== 'stalled') return false
+  if (exercise.id !== 'pull-up' && exercise.id !== 'push-up') return true
+  const previous = lastPerformance(sessions, exercise.id, undefined, now, (set) => !(set.kg && set.kg > 0), true)
+  if (!previous) return true
+  const rows = previous.session.exercises.filter((row) => row.exerciseId === exercise.id)
+  if (!rows.every(fixedBodyweightPractice)) return true
+  // A controlled recheck earns the ladder's next working dose. Checking the old best again would send it
+  // straight back to its substitute before it could show progress.
+  const target = Math.max(...rows.map((row) => row.repRange![0]))
+  if (!unfinishedLiftSets(previous.session, exercise.id) &&
+      previous.sets.every((s) => s.reps >= target && s.rpe !== undefined && s.rpe <= 7)) return false
+  const lastDay = dayKey(Math.max(...previous.sets.map((s) => s.at ?? previous.session.startedAt)))
+  const alternativeDays = new Set<string>()
+  for (const session of sessions) {
+    if (session.startedAt < previous.session.startedAt || session.startedAt > now) continue
+    for (const row of session.exercises) {
+      const other = GYM_EXERCISE_BY_ID[row.exerciseId]
+      if (!other?.compound || other.explosive || other.pattern !== exercise.pattern || other.id === exercise.id) continue
+      for (const set of row.sets) {
+        const at = set.at ?? session.startedAt
+        if (set.warmup || set.reps <= 0 || at > now) continue
+        const day = dayKey(at)
+        if (day > lastDay) alternativeDays.add(day)
+      }
+    }
+    if (alternativeDays.size >= 2) return false
+  }
+  return true
 }
 
 // ---- Progression gate for speed and power work (CONSENSUS) ----

@@ -6,9 +6,10 @@
   "scripts": {
     "dev": "vite",
     "test": "vitest run",
+    "test:stress": "node scripts/coach-stress.mjs",
     "test:clock": "node scripts/clock-sweep.mjs",
     "sessions:sample": "node scripts/sample-sessions.mjs",
-    "check": "npm run test && npm run build",
+    "check": "npm run test && npm run test:stress && npm run build",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },
@@ -32,6 +33,7 @@
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^5.0.0",
+    "fake-indexeddb": "6.2.8",
     "jsdom": "^29.1.1",
     "tailwindcss": "^4.1.11",
     "typescript": "~5.9.2",

@@ -4,6 +4,7 @@ import { MUSCLE_BY_ID, type Joint, type Muscle } from '../data/gym/catalog'
 import type { GymFocus } from './gym/builder'
 import type { GymLocation } from './gym/types'
 import type { GymPreset } from './plan/screens'
+import { readRoutine } from './gym/routines'
 import { dayKey } from './time'
 
 const isWorking = (section: Block['section']) => section !== 'warmup' && section !== 'cooldown'
@@ -137,7 +138,9 @@ function readLifts(raw: unknown): GymPreset | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const g = raw as Partial<GymPreset>
   if (!g.focus || !gymFocus.includes(g.focus) || !inRange(g.minutes, 1, 240)) return undefined
+  const routine = readRoutine(g.routine)
   return { focus: g.focus, minutes: g.minutes, volumeFactor: inRange(g.volumeFactor, 0, 2) ? g.volumeFactor : 1,
+    ...(routine?.focus === g.focus ? { routine } : {}),
     avoidJoints: joints.filter((j) => Array.isArray(g.avoidJoints) && g.avoidJoints.includes(j)), musclesOff: muscles(g.musclesOff),
     ...(inRange(g.warmUpMin, 0, 30) ? { warmUpMin: g.warmUpMin } : {}), ...(g.priority ? { priority: muscles(g.priority) } : {}),
     ...(g.spare ? { spare: muscles(g.spare) } : {}), ...(typeof g.placeId === 'string' ? { placeId: g.placeId } : {}) }

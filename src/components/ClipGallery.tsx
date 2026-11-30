@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AppState, FormCheck, Session, SetLog } from '../types'
-import { listClips, getClipBlob, deleteClip, setPinned, type ClipMeta } from '../lib/clips'
-import { releaseMilestonePin } from '../lib/highlights'
+import { CLIP_LIBRARY_CHANGED, listClips, getClipBlob, deleteClip, type ClipMeta } from '../lib/clips'
+import { chooseClipPin } from '../lib/highlights'
 import { analyseClip, emptyResult, friendlyResult, type PoseFormResult } from '../lib/poseForm'
 import { useStore } from '../lib/store'
 import { EXERCISE_BY_ID } from '../data/exercises'
@@ -100,10 +100,17 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
     for (const id of closed) pushToast(`${STEP_BY_ID[id].name} is locked again: with this answer, the hold no longer counts toward it.`, 'info', 6000)
   }, [state])
 
-  const load = () => {
-    void listClips(exerciseId).then(setClips)
-  }
-  useEffect(load, [exerciseId])
+  useEffect(() => {
+    let revision = 0
+    const load = () => {
+      const query = ++revision
+      void listClips(exerciseId).then((rows) => { if (query === revision) setClips(rows) })
+    }
+    setClips(null)
+    load()
+    window.addEventListener(CLIP_LIBRARY_CHANGED, load)
+    return () => { ++revision; window.removeEventListener(CLIP_LIBRARY_CHANGED, load) }
+  }, [exerciseId])
 
   const repMovement = EXERCISE_BY_ID[exerciseId]?.type === 'reps'
   const rung = repMovement ? ladderOfExercise(exerciseId)?.rung : undefined
@@ -197,10 +204,8 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
                   onClick={() => {
                     // A pin set or cleared by hand is the athlete's from now on;
                     // milestone pinning (lib/highlights) leaves it alone.
-                    releaseMilestonePin(c.key)
-                    void setPinned(c.key, !c.pinned).then((ok) => {
+                    void chooseClipPin(c.key, !c.pinned).then((ok) => {
                       if (ok) {
-                        load()
                         pushToast(c.pinned ? 'Unpinned.' : 'Pinned as your reference clip.', 'success')
                       } else {
                         pushToast('That clip could not be updated.', 'danger')
@@ -219,8 +224,7 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
                 <button
                   onClick={() =>
                     void deleteClip(c.key).then((ok) => {
-                      if (ok) load()
-                      else pushToast('That clip could not be deleted.', 'danger')
+                      if (!ok) pushToast('That clip could not be deleted.', 'danger')
                     })
                   }
                   aria-label="Delete clip"

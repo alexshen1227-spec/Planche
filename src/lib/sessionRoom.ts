@@ -1,6 +1,13 @@
 /** Time reserved for a short skill practice before lifting. */
 export const OPENER_MINUTES = 18
 
+export const MIN_GYM_MINUTES = 15
+export const MAX_DAY_MINUTES = 240
+
+export function isGymTimeBudget(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= MIN_GYM_MINUTES && value <= MAX_DAY_MINUTES
+}
+
 /**
  * How much a session of a given length has room for.
  *

@@ -14,7 +14,7 @@ import type { AppState, BodyRegion, EquipmentId, LineupRole, Session, SkillId, W
 export { skillGoalPace, type GoalPace } from './goalPace'
 import { humanRating, isBarAttempt, stoppedAtTarget } from '../progression'
 import { daysSinceFullPart, todaysLineup } from '../lineup'
-import { fullParts, OPENER_MINUTES, shortDoses } from '../sessionRoom'
+import { fullParts, MIN_GYM_MINUTES, OPENER_MINUTES, shortDoses } from '../sessionRoom'
 import { readinessTimeline } from '../signals'
 import { missingSkillKit, skillView } from '../skills'
 import { addDays, dayKey, weekStart } from '../time'
@@ -26,7 +26,7 @@ import { conservative } from '../gym/draft'
 import { bodyweightCapacity } from '../gym/bodyweight'
 import { estimateOneRepMax } from '../gym/progression'
 import { defaultPrefs } from '../gym/state'
-import type { GymLocation, GymSession, TrainingPrefs } from '../gym/types'
+import type { GymLocation, GymRoutine, GymSession, TrainingPrefs } from '../gym/types'
 import {
   activityLoad,
   sportLoading,
@@ -105,9 +105,8 @@ export const FAMILY_SESSIONS_OTHER = 2
 // A standalone 15-minute visit can be a single skill practice or a short
 // lifting session. Combined days reserve a full lifting block after the opener.
 export const MIN_SKILL_MINUTES = { 1: 15, 2: 25, 3: 30 } as const
-export const MIN_GYM_MINUTES = 15
 const MIN_LIFTS_AFTER_OPENER = 20
-export { OPENER_MINUTES } from '../sessionRoom'
+export { MIN_GYM_MINUTES, OPENER_MINUTES } from '../sessionRoom'
 /** From this many minutes in the day, the opener is `LONG_OPENER_MINUTES`. */
 export const LONG_OPENER_FROM = 60
 /** A long day's opener: at 18 minutes a 60-minute day's opener was a warm-up, four short holds and a cooldown. */
@@ -520,13 +519,13 @@ export interface GymToday {
  * days included — and never a second hard session of its family today (a 6 pm
  * push pick once opened with the planche after a hard planche session at 8).
  */
-export function gymToday(state: AppState, opts: { now: number; minutes: number; focus?: GymFocus | 'auto'; location?: GymLocation; skipOpener?: true }): GymToday {
+export function gymToday(state: AppState, opts: { now: number; minutes: number; focus?: GymFocus | 'auto'; routine?: GymRoutine; location?: GymLocation; skipOpener?: true }): GymToday {
   const now = opts.now
   const location = opts.location ?? weekdayPlace(state, now)
   const base = location ? atPlace(state, location) : state
   const picked = opts.focus && opts.focus !== 'auto' ? opts.focus : undefined
   const here = activePlace(base)
-  const week = planWeekAhead(state, now, { todayMinutes: opts.minutes, todayKind: 'gym', todaySkipOpener: opts.skipOpener, ...(picked ? { todayFocus: picked } : {}), ...(here ? { todayPlace: here } : {}) })
+  const week = planWeekAhead(state, now, { todayMinutes: opts.minutes, todayKind: 'gym', todaySkipOpener: opts.skipOpener, todayRoutine: opts.routine, ...(picked ? { todayFocus: picked } : {}), ...(here ? { todayPlace: here } : {}) })
   const plan = week.days[0].plan
   const own = base.gym?.prefs
   const prefs = own ?? defaultPrefs(now)
@@ -813,6 +812,7 @@ export interface TodayPlan {
    * athlete's own. `placeId` is where the day is planned: the gym place (`gymPlaceOf`), wherever the app is set now.
    */
   gym?: {
+    routine?: GymRoutine
     catchUp?: CatchUpContext
     minutes: number
     focus: GymFocus
@@ -2951,7 +2951,7 @@ function describe(plan: TodayPlan): string {
 
 /** Today's kind, picked by the athlete or read off what they logged today. */
 export type TodayKindPick = { todayKind?: 'calisthenics' | 'gym'; todayWhy?: 'picked' | 'followed' }
-type WeekOptions = TodayKindPick & { todayMinutes?: number; inner?: boolean; todayFocus?: GymFocus; todaySkipOpener?: true; todayPlace?: GymLocation; coverLegWeeks?: number[]; restOpeners?: string[]; liftingPlaceDate?: string; sharedLegDay?: { day: string; skill: SkillId } }
+type WeekOptions = TodayKindPick & { todayMinutes?: number; inner?: boolean; todayFocus?: GymFocus; todayRoutine?: GymRoutine; todaySkipOpener?: true; todayPlace?: GymLocation; coverLegWeeks?: number[]; restOpeners?: string[]; liftingPlaceDate?: string; sharedLegDay?: { day: string; skill: SkillId } }
 const weeksByState = new WeakMap<AppState, Map<string, WeekAhead>>()
 const pastPlans = new WeakMap<AppState, Map<number, TodayPlan>>()
 
@@ -2971,7 +2971,7 @@ export function planWeekAhead(
   if (opts.todayPlace && !state.gym?.locations.includes(opts.todayPlace)) return buildWeekAhead(state, now, opts)
   let cache = weeksByState.get(state)
   if (!cache) weeksByState.set(state, (cache = new Map()))
-  const key = JSON.stringify([now, opts.todayMinutes, opts.todayKind, opts.todayWhy, opts.todayFocus, opts.todaySkipOpener, opts.todayPlace?.id, opts.inner, opts.coverLegWeeks, opts.restOpeners, opts.liftingPlaceDate, opts.sharedLegDay])
+  const key = JSON.stringify([now, opts.todayMinutes, opts.todayKind, opts.todayWhy, opts.todayFocus, opts.todayRoutine, opts.todaySkipOpener, opts.todayPlace?.id, opts.inner, opts.coverLegWeeks, opts.restOpeners, opts.liftingPlaceDate, opts.sharedLegDay])
   const cached = cache.get(key)
   if (cached) return cached
   const baseline = buildWeekAhead(state, now, opts)
@@ -2999,7 +2999,7 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
   // Confirming the recommended visit preserves its opener and the rest of the week.
   const confirmsWeeklySplit = opts.todayFocus && opts.todayFocus === prefs.focusByDay?.[weekdayOf(now)]
   if ((canShareBalance || singleSkillWeek || balancedSkillWeek || confirmsWeeklySplit) && opts.todayKind === 'gym' && !opts.coverLegWeeks && opts.todayWhy !== 'followed') {
-    const recommended = planWeekAhead(state, now, { ...opts, todayKind: undefined, todayWhy: undefined, todayFocus: undefined })
+    const recommended = planWeekAhead(state, now, { ...opts, todayKind: undefined, todayWhy: undefined, todayFocus: undefined, todayRoutine: undefined })
     const gym = recommended.days[0].plan.gym
     if (gym && (!opts.todayFocus || opts.todayFocus === gym.focus)) return recommended
   }
@@ -3067,6 +3067,7 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
     if (!built.has(key)) {
       const plan = planGymExercises({
         location,
+        routine: d.index === 0 && focus === opts.todayFocus ? opts.todayRoutine : undefined,
         catchUp,
         capacity: level,
         minutes,
@@ -4064,6 +4065,7 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
     const located = calPlace && (fixed || calPlace.id !== 'home') && !slot.placeId ? { ...slot, placeId: calPlace.id } : slot
     const plan = assembleDay(state, prefs, d, located, focus, d.index === 0 ? weekSets : null, ctx.lastHit, skills, {
       ...(d.index === 0 && catchUp ? { catchUp } : {}),
+      ...(d.index === 0 && focus === opts.todayRoutine?.focus ? { routine: opts.todayRoutine } : {}),
       ...((calPlace ?? at) ? { place: calPlace ?? at } : {}),
       ...(calKit ? { calKit } : {}),
       notes: d.index === 0 && catchUpReason ? [...notes.long, catchUpReason] : notes.long,
@@ -4178,7 +4180,7 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
     })
     if (!trainsLegs && !thisWeekDays.some((d) => !d.restDay && legsOpen(d))) {
       out[0].plan.reasons.push(
-        'No day left this week leaves your legs fresh around your sport, so the gym trains no legs this week — they come back when a day does (the app’s own rule around sport).',
+        'No day left this week leaves your legs fresh around your sport. Your next gym leg work waits for a day with room to recover.',
       )
     }
   }
@@ -4194,6 +4196,7 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
 
 /** What `assembleDay` needs beside the day's decisions. */
 interface DayExtra {
+  routine?: GymRoutine
   catchUp?: CatchUpContext
   work: Credit
   gymUnavailable?: string
@@ -4599,6 +4602,7 @@ function assembleDay(
       minutes: slot.gymMin,
       focus,
       ...(extra.catchUp ? { catchUp: extra.catchUp } : {}),
+      ...(extra.routine ? { routine: extra.routine } : {}),
       avoidJoints: d.liftJoints,
       volumeFactor: factor,
       deload: d.deload.due,

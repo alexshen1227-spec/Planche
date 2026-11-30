@@ -5,11 +5,11 @@ import { athleticDomain, GYM_EXERCISE_BY_ID, jointsToRest, volumeShare, type Ath
 import { availableAt, canDoHere, preferenceRank, RATING_ORDER } from './availability'
 import { rotateSlot } from './rotation'
 import { catchUpLine, catchUpMuscles, type CatchUpContext, type OverdueMuscle } from './catchUp'
-import { hasBodyweightGate, readyForBodyweight, type BodyweightCapacity } from './bodyweight'
+import { hasBodyweightGate, readyForBodyweight, strictPracticeDose, type BodyweightCapacity } from './bodyweight'
 import { legPracticeAt, LEG_VARIATIONS, preparesFor, unassistedDose, UNASSISTED_LIFTS } from './bodyweightSteps'
 import { canPairExercises, savedPairSeconds } from './pairedSets'
-import { gateTier, isHardBodyweight, liftTrend, plyoGate, repPlanFor, STALL_SESSIONS, suggestLoad, TIER_RANK, type LoadSuggestion, type RepPlan } from './progression'
-import type { GoalWeights, GymLocation, GymSession, Rating } from './types'
+import { gateTier, isHardBodyweight, liftTrend, plyoGate, repPlanFor, STALL_SESSIONS, suggestLoad, TIER_RANK, useStallVariation, type LoadSuggestion, type RepPlan } from './progression'
+import type { GoalWeights, GymLocation, GymRoutine, GymSession, Rating } from './types'
 import { curlWorkDue, fitsGymFocus, FOCUS_LABEL, isLongHeadExtension, longHeadWorkDue, muscleFitsGymFocus, splitCoverage, type GymFocus } from './focus'
 export { FOCUS_LABEL, type GymFocus } from './focus'
 
@@ -337,7 +337,7 @@ export function setsForFactor(factor: number, priority = false, prescribed?: num
 export function nextFocus(sessions: GymSession[], now = Date.now(), musclesOff: readonly Muscle[] = []): GymFocus {
   const recent = sessions.filter((s) => s.startedAt < now).slice(-6)
   const last = recent[recent.length - 1]
-  const name = last?.name.toLowerCase() ?? ''
+  const name = last?.routine?.focus ?? last?.name.toLowerCase() ?? ''
   const wanted: GymFocus = name.startsWith('upper')
     ? 'lower'
     : name.startsWith('lower')
@@ -358,6 +358,7 @@ export function nextFocus(sessions: GymSession[], now = Date.now(), musclesOff: 
  * slot or the athlete loves it.
  */
 interface GymSessionInput {
+  routine?: GymRoutine
   location: GymLocation | undefined
   catchUp?: CatchUpContext
   capacity?: BodyweightCapacity
@@ -403,7 +404,9 @@ export function exploringNote(e: Pick<GymExercise, 'name'>): string {
 /** Fit and sequence the movements. A week compares many candidate sessions before anyone needs load suggestions. */
 export function planGymExercises(input: GymSessionInput) {
   const { location, sessions, ratings = {}, youth = false, now = Date.now() } = input
-  const focus = input.focus ?? nextFocus(sessions, now, input.musclesOff)
+  const focus = input.focus ?? input.routine?.focus ?? nextFocus(sessions, now, input.musclesOff)
+  const routine = input.routine?.focus === focus ? input.routine : undefined
+  const fixed = new Map((routine?.anchors ?? []).map((id, index) => [id, index]))
   // Lifting is fitted to about an hour at most (`MAX_LIFTING_MIN`); a speed and power session keeps its own dose.
   const minutes = focus === 'athletic' ? input.minutes : Math.min(input.minutes, MAX_LIFTING_MIN)
   const cappedAt = minutes < input.minutes ? minutes : undefined
@@ -537,6 +540,12 @@ export function planGymExercises(input: GymSessionInput) {
     return scoreOf(a, staleness(a)) - scoreOf(b, staleness(b)) || (a.rung ?? 0) - (b.rung ?? 0)
   }
   const hardHere = (e: GymExercise) => (location?.hardHere?.includes(e.id) ? 1 : 0)
+  const routinePick = (options: readonly GymExercise[]) => {
+    for (const id of fixed.keys()) {
+      const ex = options.find((e) => e.id === id && !hardHere(e) && !spareIn(e))
+      if (ex) return ex
+    }
+  }
   const ladder = (a: GymExercise, b: GymExercise) => hardHere(a) - hardHere(b) || climb(a, b)
 
   const exOf = (it: { exerciseId: string }) => GYM_EXERCISE_BY_ID[it.exerciseId]
@@ -633,6 +642,8 @@ export function planGymExercises(input: GymSessionInput) {
         (e) => !used.has(movement(e)) && patterns.includes(e.pattern) && athleticDomain(e) === domain && usable(e) && TIER_RANK[gateTier(e)!] <= TIER_RANK[cap],
       )
       if (!pool.length) return undefined
+      const anchor = routinePick(pool)
+      if (anchor) return anchor
       // The highest tier allowed today; inside it the ladder is climbed in order.
       const top = Math.max(...pool.map((e) => TIER_RANK[gateTier(e)!]))
       return pool.filter((e) => TIER_RANK[gateTier(e)!] === top).sort(ladder)[0]
@@ -642,9 +653,11 @@ export function planGymExercises(input: GymSessionInput) {
     const dose = (e: GymExercise | undefined) => (e?.dose ? e.dose.sets : undefined)
     // Warm-up drills: one gentle, one at the highest tier allowed (never above medium).
     const drillPool = here.filter((e) => e.pattern === 'drill' && usable(e))
-    const gentle = drillPool.filter((e) => e.tier === 'low').sort(ladder)[0]
+    const gentlePool = drillPool.filter((e) => e.tier === 'low').sort(ladder)
+    const gentle = routinePick(gentlePool) ?? gentlePool[0]
     take(gentle, 2)
-    const upper = drillPool.filter((e) => e.tier === 'medium' && !used.has(movement(e))).sort(ladder)[0]
+    const upperPool = drillPool.filter((e) => e.tier === 'medium' && !used.has(movement(e))).sort(ladder)
+    const upper = routinePick(upperPool) ?? upperPool[0]
     take(upper ?? drillPool.filter((e) => !used.has(movement(e))).sort(ladder)[0], 2)
     // Only one high-intensity block a session: jumps first, then it is spent.
     const jump = fromDomain('jump', ['jump'], cap)
@@ -656,13 +669,15 @@ export function planGymExercises(input: GymSessionInput) {
     const thrown = fromDomain('throw', ['throw'], cap)
     take(thrown, dose(thrown))
     // One strength movement: the slot nothing explosive filled, lower body first unless the legs are off.
-    for (const slot of [['squat', 'lunge', 'hinge'], ['horizontal-pull', 'vertical-pull'], ['horizontal-press', 'vertical-press']] as Pattern[][]) {
+    const strengthAnchor = routine && routinePick(here.filter((e) => !e.explosive && !athleticDomain(e) && usable(e)))
+    if (strengthAnchor) take(strengthAnchor)
+    for (const slot of strengthAnchor ? [] : [['squat', 'lunge', 'hinge'], ['horizontal-pull', 'vertical-pull'], ['horizontal-press', 'vertical-press']] as Pattern[][]) {
       const options = here
         .filter((e) => slot.includes(e.pattern) && !used.has(movement(e)) && !e.explosive && !athleticDomain(e) && usable(e))
         .map((e) => ({ e, score: scoreOf(e, staleness(e)) + slot.indexOf(e.pattern) * 0.5 }))
         .sort((a, b) => a.score - b.score)
       if (options.length) {
-        take(options[0].e)
+        take(routinePick(options.map(({ e }) => e)) ?? options[0].e)
         break
       }
     }
@@ -747,6 +762,18 @@ export function planGymExercises(input: GymSessionInput) {
     // Explosive work goes first, fresh, when power is a goal (and the legs are on).
     if (goalEmphasis?.power && focus !== 'pull' && !musclesOff.has('quads')) slots.unshift(['jump', 'throw'])
     // What the day is named for, still to be filled: each group keeps one movement whatever the steer says.
+    // Anchors can ask for a compatible pattern away from the default menu (for example a shrug on Pull),
+    // or two different rowing angles. Every extra slot still faces the same duplicate, time and volume rules.
+    if (routine) {
+      const counts = new Map<Pattern, number>()
+      for (const id of fixed.keys()) {
+        const e = GYM_EXERCISE_BY_ID[id]
+        if (!e || !fitsGymFocus(focus, e) || e.explosive || !usable(e) || !canDoHere(id, location)) continue
+        const n = (counts.get(e.pattern) ?? 0) + 1
+        counts.set(e.pattern, n)
+        if (slots.filter((slot) => slot.includes(e.pattern)).length < n) slots.push([e.pattern])
+      }
+    }
     // On a Push day the overhead press is a main compound as well (`splitMains`): the week's steer may change which
     // press goes in, never leave it out. A light-pressing day is the exception: its rail keeps pressing to one movement.
     const named = [...(reservePriorities ? namedGroups(focus, lightPress) : mainGroups(focus, minutes, lightPress))]
@@ -775,7 +802,9 @@ export function planGymExercises(input: GymSessionInput) {
       const free = fit.filter((e) => spareIn(e) === 0)
       const spared = free.length === 0 && fit.length > 0
       if (spared && !unfilled(slot)) continue
-      const available = spared ? fit : free
+      const candidates = spared ? fit : free
+      const comfortable = fixed.size ? candidates.filter((e) => !fixed.has(e.id) || !hardHere(e)) : candidates
+      const available = comfortable.length ? comfortable : candidates
       // A short scapular drill can prepare for a pull-up. When a trained row or pulldown is possible here,
       // give that movement the main pulling slot, even if the athlete likes the drill.
       const mainPulls = slot.every((p) => p === 'vertical-pull' || p === 'horizontal-pull')
@@ -786,6 +815,7 @@ export function planGymExercises(input: GymSessionInput) {
         isLongHeadExtension(e) && !technicalPenalty(e) && ratings[e.id] !== 'dislike') : []
       const chest = chestFirst && slot.includes('dip') ? available.filter((e) => e.primary.includes('chest')) : []
       const options = [mainPulls, extensions, direct, chest].find((pool) => pool.length) ?? available
+      const anchor = routinePick(mainPulls.length ? mainPulls : available)
       // The pull-up is the vertical pull by default; the chin-up is its occasional variation (`CHIN_UP_EVERY`).
       const pullUpHere = slot.includes('vertical-pull') && options.some((e) => e.id === 'pull-up')
       const defaultPick = (e: GymExercise) => !slot.includes('vertical-pull') ? 0
@@ -812,10 +842,10 @@ export function planGymExercises(input: GymSessionInput) {
       const ranked = [...scored].sort((a, b) => a.score + defaultPick(a.e) - (b.score + defaultPick(b.e)))
       const first = ranked[0]
       if (!first) continue
-      let pick = first.e
+      let pick = anchor ?? first.e
       // An accessory slot is shared out by the athlete's ratings, with a new movement tried now and then
       // (`rotateSlot`). The movements the day is named for stay put, so their progress stays comparable.
-      if (!wantsExplosive && !named.some((group) => group.some((p) => slot.includes(p)))) {
+      if (!anchor && !wantsExplosive && !named.some((group) => group.some((p) => slot.includes(p)))) {
         const turn = rotateSlot({ ranked: ranked.map((r) => ({ exercise: r.e, fit: r.score + defaultPick(r.e) - RATING_ORDER[ratings[r.e.id] ?? 'unrated'] })), ratings, sessions, now })
         if (turn && turn.pick !== first.e) {
           pick = turn.pick
@@ -823,7 +853,7 @@ export function planGymExercises(input: GymSessionInput) {
         }
       }
       const learned = legPractice.get(pick.id)?.working
-      if (learned && factor >= 1 && !wantsExplosive && ratings[pick.id] !== 'love') {
+      if (learned && !anchor && factor >= 1 && !wantsExplosive && ratings[pick.id] !== 'love') {
         const variation = GYM_EXERCISE_BY_ID[learned.id]
         if (canDoHere(variation.id, location) && usable(variation) && joinable(variation) && !used.has(movement(variation)) &&
             !hardHere(variation) && spareIn(variation) <= spareIn(pick)) {
@@ -835,7 +865,7 @@ export function planGymExercises(input: GymSessionInput) {
       // the same movement for a while: a change of exercise is a common way to
       // restart progress (CONSENSUS). Only a close fit — never one that is
       // hard to do here, or coached-only under 18 — and never a favourite.
-      if (pick === first.e && sessions.length > STALL_SESSIONS && !wantsExplosive && ratings[pick.id] !== 'love' && !earnedTrial(pick) && liftTrend(sessions, pick.id, now, location?.id).status === 'stalled') {
+      if (!anchor && pick === first.e && sessions.length > STALL_SESSIONS && !wantsExplosive && ratings[pick.id] !== 'love' && !earnedTrial(pick) && useStallVariation(sessions, pick, now, location?.id)) {
         // The variation is the closest movement on its own merits (the pull-up's default lead set aside), so a
         // stalled pull-up can lend its slot to the chin-up — on the days `chinUpAllowed` leaves it in.
         const alt = [...scored].sort((a, b) => a.score - b.score).find(
@@ -862,6 +892,7 @@ export function planGymExercises(input: GymSessionInput) {
         smallDose.add(pick.id)
       }
       items.push(item)
+      if (anchor) protectSets.add(anchor.id)
       if (spared || limitAccessory) steered.add(pick.id)
     }
     // Keep the first compound(s) that define the day, then protect a direct exercise
@@ -927,7 +958,7 @@ export function planGymExercises(input: GymSessionInput) {
       const inGroup = items.filter((it) => group.includes(GYM_EXERCISE_BY_ID[it.exerciseId].pattern))
       return inGroup.find((it) => GYM_EXERCISE_BY_ID[it.exerciseId].compound) ?? inGroup[0]
     }
-    if (!split && !priorityExercises.size && !reserveExtension) {
+    if (!split && !priorityExercises.size && !reserveExtension && !fixed.size) {
       // Every day keeps the movements it is named for: the time fit trims them last (`lowestPriorityIndex`). Without
       // this a 30-minute full-body day dropped its only pull for a power drill, and a 20-minute upper day ended as one
       // incline press.
@@ -936,7 +967,7 @@ export function planGymExercises(input: GymSessionInput) {
         if (first) anchors.add(first.exerciseId)
       }
     }
-    if (split || priorityExercises.size || reserveExtension) {
+    if (split || priorityExercises.size || reserveExtension || fixed.size) {
       // Protect the first lift for each main action before considering another
       // pressing angle or isolation work.
       for (const group of groups) {
@@ -968,6 +999,7 @@ export function planGymExercises(input: GymSessionInput) {
       const rank = (id: string) => {
         const ex = GYM_EXERCISE_BY_ID[id]
         if (ex.explosive || anchors.has(id) || (focus === 'lower' && ex.pattern === 'hinge')) return 0
+        if (fixed.has(id)) return 0.5
         if (protectSets.has(id) && ex.primary.some((m) => requested.has(m))) return 1
         if (dueArm(ex)) return 2
         // The named press and extension still get their places. When the week is short on chest,
@@ -985,6 +1017,7 @@ export function planGymExercises(input: GymSessionInput) {
       items.sort((a, b) => {
         const aRank = rank(a.exerciseId)
         const difference = aRank - rank(b.exerciseId)
+        if (!difference && aRank === 0.5) return fixed.get(a.exerciseId)! - fixed.get(b.exerciseId)!
         if (difference || split || aRank !== 1) return difference
         // Give each selected muscle one direct exercise before buying a second angle for any of them.
         return Number(firstForPriority.has(b.exerciseId)) - Number(firstForPriority.has(a.exerciseId)) || priorityOrder(a) - priorityOrder(b)
@@ -1116,6 +1149,7 @@ export function planGymExercises(input: GymSessionInput) {
     const armSlot = reserveExtension && (input.capacity?.buildUpSetLimit ?? Infinity) <= 12 && items.some((it) => isLongHeadExtension(exOf(it)))
     const priorityRank = (it: (typeof items)[number]) => {
       const ex = GYM_EXERCISE_BY_ID[it.exerciseId]
+      if (fixed.has(ex.id)) return -1
       const own = ex.primary.filter((m) => requested.has(m))
       // A main lift already delivers the selected muscle's first four sets. When capacity will only fund
       // one more exercise, a due extension comes before a third press that repeats those same targets.
@@ -1127,7 +1161,8 @@ export function planGymExercises(input: GymSessionInput) {
     const power = items.filter((it) => !splitMains.includes(it) && GYM_EXERCISE_BY_ID[it.exerciseId].explosive)
     const others = items.filter((it) => !splitMains.includes(it) && !power.includes(it))
       .map((it, index) => ({ it, index }))
-      .sort((a, b) => priorityRank(a.it) - priorityRank(b.it) || a.index - b.index)
+      .sort((a, b) => priorityRank(a.it) - priorityRank(b.it) ||
+        (fixed.get(a.it.exerciseId) ?? 0) - (fixed.get(b.it.exerciseId) ?? 0) || a.index - b.index)
       .map(({ it }) => it)
     const mainsInOrder = items.filter((it) => splitMains.includes(it))
     items.length = 0
@@ -1422,6 +1457,17 @@ export function planGymExercises(input: GymSessionInput) {
         } else break
       }
     }
+    // A saved accessory can get its usual place on a lighter routine. Its extra set still gives way
+    // before a split's actual press, pull or leg movement is cut to one set.
+    const routineMains = new Set<string>()
+    if (routine && focus !== 'athletic' && minutes >= 30) {
+      const ordered = putInOrder([...items])
+      for (const group of namedGroups(focus, lightPress)) {
+        const matching = ordered.filter((it) => !it.finisher && group.includes(exOf(it).pattern))
+        const main = matching.find((it) => exOf(it).compound) ?? matching[0]
+        if (main) routineMains.add(main.exerciseId)
+      }
+    }
     while (setCount() > target) {
       let cut = -1
       let best = -Infinity
@@ -1433,7 +1479,8 @@ export function planGymExercises(input: GymSessionInput) {
         // an addition, like an accessory: a priority muscle's protection is for its volume, not for a drill that trains it.
         // (A speed and power day is all drills, and keeps its own order.)
         const drill = Boolean(ex.explosive) && focus !== 'athletic'
-        const score = it.sets - (isPriority(ex) && !drill ? 1 : 0) - (anchors.has(it.exerciseId) ? 1 : 0) + (ex.compound && !drill ? 0 : 0.3) + i * 0.01
+        const keepTwo = it.sets === 2 && routineMains.has(it.exerciseId)
+        const score = it.sets - (isPriority(ex) && !drill ? 1 : 0) - (anchors.has(it.exerciseId) ? 1 : 0) - (keepTwo ? 2 : 0) + (ex.compound && !drill ? 0 : 0.3) + i * 0.01
         if (score > best) {
           best = score
           cut = i
@@ -1624,12 +1671,8 @@ export function planGymExercises(input: GymSessionInput) {
     const item = items.find((it) => it.exerciseId === id)
     if (!item) continue
     const leg = strongerLegWork.find((w) => w.id === id)
-    const work = id === 'push-up' || id === 'pull-up' ? input.capacity?.unassistedWork?.[id]
-      : leg ? { reps: Array<number>(leg.sets).fill(leg.reps), manageable: true, hard: false } : undefined
-    const reportedDose = reported && ['pull-up', 'chin-up', 'neutral-pull-up'].includes(id)
-      ? { sets: Math.min(item.sets, reported < 3 ? 1 : 3), reps: Math.max(1, Math.min(item.plan.range[1], Math.floor(reported * 2 / 3))) } : undefined
-    const dose = reportedDose ?? (work ? unassistedDose(work, item.sets, item.plan.range[0]) :
-      id === 'pull-up' && input.capacity?.tryPullup ? { sets: 1, reps: 1 } : undefined)
+    const dose = leg ? unassistedDose({ reps: Array<number>(leg.sets).fill(leg.reps), manageable: true, hard: false }, item.sets, item.plan.range[0])
+      : strictPracticeDose(id, input.capacity, item.sets, item.plan.range)
     if (!dose) continue
     // Never a lift the stall rule set aside for a variation today: its note says another movement takes its place.
     const easier = here.filter((ex) => (ex.id === leg?.base || preparesFor(ex.id) === id || (id === 'pull-up' && ex.id === 'assisted-pull-up')) &&
@@ -1695,7 +1738,7 @@ export function planGymExercises(input: GymSessionInput) {
       // lend its second set. All movements stay, including the split's direct arm work.
       const chosenGap = input.athletePriority?.includes(due.muscle)
       const protectedAccessory = (it: typeof items[number]) => isPriority(exOf(it)) || protectSets.has(it.exerciseId)
-      const donors = [...items].reverse().filter((it) => it.sets > (chosenGap ? 1 : 2) && !exOf(it).compound && !it.practice && !it.finisher &&
+      const donors = [...items].reverse().filter((it) => !fixed.has(it.exerciseId) && it.sets > (chosenGap ? 1 : 2) && !exOf(it).compound && !it.practice && !it.finisher &&
         !['triceps', 'biceps'].includes(exOf(it).pattern) && !anchors.has(it.exerciseId) &&
         !it.pairedWith && !exOf(it).primary.some((m) => input.athletePriority?.includes(m)) && (chosenGap || !protectedAccessory(it)))
         .sort((a, b) => Number(protectedAccessory(a)) - Number(protectedAccessory(b)))
@@ -1763,12 +1806,27 @@ export function planGymExercises(input: GymSessionInput) {
     }
   }
   const planned = new Set(items.map((it) => it.exerciseId))
+  if (routine) for (const id of fixed.keys()) {
+    if (planned.has(id)) continue
+    const e = GYM_EXERCISE_BY_ID[id]
+    if (!e) continue
+    let why = 'the split’s main movements and today’s time or set limit take priority'
+    if (!canDoHere(id, location)) why = `the equipment it needs is unavailable at ${location?.name ?? 'this place'}`
+    else if (jointsToRest(id).some((j) => avoid.has(j))) why = 'today’s joint check keeps it out'
+    else if (e.primary.some((m) => musclesOff.has(m))) why = 'it trains a muscle you switched off'
+    else if (ratings[id] === 'avoid' || hardHere(e)) why = 'your exercise or location preferences keep it out'
+    else if (!readyForBodyweight(id, input.capacity)) why = 'your logged strength has not reached this variation yet'
+    else if (id === 'chin-up' && !chinUps) why = 'recent chin-ups leave this vertical pulling slot for a different grip'
+    else if (!usable(e)) why = 'today’s coaching or progression limits call for a different variation'
+    else if (spareIn(e)) why = 'the coach is giving its muscles recovery time today'
+    notes.push(`${e.name}, saved in ${routine.name}, is out today because ${why}.`)
+  }
   const said = [...pickNotes.filter((n) => planned.has(n.about)).map((n) => n.text), ...notes]
   // What was left out is read off the finished plan: a movement the time fit dropped can come back (a priority's second
   // exercise, funded by other lifts' sets), and was once still listed as left out beside itself.
   const plannedNames = new Set(items.map((it) => GYM_EXERCISE_BY_ID[it.exerciseId].name))
   const leftOut = [...new Set(dropped)].filter((name) => !plannedNames.has(name))
-  return { name: FOCUS_LABEL[focus], focus, items, dropped: leftOut, estimatedMin: items.length ? Math.round(total()) : 0, fits, notes: said,
+  return { name: routine?.name ?? FOCUS_LABEL[focus], focus, items, dropped: leftOut, estimatedMin: items.length ? Math.round(total()) : 0, fits, notes: said,
     ...(setLimit !== undefined ? { setLimit } : {}), ...(cappedAt !== undefined ? { cappedAt } : {}) }
 }
 

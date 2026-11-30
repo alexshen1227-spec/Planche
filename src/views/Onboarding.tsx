@@ -1,9 +1,12 @@
-import { Button } from '../components/ds'
+import { Button, Sheet } from '../components/ds'
 import { useEffect, useMemo, useRef, useState, type SetStateAction } from 'react'
 import { flushSync } from 'react-dom'
-import type { AssessmentRecord, Profile, EquipmentId, SkillId, StepId } from '../types'
-import { normalizeStateWithReport, rebuildDerivedState, reportHasLosses, useStore } from '../lib/store'
+import type { AppState, AssessmentRecord, Profile, EquipmentId, SkillId, StepId } from '../types'
+import { normalizeStateWithReport, rebuildDerivedState, reportHasLosses, useStore, type NormalizeReport } from '../lib/store'
 import { BACKUP_ACCEPT, readImportFile, restoreTrainingBackup, validateImport } from '../lib/exportImport'
+import { ReplaceOpenWorkouts } from '../components/BackupWorkouts'
+import { openBackupWorkouts, type OpenBackupWorkout } from '../lib/backupWorkouts'
+import type { BackupClip } from '../lib/clips'
 import { pushToast } from '../lib/toast'
 import { ALL_STEPS, STEPS, STEP_BY_ID } from '../data/progressions'
 import { EXERCISE_BY_ID } from '../data/exercises'
@@ -146,33 +149,32 @@ const PLACEMENTS: { stepId: StepId; label: string; desc: string }[] = [
   },
 ]
 
+interface FirstRestore {
+  state: AppState; report: NormalizeReport; clips: BackupClip[]; epoch?: string; rev: number
+  existingSessions: number; openWorkouts: OpenBackupWorkout[]
+}
+
 export function Onboarding() {
   const { dispatch, getState } = useStore()
   const restoreRef = useRef<HTMLInputElement | null>(null)
   const [restoring, setRestoring] = useState(false)
-  /**
-   * Start from a backup instead of from the interview — how an athlete moves
-   * to a new phone, or from a browser tab to the installed app, which keeps
-   * its own storage. Nothing is here to lose yet, so the file is applied as
-   * soon as it checks out; the same validation and repair as Settings → Import.
-   */
-  const restore = async (file: File) => {
+  const [pendingRestore, setPendingRestore] = useState<FirstRestore | null>(null)
+  const [replaceOpen, setReplaceOpen] = useState(false)
+  const applyRestore = async (staged: FirstRestore) => {
     setRestoring(true)
     try {
-      const before = getState()
-      const { raw, clips } = await readImportFile(file)
-      validateImport(raw)
-      const { state: normalized, report } = normalizeStateWithReport(raw)
-      const restored = await restoreTrainingBackup(rebuildDerivedState(normalized), clips, (state) => {
-        if (getState().epoch !== before.epoch) return false
-        flushSync(() => dispatch({ type: 'IMPORT_REPLACE', state, expectedRev: before.rev ?? 0 }))
-        return getState().epoch !== before.epoch
-      })
+      const { report, clips } = staged
+      const restored = await restoreTrainingBackup(staged.state, clips, (state) => {
+        if (getState().epoch !== staged.epoch) return false
+        flushSync(() => dispatch({ type: 'IMPORT_REPLACE', state, expectedRev: staged.rev }))
+        return getState().epoch !== staged.epoch
+      }, { reviewed: staged.openWorkouts, getState })
       if (!restored) {
-        pushToast('That backup could not be applied. Try picking the file again.', 'danger', 7000)
+        setPendingRestore(null)
+        pushToast('Training changed while the file was open. Pick the backup again to review the latest workouts.', 'danger', 7000)
         return
       }
-      const count = report.sessionsKept + (normalized.gym?.sessions.length ?? 0)
+      const count = report.sessionsKept + (staged.state.gym?.sessions.length ?? 0)
       pushToast(
         `Backup restored — ${count} session${count === 1 ? '' : 's'}${clips.length ? ` and ${clips.length} saved video${clips.length === 1 ? '' : 's'}` : ''}.${
           reportHasLosses(report) ? ' Some entries in the file could not be read and were left out.' : ''
@@ -185,6 +187,24 @@ export function Onboarding() {
     } finally {
       setRestoring(false)
     }
+  }
+  /** A fresh installation restores immediately. Existing sessions and open workouts get an explicit replacement decision. */
+  const restore = async (file: File) => {
+    setRestoring(true)
+    try {
+      const { raw, clips } = await readImportFile(file)
+      validateImport(raw)
+      const { state, report } = normalizeStateWithReport(raw)
+      const here = getState()
+      const staged: FirstRestore = { state: rebuildDerivedState(state), report, clips, epoch: here.epoch, rev: here.rev ?? 0,
+        existingSessions: here.sessions.length + (here.gym?.sessions.length ?? 0), openWorkouts: openBackupWorkouts(here) }
+      if (staged.existingSessions || staged.openWorkouts.length) {
+        setReplaceOpen(false)
+        setPendingRestore(staged)
+      } else await applyRestore(staged)
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'That backup could not be read.', 'danger', 7000)
+    } finally { setRestoring(false) }
   }
   const [opening] = useState(() => {
     const epoch = getState().epoch
@@ -427,6 +447,16 @@ export function Onboarding() {
 
   return (
     <div className="app-ambient grain fixed inset-0 z-50 overflow-y-auto bg-bg">
+      <Sheet open={Boolean(pendingRestore)} onClose={() => { if (!restoring) setPendingRestore(null) }} title="Replace training on this device?">
+        {pendingRestore && <div>
+          <p className="text-body text-ink2">Restoring this backup replaces the {pendingRestore.existingSessions} saved {pendingRestore.existingSessions === 1 ? 'session' : 'sessions'} on this device and its training settings.</p>
+          <ReplaceOpenWorkouts workouts={pendingRestore.openWorkouts} accepted={replaceOpen} onChange={setReplaceOpen} />
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button variant="secondary" disabled={restoring} onClick={() => setPendingRestore(null)}>Cancel</Button>
+            <Button variant="danger" disabled={restoring || (pendingRestore.openWorkouts.length > 0 && !replaceOpen)} onClick={() => void applyRestore(pendingRestore)}>Replace my data</Button>
+          </div>
+        </div>}
+      </Sheet>
       <div className="mx-auto flex min-h-full w-full max-w-xl flex-col justify-center px-5 py-10">
         <div className="mb-8">
           <div

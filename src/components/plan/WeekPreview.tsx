@@ -37,7 +37,7 @@ const SPORT: Record<ActivityKind, string> = {
 function dayWords({ plan }: WeekDayPlan): string {
   if (plan.rest) return 'Rest'
   const skills = (plan.skill?.skills ?? []).map((s) => SHORT[s]).join(' + ')
-  if (plan.kind === 'gym' && plan.gym) return `Gym · ${FOCUS_LABEL[plan.gym.focus]}${plan.skill?.opener ? ` · ${skills.toLowerCase()} first` : ''}`
+  if (plan.kind === 'gym' && plan.gym) return `Gym · ${plan.gym.routine?.name ?? FOCUS_LABEL[plan.gym.focus]}${plan.skill?.opener ? ` · ${skills.toLowerCase()} first` : ''}`
   if (plan.kind === 'calisthenics') return `Calisthenics · ${skills}`
   return 'Nothing planned'
 }
@@ -113,7 +113,7 @@ export function WeekPreview({ week: given, hideTitle = false }: { week?: WeekAhe
                 {!logged && plan.kind === 'gym' && plan.gym ? (
                   <span className="rounded-md border border-line-strong px-1 py-0.5 text-caption font-medium leading-tight text-ink">
                     <span className="block text-[10px] font-semibold uppercase tracking-wide text-ink3">Gym</span>
-                    {FOCUS_LABEL[plan.gym.focus].replace(' body', '')}
+                    <span className="block max-w-full truncate" title={plan.gym.routine?.name}>{plan.gym.routine?.name ?? FOCUS_LABEL[plan.gym.focus].replace(' body', '')}</span>
                   </span>
                 ) : null}
                 {!logged && opener ? <span className="text-caption leading-tight text-accent-text">{SHORT[opener].toLowerCase()} first</span> : null}
@@ -136,7 +136,7 @@ export function WeekPreview({ week: given, hideTitle = false }: { week?: WeekAhe
                 {v.name}{v.places.length > 0 && ` at ${v.places.join(' / ')}`} · {v.sets} working {v.sets === 1 ? 'set' : 'sets'}{v.partial && ' · partial workout'}
               </li>)}
             </ul> : <p className="text-caption text-ink2">No workout logged today.</p>}
-            {stage === 'lifts-next' && <p className="mt-2 text-caption font-semibold text-ink">Lifts still to do{nextLifts ? ` · ${FOCUS_LABEL[nextLifts.focus]} · ${nextLifts.minutes} min` : ''}</p>}
+            {stage === 'lifts-next' && <p className="mt-2 text-caption font-semibold text-ink">Lifts still to do{nextLifts ? ` · ${nextLifts.routine?.name ?? FOCUS_LABEL[nextLifts.focus]} · ${nextLifts.minutes} min` : ''}</p>}
             {partialRounds !== undefined && <p className="mt-2 text-caption font-semibold text-ink">{partialRounds} skill {partialRounds === 1 ? 'set' : 'sets'} left in the saved workout.</p>}
           </> : <>
           <p className="text-caption font-semibold text-ink2">

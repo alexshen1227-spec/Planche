@@ -5,7 +5,6 @@ import type { AppState, EquipmentId, Settings as SettingsShape, Tab, TrainingSur
 import {
   clearQuarantine,
   eraseRecoveryCopies,
-  forgetUnfinishedWork,
   normalizeStateWithReport,
   quarantinedData,
   rebuildDerivedState,
@@ -21,6 +20,8 @@ import { APP_NAME } from '../data/app'
 import { defaultSurface, EQUIPMENT_OPTIONS, kitNeedsPhrase, TRAINING_SURFACES } from '../data/equipment'
 import { BACKUP_ACCEPT, dataOnDevice, exportCsv, readImportFile, restoreTrainingBackup, validateImport } from '../lib/exportImport'
 import { BackupButton } from '../components/BackupButton'
+import { ReplaceOpenWorkouts } from '../components/BackupWorkouts'
+import { openBackupWorkouts, sameOpenWorkouts, type OpenBackupWorkout } from '../lib/backupWorkouts'
 import { requestPersistence, storageInfo, type StorageInfo } from '../lib/persist'
 import { INSTALL_STEPS, installState } from '../lib/install'
 import { listClips, clearAllClips, CLIP_RETENTION_DAYS, type BackupClip } from '../lib/clips'
@@ -268,6 +269,7 @@ export function Settings({ go }: { go: (t: Tab) => void }) {
     state: AppState
     report: NormalizeReport
     clips: BackupClip[]
+    openWorkouts: OpenBackupWorkout[]
     epoch: AppState['epoch']
     /** The dataset revision the file was reviewed against. */
     stagedRev: number
@@ -275,6 +277,7 @@ export function Settings({ go }: { go: (t: Tab) => void }) {
   const [importBusy, setImportBusy] = useState(false)
   const [readingImport, setReadingImport] = useState(false)
   const [acceptLosses, setAcceptLosses] = useState(false)
+  const [replaceOpen, setReplaceOpen] = useState(false)
   const [resetBusy, setResetBusy] = useState(false)
   const [quarantine, setQuarantine] = useState(() => quarantinedData())
   const [confirmSample, setConfirmSample] = useState(false)
@@ -373,12 +376,15 @@ export function Settings({ go }: { go: (t: Tab) => void }) {
       // session count used to hide sets that were silently dropped.
       const { state: normalized, report } = normalizeStateWithReport(raw)
       setAcceptLosses(false)
+      setReplaceOpen(false)
+      const here = getState()
       setPendingImport({
         state: rebuildDerivedState(normalized),
         report,
         clips,
-        epoch: getState().epoch,
-        stagedRev: getState().rev ?? 0,
+        openWorkouts: openBackupWorkouts(here),
+        epoch: here.epoch,
+        stagedRev: here.rev ?? 0,
       })
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Import failed.', 'danger')
@@ -398,11 +404,11 @@ export function Settings({ go }: { go: (t: Tab) => void }) {
    */
   const applyImport = async () => {
     const staged = pendingImport
-    if (!staged || importBusy) return
+    if (!staged || importBusy || (staged.openWorkouts.length && !replaceOpen)) return
     setImportBusy(true)
     try {
       const before = getState()
-      if ((before.rev ?? 0) !== staged.stagedRev || before.epoch !== staged.epoch) {
+      if ((before.rev ?? 0) !== staged.stagedRev || before.epoch !== staged.epoch || !sameOpenWorkouts(staged.openWorkouts, openBackupWorkouts(before))) {
         setPendingImport(null)
         pushToast(
           'Something was saved after you picked the file, so nothing was imported. Pick the file again to review it against what is here now.',
@@ -415,16 +421,13 @@ export function Settings({ go }: { go: (t: Tab) => void }) {
         if (getState().epoch !== before.epoch) return false
         flushSync(() => dispatch({ type: 'IMPORT_REPLACE', state, expectedRev: staged.stagedRev }))
         return getState().epoch !== before.epoch
-      })
+      }, { reviewed: staged.openWorkouts, getState })
       if (!restored) {
         setPendingImport(null)
         pushToast('Newer data arrived while importing, so nothing was replaced. Try the import again.', 'danger', 8000)
         return
       }
       setPendingImport(null)
-      // An unfinished session belongs to the data that was replaced: resumed,
-      // it would save the old history's sets into the imported one.
-      forgetUnfinishedWork()
       pushToast('Training data imported.', 'success')
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Import failed.', 'danger')
@@ -1430,6 +1433,7 @@ export function Settings({ go }: { go: (t: Tab) => void }) {
                 </p>
               ) : null
             })()}
+            <ReplaceOpenWorkouts workouts={pendingImport.openWorkouts} accepted={replaceOpen} onChange={setReplaceOpen} />
             {reportHasLosses(pendingImport.report) || pendingImport.report.futureSessions > 0 ? (
               <div className="mt-3 rounded-control border border-accent/30 bg-accent-soft px-3.5 py-3 text-footnote leading-relaxed text-ink">
                 <div className="font-semibold">Not everything in the file can be imported as it is:</div>
@@ -1495,7 +1499,7 @@ export function Settings({ go }: { go: (t: Tab) => void }) {
                 ) : null}
               </div>
             ) : null}
-            {state.sessions.length > 0 ? (
+            {state.sessions.length > 0 || state.gym?.sessions.length ? (
               <p className="mt-2 text-footnote leading-relaxed text-ink3">
                 If you have not exported what is here yet, cancel and do that first.
               </p>
@@ -1510,7 +1514,7 @@ export function Settings({ go }: { go: (t: Tab) => void }) {
               </button>
               <button
                 onClick={() => void applyImport()}
-                disabled={importBusy || (reportHasLosses(pendingImport.report) && !acceptLosses)}
+                disabled={importBusy || (pendingImport.openWorkouts.length > 0 && !replaceOpen) || (reportHasLosses(pendingImport.report) && !acceptLosses)}
                 aria-busy={importBusy}
                 className="flex-1 rounded-control bg-danger-solid py-3 text-body font-semibold text-white disabled:opacity-50"
               >

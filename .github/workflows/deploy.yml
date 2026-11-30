@@ -23,6 +23,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: npm run test:stress
       - run: npm run build
         env:
           GITHUB_PAGES: 'true'

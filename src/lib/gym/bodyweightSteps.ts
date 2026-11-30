@@ -102,7 +102,7 @@ export function unassistedSteps(sessions: GymSession[], known: { pushups: number
       } else if (lift) {
         const track = evidence[lift]
         const building = Boolean(row.repRange && row.repRange[0] === row.repRange[1] && row.repRange[0] <= 8 &&
-          !(row.swappedFrom && preparesFor(row.swappedFrom) === lift))
+          !(row.swapReason !== 'equipment' && row.swappedFrom && preparesFor(row.swappedFrom) === lift))
         for (const set of sets) {
           if ((set.kg ?? 0) > 0) continue
           const day = dayKey(set.at)

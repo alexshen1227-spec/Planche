@@ -1,11 +1,13 @@
 import type { GymPlan, PlannedExercise } from './builder'
-import { GYM_EXERCISE_BY_ID, jointsToRest } from '../../data/gym/exercises'
+import { GYM_EXERCISE_BY_ID, jointsToRest, type LocationEquipment } from '../../data/gym/exercises'
 import type { Joint, Muscle } from '../../data/gym/catalog'
 import { comparablePerformance, countUnit, repPlanFor, type LoadSuggestion, type RepPlan } from './progression'
 import type { GoalWeights, GymLocation, GymRemainder, GymSession, GymSetEntry, GymState, OriginalSetTarget, RemainingLift } from './types'
-import { canDoHere } from './availability'
+import { canDoHere, visitLocation } from './availability'
 import { preparesFor } from './bodyweightSteps'
 import type { OverdueMuscle } from './catchUp'
+import { readRoutine } from './routines'
+import type { GymRoutine } from './types'
 import { useStraightSets } from './pairedSets'
 import { dayKey } from '../time'
 import { entryLoad, recordsZeroLoad, toKg, unitFor } from './units'
@@ -33,6 +35,7 @@ export interface DraftItem {
   unit: Unit
   sets: DraftSet[]
   swappedFrom?: string
+  swapReason?: 'equipment'
   /** A drop-set finisher: the easier version of the movement just before it (that movement's id). */
   finisherOf?: string
   /**
@@ -63,6 +66,7 @@ export function previousSets(
 
 export interface GymDraft {
   id: string
+  routine?: GymRoutine
   /** Version of the builder that selected the pending exercises (`GYM_PLAN_REVISION`). */
   planRevision?: number
   /** The minutes and warm-up the plan was built for, so a newer builder can rebuild it to the same budget. */
@@ -79,6 +83,8 @@ export interface GymDraft {
   resumedAt?: number
   /** Restrictions of the original plan, before a continuation's pain check. */
   originalAvoidJoints?: Joint[]
+  /** Equipment the athlete ruled out for this visit, including a same-day continuation. */
+  unavailableEquipment?: LocationEquipment[]
   /** Previously prescribed lifts that the current joint check keeps out. */
   deferred?: RemainingLift[]
   /** Absolute end time so the timer keeps time while the phone sleeps. */
@@ -159,7 +165,7 @@ export function addedSetReps(lastReps: number | undefined, plan: RepPlan, sugges
   return lastReps ?? suggestion?.repsToMoveUp ?? suggestion?.targetReps ?? plan.range[1]
 }
 
-const KEY = 'planchelab.gymDraft'
+export const GYM_DRAFT_KEY = 'planchelab.gymDraft'
 /** A workout started empty: the athlete chooses each exercise during it and logs it like any other. */
 export const QUICK_LOG_NAME = 'Quick log'
 /** Held by the tab whose player has the open workout (`WorkoutWriter`). */
@@ -193,8 +199,8 @@ function restoreLegacyPrefills(item: DraftItem): DraftItem {
 
 export function saveDraft(draft: GymDraft | null): void {
   try {
-    if (draft) localStorage.setItem(KEY, JSON.stringify(draft))
-    else localStorage.removeItem(KEY)
+    if (draft) localStorage.setItem(GYM_DRAFT_KEY, JSON.stringify(draft))
+    else localStorage.removeItem(GYM_DRAFT_KEY)
   } catch {
     // Storage full or blocked: the session still runs, it just cannot be resumed.
   }
@@ -202,14 +208,16 @@ export function saveDraft(draft: GymDraft | null): void {
 
 export function loadDraft(epoch?: string): GymDraft | null {
   try {
-    const raw = localStorage.getItem(KEY)
+    const raw = localStorage.getItem(GYM_DRAFT_KEY)
     if (!raw) return null
     const d = JSON.parse(raw) as GymDraft
     if (!d || typeof d.id !== 'string' || !Array.isArray(d.items)) return null
     if (d.epoch && epoch && d.epoch !== epoch) return null
     const items = d.items.filter((it) => it && typeof it.exerciseId === 'string' && it.exerciseId in GYM_EXERCISE_BY_ID)
     const legacy = d.planRevision === undefined && !d.edited && !d.resumeFrom && !d.stopReport && (d.volumeFactor ?? 1) > 0.6
-    return { ...d, items: legacy ? items.map(restoreLegacyPrefills) : items }
+    const { routine, ...base } = d
+    const savedRoutine = readRoutine(routine)
+    return { ...base, ...(savedRoutine ? { routine: savedRoutine } : {}), items: legacy ? items.map(restoreLegacyPrefills) : items }
   } catch {
     return null
   }
@@ -224,6 +232,7 @@ function remainingLift(item: DraftItem, sets: DraftSet[]): RemainingLift {
     ...(item.catchUp ? { catchUp: item.catchUp } : {}),
     ...(item.plan.measure ? { measure: item.plan.measure } : {}),
     restSec: item.restSec, unit: item.unit, swappedFrom: item.swappedFrom,
+    ...(item.swapReason ? { swapReason: item.swapReason } : {}),
     ...(item.pairedWith ? { pairedWith: item.pairedWith } : {}),
     sets: sets.map(({ reps, load, warmup, repsEdited, loadEdited }) => ({ reps, load, warmup, repsEdited, loadEdited })),
     ...(trial ? { trialReps: trial } : {}), ...(s?.variationTrial ? { variationTrial: s.variationTrial } : {}),
@@ -240,7 +249,8 @@ export function adaptOpenDraft(draft: GymDraft, joints: Joint[], light: boolean,
   const avoidJoints = [...new Set([...(draft.avoidJoints ?? []), ...joints])]
   const factor = draft.volumeFactor ?? 1
   const reduce = light && factor > 0.6
-  const missingKit = (id: string) => location && !canDoHere(id, location)
+  const here = location && visitLocation(location, draft.unavailableEquipment)
+  const missingKit = (id: string) => here && !canDoHere(id, here)
   if (!avoidJoints.length && !reduce && !draft.items.some((it) => missingKit(it.exerciseId))) return draft
   if (draft.items.some((it) => it.pairedWith)) {
     draft = structuredClone(draft)
@@ -301,6 +311,7 @@ export function sessionFromDraft(draft: GymDraft, endedAt: number): GymSession {
         targetRpe: item.plan.targetRpe,
         ...(item.suggestion?.targetReps !== undefined && item.suggestion.repsToMoveUp === undefined ? { targetCount: item.suggestion.targetReps } : {}),
         ...(item.swappedFrom ? { swappedFrom: item.swappedFrom } : {}),
+        ...(item.swapReason ? { swapReason: item.swapReason } : {}),
       }
     })
     .filter((e) => e.sets.length > 0)
@@ -310,10 +321,12 @@ export function sessionFromDraft(draft: GymDraft, endedAt: number): GymSession {
     startedAt: draft.startedAt,
     endedAt: Math.max(draft.stopReport?.at ?? endedAt, draft.startedAt, (draft.resumeFrom ?? 0) + 1),
     name: draft.name,
+    ...(draft.routine ? { routine: draft.routine } : {}),
     ...(draft.notes?.trim() ? { notes: draft.notes.trim().slice(0, 2000) } : {}),
     exercises,
     completion: remainingItems.length ? 'partial' : 'full',
-    ...(remainingItems.length && !draft.stopReport ? { remaining: { items: remainingItems, avoidJoints: draft.originalAvoidJoints ?? draft.avoidJoints, musclesOff: draft.musclesOff, volumeFactor: draft.volumeFactor, goals: draft.goals } } : {}),
+    ...(remainingItems.length && !draft.stopReport ? { remaining: { items: remainingItems, avoidJoints: draft.originalAvoidJoints ?? draft.avoidJoints, musclesOff: draft.musclesOff, volumeFactor: draft.volumeFactor, goals: draft.goals,
+      ...(draft.unavailableEquipment?.length ? { unavailableEquipment: draft.unavailableEquipment } : {}) } } : {}),
   }
 }
 
@@ -334,11 +347,12 @@ export function resumePartial(session: GymSession, avoid: Joint[] = [], location
   const plan = session.remaining
   if (session.completion !== 'partial' || !plan?.items.length) return null
   const avoidJoints = [...new Set([...(plan.avoidJoints ?? []), ...avoid])]
+  const here = location && visitLocation(location, plan.unavailableEquipment)
   const items: DraftItem[] = []
   const deferred: RemainingLift[] = []
   for (const it of plan.items) {
     const ex = GYM_EXERCISE_BY_ID[it.exerciseId]
-    if (!ex || jointsToRest(it.exerciseId).some((j) => avoidJoints.includes(j)) || (location && !canDoHere(it.exerciseId, location))) {
+    if (!ex || jointsToRest(it.exerciseId).some((j) => avoidJoints.includes(j)) || (here && !canDoHere(it.exerciseId, here))) {
       deferred.push(it)
       continue
     }
@@ -347,6 +361,7 @@ export function resumePartial(session: GymSession, avoid: Joint[] = [], location
       ...(it.catchUp ? { catchUp: it.catchUp } : {}),
       ...(it.pairedWith && !avoidJoints.length && (plan.volumeFactor ?? 1) >= 1 ? { pairedWith: it.pairedWith } : {}),
       sets: it.sets.map((s) => ({ ...s, done: false })), swappedFrom: it.swappedFrom,
+      ...(it.swapReason ? { swapReason: it.swapReason } : {}),
       ...(it.rackTarget ? { suggestion: {
         kind: it.rackTarget.kind, reps: it.repRange, targetRpe: it.targetRpe, why: it.rackTarget.why,
         targetReps: it.rackTarget.reps, chooseAlternative: it.rackTarget.chooseAlternative, easierId: it.easierId,
@@ -362,6 +377,8 @@ export function resumePartial(session: GymSession, avoid: Joint[] = [], location
   if (!items.length) return null
   return {
     id: session.id, name: session.name, startedAt: session.startedAt, locationId: session.locationId,
+    ...(plan.unavailableEquipment?.length ? { unavailableEquipment: plan.unavailableEquipment } : {}),
+    ...(session.routine ? { routine: session.routine } : {}),
     resumeFrom: session.endedAt, resumedAt: now, originalAvoidJoints: plan.avoidJoints ?? [],
     items, deferred, avoidJoints, musclesOff: plan.musclesOff, volumeFactor: plan.volumeFactor, goals: plan.goals, notes: session.notes,
   }

@@ -49,7 +49,7 @@ function namedOf<T extends { exerciseId: string }>(items: T[], group: Pattern[])
 
 /** The focus a request is built for: the one asked, or the one the builder picks from the history. */
 export function focusOf(input: GymInput): GymFocus {
-  return input.focus ?? nextFocus(input.sessions, input.now ?? Date.now(), input.musclesOff)
+  return input.focus ?? input.routine?.focus ?? nextFocus(input.sessions, input.now ?? Date.now(), input.musclesOff)
 }
 
 /** Whether the builder may pick a movement for this request at all (the athlete's switches, kit, joints, gates). */
@@ -95,7 +95,8 @@ export function planViolations(input: GymInput, plan: GymPlan): Violation[] {
 
   // --- Structure ---------------------------------------------------------------------------------------------
   if (plan.focus !== focus) add('label', `focus ${plan.focus} for a ${focus} request`)
-  if (plan.name !== FOCUS_LABEL[plan.focus]) add('label', `named "${plan.name}" on a ${plan.focus} day`)
+  const expectedName = input.routine?.focus === focus ? input.routine.name : FOCUS_LABEL[focus]
+  if (plan.name !== expectedName) add('label', `named "${plan.name}" on a ${plan.focus} day`)
   if (!plan.fits && items.length) add('unfit-nonempty', `${items.length} items in a plan that does not fit`)
   if ((plan.estimatedMin === 0) !== (items.length === 0)) add('estimate', `${plan.estimatedMin} min for ${items.length} items`)
   const budget = focus === 'athletic' ? input.minutes : Math.min(input.minutes, MAX_LIFTING_MIN)

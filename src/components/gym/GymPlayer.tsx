@@ -4,20 +4,22 @@ import { GYM_EXERCISE_BY_ID, jointsToRest, type GymExercise } from '../../data/g
 import { useStore } from '../../lib/store'
 import { pushToast } from '../../lib/toast'
 import { primeSignal, releaseSignal, signalTone } from '../../lib/audio'
-import { alternativesFor, canDoHere } from '../../lib/gym/availability'
+import { alternativesFor, canDoHere, needsUnavailableGear, visitLocation } from '../../lib/gym/availability'
+import { locationEquipmentLabel } from '../../data/gym/catalog'
 import { fitsGymFocus, focusFromName } from '../../lib/gym/focus'
 import { bodyweightCapacity } from '../../lib/gym/bodyweight'
-import { catchUpLine, catchUpMuscles, type OverdueMuscle } from '../../lib/gym/catchUp'
+import { catchUpLine } from '../../lib/gym/catchUp'
 import { partnerIndex, restAfterSet, restoreSetRest, useStraightSets } from '../../lib/gym/pairedSets'
 import { addRecommendations } from '../../lib/gym/picker'
 import { GymExerciseGuide } from './ExerciseGuide'
 import { ExercisePicker } from './ExercisePicker'
 import { ExerciseRating } from './ExerciseRating'
-import { goalEmphasisFor, restFor, setsForFactor, type Emphasis } from '../../lib/gym/builder'
-import { addedSetReps, conservative, dayOfItem, FINISHER_LABEL, prefillReps, previousSets, saveDraft, sessionFromDraft, type DraftItem, type GymDraft } from '../../lib/gym/draft'
-import { allowsUnloaded, countUnit, countWord, estimatedMaxGains, FIRST_ESTIMATE_NOTE, gymRecords, isFirstEstimate, isUnloadedSet, comparablePerformance, plyoGate, prescribedCount, repPlanFor, suggestLoad } from '../../lib/gym/progression'
-import type { GoalWeights, GymLocation, Rating } from '../../lib/gym/types'
-import { displayLoad, entryLoad, formatLoad, minKgFor, recordsZeroLoad, stepKgFor, takesAddedLoad, toKg, unitFor, unloadedLabel } from '../../lib/gym/units'
+import { VisitAdjustment } from './VisitAdjustment'
+import { addedSetReps, conservative, FINISHER_LABEL, prefillReps, saveDraft, sessionFromDraft, type DraftItem, type GymDraft } from '../../lib/gym/draft'
+import { draftItemFor, replacementItem } from '../../lib/gym/draftItem'
+import { allowsUnloaded, countUnit, countWord, estimatedMaxGains, FIRST_ESTIMATE_NOTE, gymRecords, isFirstEstimate, isUnloadedSet, plyoGate, prescribedCount } from '../../lib/gym/progression'
+import type { GymLocation, Rating } from '../../lib/gym/types'
+import { displayLoad, entryLoad, formatLoad, minKgFor, recordsZeroLoad, stepKgFor, takesAddedLoad, toKg, unloadedLabel } from '../../lib/gym/units'
 import { easierDragonFlag } from '../../lib/gym/bodyweightSteps'
 import { continueGymSession, doubtedLoad, maxCountFor, newGymSessionId } from '../../lib/gym/state'
 import { gymBadges, type GymBadge } from '../../lib/plan/weekly'
@@ -31,7 +33,7 @@ import { JointReportFields, JointReportNotice, type AttemptSymptom } from '../At
 const RPE_CHOICES = [6, 7, 8, 9, 10]
 
 /** The one sheet over the workout: an exercise's options, its guide, a swap, or an addition. */
-type SheetKind = 'menu' | 'guide' | 'swap' | 'add'
+type SheetKind = 'menu' | 'guide' | 'swap' | 'add' | 'adjust'
 
 function buzz(pattern: number | number[]) {
   try {
@@ -54,42 +56,7 @@ function mmss(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-/** A new exercise block, prefilled from history at this location. */
-export function draftItemFor(
-  exercise: GymExercise,
-  location: GymLocation,
-  sessions: Parameters<typeof suggestLoad>[0]['sessions'],
-  youth: boolean,
-  sets: number | undefined = undefined,
-  now = Date.now(),
-  day: { emphasis?: Emphasis; rpeShift?: number; factor?: number; goals?: GoalWeights; catchUp?: OverdueMuscle } = {},
-): DraftItem {
-  const base = repPlanFor(exercise, day.emphasis ?? goalEmphasisFor(day.goals, exercise), youth)
-  const shift = day.rpeShift ?? ((day.factor ?? 1) < 1 ? -1 : 0)
-  const targetRpe = Math.max(6, base.targetRpe + shift)
-  const plan = { ...base, targetRpe: day.catchUp ? Math.min(7, targetRpe) : targetRpe }
-  const suggestion = suggestLoad({ exerciseId: exercise.id, location, sessions, plan, youth, now })
-  const unit = unitFor(exercise, location)
-  const last = comparablePerformance(sessions, exercise.id, location.id, now)
-  const load = suggestion.kg !== undefined ? entryLoad(suggestion.kg, unit) : undefined
-  return {
-    exerciseId: exercise.id,
-    ...(day.catchUp ? { catchUp: day.catchUp } : {}),
-    plan,
-    suggestion,
-    restSec: restFor(exercise, plan),
-    unit,
-    ...(() => {
-      const previous = previousSets(sessions, exercise.id, location.id, unit, now)
-      return previous ? { previous } : {}
-    })(),
-    sets: Array.from({ length: sets ?? setsForFactor(day.factor ?? 1, false, exercise.dose?.sets) }, (_, i) => ({
-      ...(load !== undefined ? { load } : {}),
-      reps: prefillReps(plan, suggestion, last?.sets[i]?.reps),
-      done: false,
-    })),
-  }
-}
+export { draftItemFor }
 
 export function GymPlayer({
   draft: initial,
@@ -119,7 +86,9 @@ export function GymPlayer({
   const [reportOpen, setReportOpen] = useState(false)
   const [trialFor, setTrialFor] = useState<number | null>(null)
   const finishing = finishOpen || Boolean(draft.stopReport)
-  const split = focusFromName(draft.name)
+  const split = draft.routine?.focus ?? focusFromName(draft.name)
+  const blockedGear = draft.unavailableEquipment
+  const here = useMemo(() => visitLocation(location, blockedGear), [location, blockedGear])
   const playerRef = useRef<HTMLDivElement | null>(null)
   const restEndedRef = useRef((initial.rest?.until ?? Infinity) <= Date.now())
   const [unlocked, setUnlocked] = useState<GymBadge[] | null>(null)
@@ -307,15 +276,7 @@ export function GymPlayer({
       const done = old.sets.filter((s) => s.done)
       // The swap keeps what the day gave the movement it replaces: the rep-range kind, the set count
       // and the effort (a light day's easier target stays easier).
-      const carried = dayOfItem(old, youth)
-      const fresh = {
-        ...draftItemFor(ex, location, gym.sessions, youth, left, Date.now(), {
-          emphasis: carried.emphasis ?? goalEmphasisFor(draft.goals ?? gym.prefs?.goals, ex),
-          rpeShift: carried.rpeShift,
-          ...(old.catchUp && catchUpMuscles(ex).includes(old.catchUp.muscle) ? { catchUp: old.catchUp } : {}),
-        }),
-        swappedFrom: old.swappedFrom ?? old.exerciseId,
-      }
+      const fresh = replacementItem(old, ex, here, gym.sessions, youth, left, Date.now(), draft.goals ?? gym.prefs?.goals, capacity)
       // Sets already finished stay logged under the movement they were done on.
       const matching = d.items.find((it, j) => j !== i && !it.held && it.exerciseId === exerciseId)
       if (matching) {
@@ -343,47 +304,53 @@ export function GymPlayer({
    * switched off, and speed and power work not yet built up to. A pick may still need kit this place does not list.
    */
   const allowedToday = useCallback((e: GymExercise) =>
-    !jointsToRest(e.id).some((j) => draft.avoidJoints?.includes(j)) && !e.primary.some((m) => draft.musclesOff?.includes(m)) &&
+    !needsUnavailableGear(e, location, blockedGear) && !jointsToRest(e.id).some((j) => draft.avoidJoints?.includes(j)) && !e.primary.some((m) => draft.musclesOff?.includes(m)) &&
     plyoGate(e, gym.sessions, youth, Date.now()).allowed,
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [avoidKey, offKey, gym.sessions, youth])
+  [avoidKey, offKey, gym.sessions, youth, location, blockedGear])
   /** ...and what the app offers on its own can also be done here. */
-  const fitsToday = useCallback((e: GymExercise) => canDoHere(e.id, location) && allowedToday(e), [location, allowedToday])
+  const fitsToday = useCallback((e: GymExercise) => canDoHere(e.id, here) && allowedToday(e), [here, allowedToday])
   /** What a search found that today keeps out, counted by reason. */
   const keptOutNote = useCallback((hidden: readonly GymExercise[]) => {
     const rested = (e: GymExercise) => jointsToRest(e.id).filter((j) => draft.avoidJoints?.includes(j))
     const byJoint = hidden.filter((e) => rested(e).length > 0)
     const byMuscle = hidden.filter((e) => !rested(e).length && e.primary.some((m) => draft.musclesOff?.includes(m)))
-    const byGate = hidden.length - byJoint.length - byMuscle.length
+    const byKit = hidden.filter((e) => !rested(e).length && !e.primary.some((m) => draft.musclesOff?.includes(m)) && needsUnavailableGear(e, location, blockedGear))
+    const byGate = hidden.length - byJoint.length - byMuscle.length - byKit.length
     const joints = [...new Set(byJoint.flatMap(rested))].map((j) => j.replace('-', ' '))
     const parts = [
       ...(byJoint.length ? [`${byJoint.length} that ${byJoint.length === 1 ? 'loads' : 'load'} your ${joinWords(joints)}`] : []),
       ...(byMuscle.length ? [`${byMuscle.length} that ${byMuscle.length === 1 ? 'works' : 'work'} a muscle you switched off`] : []),
+      ...(byKit.length ? [`${byKit.length} using equipment unavailable this visit`] : []),
       ...(byGate > 0 ? [`${byGate} speed and power ${byGate === 1 ? 'movement' : 'movements'} you have not built up to yet`] : []),
     ]
     return parts.length ? `Kept out today: ${joinWords(parts)}.` : undefined
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [avoidKey, offKey])
+  }, [avoidKey, offKey, location, blockedGear])
   const inSessionKey = draft.items.filter((it) => !it.held).map((it) => it.exerciseId).join(' ')
   const inSession = useMemo(() => (inSessionKey ? inSessionKey.split(' ') : []), [inSessionKey])
   const swapId = sh?.kind === 'swap' && sh.item !== undefined ? draft.items[sh.item]?.exerciseId : undefined
   const swapDay = split && swapId && fitsGymFocus(split, GYM_EXERCISE_BY_ID[swapId]) ? split : undefined
   const swapExclude = useMemo(() => (swapId ? [swapId] : []), [swapId])
   const adding = sh?.kind === 'add'
-  const capacity = useMemo(() => swapId || adding ? bodyweightCapacity(state, Date.now()) : undefined, [swapId, adding, state])
+  const adjusting = sheet?.kind === 'adjust'
+  const capacity = useMemo(() => swapId || adding || adjusting ? bodyweightCapacity(state, Date.now()) : undefined, [swapId, adding, adjusting, state])
   const recommendedSwaps = useMemo(() => swapId
-    ? alternativesFor(swapId, location, gym.ratings, inSession, {
+    ? alternativesFor(swapId, here, gym.ratings, inSession, {
       youth, capacity, sessions: gym.sessions, now: Date.now(),
     }).filter((e) => fitsToday(e) && (!swapDay || fitsGymFocus(swapDay, e)))
     : [],
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [swapId, location, gym.ratings, inSession, gym.sessions, youth, capacity, fitsToday, swapDay])
+  [swapId, here, gym.ratings, inSession, gym.sessions, youth, capacity, fitsToday, swapDay])
   const physique = (draft.goals ?? gym.prefs?.goals)?.physique
   const musclePriorities = gym.prefs?.musclesPriority
   const recommendedAdds = useMemo(() => adding
-    ? addRecommendations({ location, ratings: gym.ratings, day: split, inSession, sessions: gym.sessions, capacity, youth,
+    ? addRecommendations({ location: here, ratings: gym.ratings, day: split, inSession, sessions: gym.sessions, capacity, youth,
       priority: musclePriorities, physique, volumeFactor: draft.volumeFactor, allowed: fitsToday, now: Date.now() })
-    : [], [adding, location, gym.ratings, split, inSession, gym.sessions, capacity, youth, musclePriorities, physique, draft.volumeFactor, fitsToday])
+    : [], [adding, here, gym.ratings, split, inSession, gym.sessions, capacity, youth, musclePriorities, physique, draft.volumeFactor, fitsToday])
+  const visitOptions = useMemo(() => ({ location, sessions: gym.sessions, ratings: gym.ratings, youth, capacity, focus: split,
+    anchors: draft.routine?.anchors, priorities: musclePriorities, goals: gym.prefs?.goals }),
+    [location, gym.sessions, gym.ratings, youth, capacity, split, draft.routine, musclePriorities, gym.prefs?.goals])
 
   const availableTrial = (item: DraftItem) => {
     const suggestion = item.suggestion
@@ -431,7 +398,7 @@ export function GymPlayer({
       const ex = GYM_EXERCISE_BY_ID[exerciseId]
       const factor = d.volumeFactor ?? 1
       d.items.push(
-        draftItemFor(ex, location, gym.sessions, youth, undefined, Date.now(), { factor, goals: d.goals ?? gym.prefs?.goals }),
+        draftItemFor(ex, here, gym.sessions, youth, undefined, Date.now(), { factor, goals: d.goals ?? gym.prefs?.goals, capacity }),
       )
       return d
     })
@@ -475,6 +442,7 @@ export function GymPlayer({
   }
 
   const blocker = finishBlocker({ needLoad: !!needLoad, doubt: !!doubt })
+  const revisedRemainder = Boolean(draft.edited && previous?.remaining && !draft.stopReport && !stale)
   const save = (separate = false) => {
     if (closedRef.current || !canEdit()) return
     // A question still waiting on an answer holds a set that is not saved: it is answered or closed first.
@@ -487,6 +455,9 @@ export function GymPlayer({
     if (!segment.exercises.length) {
       if (draft.stopReport && draft.resumeFrom !== undefined && !stale) {
         dispatch({ type: 'GYM', expectedEpoch: draft.epoch, op: { op: 'endPartial', id: draft.id, resumeFrom: draft.resumeFrom } })
+      } else if (revisedRemainder) {
+        dispatch({ type: 'GYM', expectedEpoch: draft.epoch, op: { op: 'saveSession', session: segment, resumeFrom: draft.resumeFrom, revisedRemainder: true } })
+        pushToast('Updated your saved workout.', 'success')
       }
       closedRef.current = true
       saveDraft(null)
@@ -538,7 +509,7 @@ export function GymPlayer({
   const rating = (id: string): Rating | undefined => gym.ratings[id]
   const sheetItem = sh?.item !== undefined ? draft.items[sh.item] : undefined
   const sheetExercise = sheetItem ? GYM_EXERCISE_BY_ID[sheetItem.exerciseId] : undefined
-  const sheetLabel = sh?.kind === 'add' ? 'Add an exercise' : !sheetExercise ? 'Exercise options'
+  const sheetLabel = sh?.kind === 'adjust' ? 'Adjust remaining workout' : sh?.kind === 'add' ? 'Add an exercise' : !sheetExercise ? 'Exercise options'
     : sh?.kind === 'swap' ? `Swap ${sheetExercise.name}` : sh?.kind === 'guide' ? `How to do ${sheetExercise.name}` : `Options for ${sheetExercise.name}`
   /** Leave a movement out of today. Sets already logged on it are kept: they happened. */
   const removeItem = (i: number) => {
@@ -592,6 +563,10 @@ export function GymPlayer({
 
       <main className="flex-1 overflow-y-auto px-4 pb-40 pt-3">
         <div className="mx-auto max-w-xl space-y-4">
+          {!draft.stopReport && !stale && (draft.items.length > 0 || !!blockedGear?.length) && <div>
+            <Button variant="secondary" onClick={() => openSheet({ kind: 'adjust' })}>Adjust remaining workout</Button>
+            {!!blockedGear?.length && <p className="mt-1 text-caption text-ink2">Unavailable this visit · {blockedGear.map(locationEquipmentLabel).join(', ')}</p>}
+          </div>}
           {draft.resumeFrom !== undefined && <p className="rounded-control bg-raised p-3 text-footnote text-ink2" role="status">
             {stale ? 'Another tab changed the original workout. You can save the sets you do here separately.' :
               `${earlierSets} ${earlierSets === 1 ? 'set was' : 'sets were'} already saved. Continue with the remaining sets below.`}
@@ -949,6 +924,13 @@ export function GymPlayer({
 
       <Sheet open={!!sheet} onClose={() => setSheet(null)} label={sheetLabel}>
         <div>
+          {adjusting && <VisitAdjustment draft={draft} options={visitOptions} onClose={() => setSheet(null)} onApply={(next) => {
+            if (!canEdit() || stale || draft.stopReport) return
+            setDraft(next)
+            setTrialFor(null)
+            setSheet(null)
+            pushToast('Updated the remaining workout.', 'info')
+          }} />}
           {sh?.kind === 'menu' && sheetItem && sheetExercise ? (
             <MenuSheet
               exercise={sheetExercise}
@@ -972,7 +954,7 @@ export function GymPlayer({
                 title={`Swap ${sheetExercise.name}`}
                 intro="Recommended first: the same movement, then the same muscles. Search to use anything else."
                 pickLabel="Swap to this"
-                location={location}
+                location={here}
                 ratings={gym.ratings}
                 day={swapDay}
                 exclude={swapExclude}
@@ -997,7 +979,7 @@ export function GymPlayer({
                 ? 'Recommendations fill the movement gaps in this workout using your equipment and recent training.'
                 : 'Quick log: choose an exercise, log its sets, then add the next one. These sets count like any planned workout for your next loads and your weekly volume.'}
               pickLabel="Add to today"
-              location={location}
+              location={here}
               ratings={gym.ratings}
               {...(split ? { day: split } : {})}
               exclude={inSession}
@@ -1100,7 +1082,8 @@ export function GymPlayer({
         </label>
         <div className="mt-4 grid gap-2">
           <Button size="lg" full onClick={() => save(stale)}>
-            {doneSets ? stale ? 'Save new sets as a separate workout' : 'Save session' : 'Close — nothing to save'}
+            {doneSets ? stale ? 'Save new sets as a separate workout' : 'Save session'
+              : revisedRemainder ? 'Save updated workout' : 'Close — nothing to save'}
           </Button>
           {!draft.stopReport && <Button variant="secondary" full onClick={() => setFinishing(false)}>
             Keep training

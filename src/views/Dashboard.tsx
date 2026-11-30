@@ -551,7 +551,7 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
           <div className="mt-4 rounded-inner border border-line bg-raised p-3">
             <p className="text-footnote text-ink2">
               <span className="font-semibold text-ink">Today: the lifts are next</span> — your skill session is saved. Continue with your lifts
-              {remainingGym ? ` (${FOCUS_LABEL[remainingGym.focus].toLowerCase()}, ${remainingGym.minutes} min)` : ''}.
+              {remainingGym ? ` (${remainingGym.routine?.name ?? FOCUS_LABEL[remainingGym.focus].toLowerCase()}, ${remainingGym.minutes} min)` : ''}.
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <Button onClick={() => remainingGym && startGym ? startGym(remainingGym) : go('train')}>{remainingGym ? 'Go to the lifts' : 'Open the Gym side'}</Button>
@@ -564,7 +564,7 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
         {mode === 'gym' && dayPlan.gym && !finished && !liftsNext ? (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-inner border border-line bg-raised p-3">
             <span className="text-footnote text-ink2">
-              <span className="font-semibold text-ink">Today the coach recommends the gym</span> — {FOCUS_LABEL[dayPlan.gym.focus].toLowerCase()},{' '}
+              <span className="font-semibold text-ink">Today the coach recommends the gym</span> — {dayPlan.gym.routine?.name ?? FOCUS_LABEL[dayPlan.gym.focus].toLowerCase()},{' '}
               {dayPlan.minutes} min
               {dayPlan.skill?.opener ? `. ${openerLine(dayPlan.skill).replace(/\.$/, '')}` : ''}.
               {gymPlaceLine(gymWhere) ? ` ${gymPlaceLine(gymWhere)}${gymPlaceLine(gymWhere)!.endsWith('.') ? '' : '.'}` : ''}

@@ -2,7 +2,7 @@ import type { AppState } from '../../types'
 import { EXERCISE_BY_ID } from '../../data/exercises'
 import { STEP_BY_ID } from '../../data/progressions'
 import { addDays, dayKey, weekStart } from '../time'
-import { unassistedSteps, type UnassistedLift, type UnassistedWork } from './bodyweightSteps'
+import { unassistedDose, unassistedSteps, type UnassistedLift, type UnassistedWork } from './bodyweightSteps'
 import { unfinishedLiftSets } from './progression'
 import { conservative } from './draft'
 import { cleanOrUnrated, comparableSupportSet } from '../progression'
@@ -170,6 +170,17 @@ export function bodyweightCapacity(state: AppState, now: number): BodyweightCapa
 /** Whether a movement has a starting gate here: a rep count the athlete's own evidence must show first. */
 export function hasBodyweightGate(id: string): boolean {
   return gates.has(id) || id in specificPrep
+}
+
+/** A first strict rep or demonstrated working dose applies when this lift is swapped into a workout too. */
+export function strictPracticeDose(id: string, capacity: BodyweightCapacity | undefined, sets: number, range: [number, number]) {
+  const reported = capacity?.reportedPullups
+  if (reported && ['pull-up', 'chin-up', 'neutral-pull-up'].includes(id)) {
+    return { sets: Math.min(sets, reported < 3 ? 1 : 3), reps: Math.max(1, Math.min(range[1], Math.floor(reported * 2 / 3))) }
+  }
+  const work = id === 'push-up' || id === 'pull-up' ? capacity?.unassistedWork?.[id] : undefined
+  if (work) return unassistedDose(work, sets, range[0])
+  if (id === 'pull-up' && capacity?.tryPullup) return { sets: 1, reps: 1 }
 }
 
 export function readyForBodyweight(id: string, capacity?: BodyweightCapacity): boolean {
