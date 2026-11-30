@@ -9,6 +9,8 @@ import { SPORT_KINDS, sportStart } from '../plan/sport'
 import { stableJson } from '../stableJson'
 import { isBackoffFor, LEG_VARIATIONS, preparesFor } from './bodyweightSteps'
 import { recordsZeroLoad } from './units'
+import { correctGymSet, mergeSetCorrections, readSetFieldTimes } from './setCorrections'
+import type { GymSetCorrection } from './types'
 import { FOCUS_LABEL, type GymFocus } from './focus'
 import { readRoutine, routineLibrary } from './routines'
 import { canPairExercises, partnerIndex } from './pairedSets'
@@ -370,6 +372,7 @@ function sanitizeSet(raw: unknown, exerciseId?: string, lose: Lose = noLoss, whe
   }
   const rpe = typeof r.rpe === 'number' && r.rpe >= 1 && r.rpe <= 10 ? Math.round(r.rpe * 2) / 2 : undefined
   const original = r.originalTarget && typeof r.originalTarget === 'object' ? r.originalTarget as Record<string, unknown> : undefined
+  const fieldTimes = readSetFieldTimes(r.fieldTimes)
   if (r.rpe !== undefined && rpe === undefined) lose(`${where}: effort ${JSON.stringify(r.rpe)} unreadable, left blank`)
   return {
     reps,
@@ -381,7 +384,8 @@ function sanitizeSet(raw: unknown, exerciseId?: string, lose: Lose = noLoss, whe
       ? { originalTarget: { rpe: original.rpe, ...(validTargetCount(original.count, exerciseId) ? { count: original.count } : {}) } } : {}),
     ...(isUnit(r.unit) ? { unit: r.unit } : {}),
     ...(r.warmup === true ? { warmup: true } : {}),
-    ...(isTime(r.editedAt) ? { editedAt: r.editedAt } : {}),
+    ...(fieldTimes ? { fieldTimes, editedAt: Math.max(isTime(r.editedAt) ? r.editedAt : 0, ...Object.values(fieldTimes)) }
+      : isTime(r.editedAt) ? { editedAt: r.editedAt } : {}),
   }
 }
 
@@ -695,8 +699,12 @@ export function continueGymSession(previous: GymSession, segment: GymSession): G
 
 /** Across tabs, retain the latest continuation and the latest correction to each performed set. */
 export function mergeSession(a: GymSession, b: GymSession): GymSession {
-  const extended = a.endedAt !== b.endedAt && (a.remaining || b.remaining)
-  const [older, newer] = (extended ? b.endedAt > a.endedAt : sessionStamp(b) > sessionStamp(a)) ? [a, b] : [b, a]
+  // A set correction cannot revive an old prescription. Later continuations advance endedAt;
+  // closing the remainder keeps endedAt and removes remaining, including in older backups.
+  const extended = a.endedAt !== b.endedAt
+  const closedAtSameEnd = !extended && Boolean(a.remaining) !== Boolean(b.remaining)
+  const useB = extended ? b.endedAt > a.endedAt : closedAtSameEnd ? !b.remaining : sessionStamp(b) > sessionStamp(a)
+  const [older, newer] = useB ? [a, b] : [b, a]
   const shaped =
     older.exercises.length === newer.exercises.length &&
     older.exercises.every((e, i) => e.exerciseId === newer.exercises[i].exerciseId && e.sets.length === newer.exercises[i].sets.length)
@@ -715,11 +723,9 @@ export function mergeSession(a: GymSession, b: GymSession): GymSession {
     ...e,
     sets: e.sets.map((set, j) => {
       const other = shaped ? older.exercises[i].sets[j] : edits.get(`${e.exerciseId}:${set.at}`)?.shift()
-      if (other && (other.editedAt ?? 0) > (set.editedAt ?? 0)) {
-        changed = true
-        return other
-      }
-      return set
+      const merged = other && other.at === set.at ? mergeSetCorrections(set, other) : set
+      if (merged !== set) changed = true
+      return merged
     }),
   }))
   const updatedAt = Math.max(sessionStamp(a), sessionStamp(b))
@@ -904,8 +910,8 @@ export type GymOp =
   | { op: 'saveSession'; session: GymSession; resumeFrom?: number; revisedRemainder?: true }
   | { op: 'endPartial'; id: string; resumeFrom: number }
   | { op: 'deleteSession'; id: string }
-  /** Fix one logged set. `kg: null` makes it a bodyweight set. Records re-derive by replay. */
-  | { op: 'correctSet'; sessionId: string; exerciseIndex: number; setIndex: number; kg?: number | null; reps?: number }
+  /** Fix only the fields supplied. A null load or effort clears the recorded value. */
+  | ({ op: 'correctSet'; sessionId: string; exerciseIndex: number; setIndex: number } & GymSetCorrection)
   | { op: 'saveLocation'; location: GymLocation }
   | { op: 'deleteLocation'; id: string }
   | { op: 'setActiveLocation'; id: string }
@@ -956,8 +962,8 @@ export function reduceGym(gym: GymState | undefined, action: GymOp, now = Date.n
       let next = action.session
       const previous = gym.sessions.find((s) => s.id === next.id)
       if (action.resumeFrom !== undefined) {
-        if (previous?.completion !== 'partial' || previous.endedAt !== action.resumeFrom ||
-            (!next.exercises.length && !(action.revisedRemainder && previous.remaining && next.endedAt > previous.endedAt))) return gym
+        if (previous?.completion !== 'partial' || !previous.remaining || previous.endedAt !== action.resumeFrom ||
+            (!next.exercises.length && !(action.revisedRemainder && next.endedAt > previous.endedAt))) return gym
         next = continueGymSession(previous, next)
       } else if (previous) return gym
       const session = { ...next, updatedAt: now }
@@ -975,20 +981,17 @@ export function reduceGym(gym: GymState | undefined, action: GymOp, now = Date.n
       const log = session?.exercises[action.exerciseIndex]
       const set = log?.sets[action.setIndex]
       if (!session || !log || !set) return gym
-      const fixed: GymSet = { ...set, editedAt: now }
-      if (action.kg === null) delete fixed.kg
-      else if (action.kg !== undefined) {
-        if (!(action.kg >= 0 && action.kg < 1000) || (action.kg === 0 && !recordsZeroLoad(GYM_EXERCISE_BY_ID[log.exerciseId]))) return gym
-        fixed.kg = action.kg
-      }
-      if (action.reps !== undefined) {
-        if (!(Number.isInteger(action.reps) && action.reps >= 0 && action.reps <= maxCountFor(log.exerciseId))) return gym
-        fixed.reps = action.reps
-      }
+      if (action.kg != null && (!Number.isFinite(action.kg) || action.kg < 0 || action.kg >= 1000 ||
+        (action.kg === 0 && !recordsZeroLoad(GYM_EXERCISE_BY_ID[log.exerciseId])))) return gym
+      if (action.reps !== undefined && (!Number.isInteger(action.reps) || action.reps < 0 || action.reps > maxCountFor(log.exerciseId))) return gym
+      if (action.rpe != null && (!Number.isInteger(action.rpe * 2) || action.rpe < 1 || action.rpe > 10)) return gym
+      if (action.warmup !== undefined && typeof action.warmup !== 'boolean') return gym
+      const fixed = correctGymSet(set, action, now)
+      if (fixed === set) return gym
       const exercises = session.exercises.map((e, i) =>
         i === action.exerciseIndex ? { ...e, sets: e.sets.map((x, j) => (j === action.setIndex ? fixed : x)) } : e,
       )
-      return { ...gym, sessions: gym.sessions.map((s) => (s.id === session.id ? { ...session, exercises, updatedAt: now } : s)) }
+      return { ...gym, sessions: gym.sessions.map((s) => (s.id === session.id ? { ...session, exercises, updatedAt: Math.max(sessionStamp(s), fixed.editedAt!) } : s)) }
     }
     case 'saveLocation': {
       const before = gym.locations.find((l) => l.id === action.location.id) as StampedLocation | undefined

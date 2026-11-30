@@ -19,6 +19,19 @@ export interface ChangeEntry {
 export const CHANGELOG: ChangeEntry[] = [
   {
     date: '2026-11-29',
+    title: 'Correct a lift from its chart and coach each side of a skill',
+    area: 'training',
+    notes: [
+      'In Progress → Lift history, tap a session date to correct the weight, reps, effort or warm-up status of that lift. The chart and next target use your correction. A weight change in another tab can arrive while you’re editing the reps.',
+      'For one-sided skill work, your flag and one-leg front lever can start on different sides. The coach uses each movement’s own practice. Path shows what each side has earned.',
+      'On a short Upper or Full-body visit, the gym coach looks for room to keep a row and a vertical pull. When both cannot fit, it uses your recent work and tells you which direction is missing.',
+      'Progress and Learn now pick up pins and deletions from another tab. If a recording is removed during review, the exercise guide and the logged set stay available.',
+      'Your first usable filmed hold stays pinned when a later set gets a camera reading. In a two-clip replay, adjusting the start keeps the end of the marked hold in place.',
+      'Ending an unfinished gym visit now stays in effect when another tab corrects one of its earlier sets.',
+    ],
+  },
+  {
+    date: '2026-11-29',
     title: 'Pick up your gym workout and see how each lift is going',
     area: 'training',
     notes: [

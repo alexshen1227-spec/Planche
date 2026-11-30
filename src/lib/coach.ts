@@ -44,6 +44,8 @@ import {
 import {
   barMet,
   capacityReading,
+  comparableSupportSet,
+  cleanOrUnrated,
   humanRating,
   isBarAttempt,
   isQualifyingSet,
@@ -1288,17 +1290,16 @@ export function buildPlan(state: AppState, now = Date.now(), freshCheckIn?: Chec
   // ——— Left/right balance on unilateral work ———
   if (sig.sideGap) {
     const g = sig.sideGap
+    const hold = EXERCISE_BY_ID_COACH[g.exerciseId].name.toLowerCase()
     if (!limiter) {
       limiter = {
         label: `${g.weakSide[0].toUpperCase()}${g.weakSide.slice(1)}-side strength`,
-        evidence: `${Math.round(g.gapPct * 100)}% gap between sides on recent unilateral work.`,
-        prescription: `Lead with the ${g.weakSide} side and cap both sides at the weaker side's dose.`,
+        evidence: `Recent ${hold} holds were shorter on the ${g.weakSide} side.`,
+        prescription: `Start the ${hold} on the ${g.weakSide} and use the same target for both sides.`,
       }
     }
     decisions.push({
-      text: `Your ${g.weakSide} side is trailing on unilateral work (${Math.round(g.weakMean)}s vs ${Math.round(
-        g.strongMean,
-      )}s, ~${Math.round(g.gapPct * 100)}% behind). Lead every set with the ${g.weakSide} side while it catches up — never let the strong side set the dose.`,
+      text: `On the ${hold}, your recent ${g.weakSide} holds were shorter (${Math.round(g.weakMean)}s vs ${Math.round(g.strongMean)}s). Start on the ${g.weakSide} and aim for the same controlled time on both sides.`,
       kind: 'info',
     })
   }
@@ -2441,18 +2442,21 @@ export function debriefSession(
   // one exercise's main-section sides. Pooled, a flag tuck's 5s and 8s sat
   // beside 30s cooldown stretches and a side plank, and the gap reported was
   // between things nobody compared.
-  const sides = new Map<string, { left: number[]; right: number[] }>()
+  const sides = new Map<string, { exerciseId: string; left: number[]; right: number[] }>()
   for (const x of session.sets) {
     if (x.section !== 'main' || x.kind !== 'hold' || !(x.value > 0)) continue
-    if (x.side !== 'left' && x.side !== 'right') continue
-    const pair = sides.get(x.exerciseId) ?? { left: [], right: [] }
-    pair[x.side].push(x.value)
-    sides.set(x.exerciseId, pair)
+    if (!x.side || !comparableSupportSet(x, Infinity) || !cleanOrUnrated(x)) continue
+    const setup = `${x.exerciseId}:${x.surface ?? ''}:${x.target ?? ''}`
+    const pair = sides.get(setup) ?? { exerciseId: x.exerciseId, left: [], right: [] }
+    pair[x.side].push(capacityReading(x))
+    sides.set(setup, pair)
   }
   let widest: { exerciseId: string; lm: number; rm: number; gap: number } | null = null
-  for (const [exerciseId, pair] of sides) {
-    const lm = median(pair.left)
-    const rm = median(pair.right)
+  for (const pair of sides.values()) {
+    const { exerciseId } = pair
+    const matched = Math.min(pair.left.length, pair.right.length)
+    const lm = median(pair.left.slice(0, matched))
+    const rm = median(pair.right.slice(0, matched))
     if (lm === null || rm === null || Math.max(lm, rm) <= 0) continue
     const gap = Math.abs(lm - rm) / Math.max(lm, rm)
     if (gap >= 0.15 && (widest === null || gap > widest.gap)) widest = { exerciseId, lm, rm, gap }
@@ -2463,7 +2467,7 @@ export function debriefSession(
     out.push({
       text: `Your ${weak} side trailed on the ${name} today (${Math.round(Math.min(widest.lm, widest.rm))}s vs ${Math.round(
         Math.max(widest.lm, widest.rm),
-      )}s). Lead with it next time so the strong side never sets the pace.`,
+      )}s). Use the same controlled target on both sides.`,
       kind: 'info',
     })
   }

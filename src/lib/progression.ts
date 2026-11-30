@@ -648,9 +648,8 @@ export function practiceHoldCredit(set: SetLog, exerciseId: string): number {
   return set.value
 }
 
-/** Like a verified best, a two-sided practice mark needs both sides. Keep
- * the limiting set's date and session so the athlete can find the attempt. */
-export function bestHoldPractice(state: Pick<AppState, 'sessions'>, stepId: StepId) {
+/** Clean-rated practice can be shown on each side before a paired best exists. */
+export function holdPracticeMarks(state: Pick<AppState, 'sessions'>, stepId: StepId) {
   const id = STEP_BY_ID[stepId].keyExerciseId
   const sided = EXERCISE_BY_ID[id]?.perSide
   const best: Partial<Record<'left' | 'right' | 'both', { value: number; at: number; sessionId: string }>> = {}
@@ -666,9 +665,13 @@ export function bestHoldPractice(state: Pick<AppState, 'sessions'>, stepId: Step
       }
     }
   }
-  if (!sided) return best.both
-  if (!best.left || !best.right) return undefined
-  return best.left.value < best.right.value ? best.left : best.right
+  return best
+}
+
+/** A two-sided practice mark uses the limiting set and the session where the athlete did it. */
+export function bestHoldPractice(state: Pick<AppState, 'sessions'>, stepId: StepId) {
+  const best = holdPracticeMarks(state, stepId)
+  return best.both ?? (best.left && best.right ? (best.left.value < best.right.value ? best.left : best.right) : undefined)
 }
 
 /** Sessions closer together than this are the same day's practice, wherever the clock is. */

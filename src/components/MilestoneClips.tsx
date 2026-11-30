@@ -24,7 +24,7 @@ export function MilestoneClips({ stepId }: { stepId: StepId }) {
       window.removeEventListener(CLIP_LIBRARY_CHANGED, load)
     }
   }, [state.sessions])
-  const shown = useMemo(() => milestoneClips({ sessions: state.sessions }, new Set(stored.map((c) => c.key)))
+  const shown = useMemo(() => milestoneClips({ sessions: state.sessions }, new Map(stored.map((c) => [c.key, c])))
     .filter((clip) => clip.stepId === stepId), [state.sessions, stored, stepId])
   if (!shown.length) return null
   return (

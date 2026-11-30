@@ -52,11 +52,11 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
     for (const session of state.sessions) {
       for (const set of session.sets) {
         const key = set.clipKey ?? set.form?.clipKey
-        if (key) byClip.set(key, { session, set })
+        if (key && set.exerciseId === exerciseId) byClip.set(key, { session, set })
       }
     }
     return byClip
-  }, [state.sessions])
+  }, [state.sessions, exerciseId])
 
   const analyse = async (key: string) => {
     setBusy(key)
@@ -79,7 +79,8 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
     const now = getState()
     const latest = now
       .sessions.find((s) => s.id === owner.session.id)
-      ?.sets.find((set) => set.at === owner.set.at)
+      ?.sets.find((set) => set.at === owner.set.at && set.exerciseId === owner.set.exerciseId &&
+        (set.clipKey ?? set.form?.clipKey) === (owner.set.clipKey ?? owner.set.form?.clipKey))
     if (!latest) {
       pushToast('That set is no longer in your history, so nothing was saved.', 'danger')
       return
@@ -105,7 +106,11 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
     let revision = 0
     const load = () => {
       const query = ++revision
-      void listClips(exerciseId).then((rows) => { if (query === revision) setClips(rows) })
+      void listClips(exerciseId).then((rows) => {
+        if (query !== revision) return
+        setClips(rows)
+        setReviewing((key) => rows.some((row) => row.key === key) ? key : null)
+      })
     }
     setClips(null)
     load()
@@ -150,7 +155,7 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
           <div key={c.key} className="rounded-xl border border-line bg-surface p-2">
             <ClipPlayer
               clipKey={c.key}
-              label={`${fmtDate(c.at)} ${repMovement ? amount(c, owner) : fmtHold(c.seconds)} ${repMovement ? 'replay' : 'form check'}`}
+              label={`${fmtDate(owner?.set.at ?? c.at)} ${amount(c, owner)} ${repMovement ? 'replay' : 'form check'}`}
               overlay={analysis[c.key]?.track}
               overlayIssues={analysis[c.key]?.issues}
             />
@@ -187,7 +192,7 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
             ) : null}
             <div className="mt-1.5 flex items-center justify-between gap-2 px-0.5">
               <span className="text-[12.5px] text-ink2 tnum">
-                {fmtDate(c.at)} · {repMovement ? amount(c, owner) : fmtHold(c.seconds)}
+                {fmtDate(owner?.set.at ?? c.at)} · {amount(c, owner)}
               </span>
               <span className="flex items-center gap-1">
                 {owner || repMovement ? null : (

@@ -23,8 +23,10 @@ import { partnerIndex, restoreSetRest } from './pairedSets'
  * 7: an equipped split can include a small, labelled catch-up for a muscle with a real gap in the log.
  * 8: named routines keep their eligible anchor lifts, and a stalled fixed-dose lift can return after a variation.
  * 9: an introductory Upper workout uses available pressing and pulling directions before repeating a press.
+ * 10: short starter Upper and Full workouts fit a second pulling direction when possible and use logged work
+ * and the week's rear-delt needs to choose a row or vertical pull when only one fits.
  */
-export const GYM_PLAN_REVISION = 9
+export const GYM_PLAN_REVISION = 10
 
 export function untouchedGymPlan(draft: GymDraft): boolean {
   return !!(draft.routine?.focus ?? focusFromName(draft.name)) && !draft.edited && draft.resumeFrom === undefined && !draft.stopReport &&

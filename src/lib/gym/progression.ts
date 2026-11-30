@@ -349,6 +349,8 @@ function shortAtHighEffort(sets: GymSet[], floor: number, targetRpe: number): bo
 }
 
 export interface LoadSuggestion {
+  /** The comparable visit behind the current prescription, when one exists. */
+  basedOnSessionId?: string
   /** kg, rounded to a load this location can make; absent when the app will not guess. */
   kg?: number
   /** Reps to aim for. */
@@ -418,7 +420,7 @@ export function suggestLoad(input: {
   const { exerciseId, location, sessions, plan, youth = false, now = Infinity } = input
   const ex = GYM_EXERCISE_BY_ID[exerciseId]
   const [lo, hi] = plan.range
-  const base = { reps: plan.range, targetRpe: plan.targetRpe }
+  const base: Pick<LoadSuggestion, 'reps' | 'targetRpe' | 'basedOnSessionId'> = { reps: plan.range, targetRpe: plan.targetRpe }
   if (!ex) return { ...base, kind: 'first-time', why: 'Not a movement this app knows.' }
   // A set of a loaded movement with no weight logged says nothing about the load.
   const addedLoad = takesAddedLoad(ex, location)
@@ -426,6 +428,7 @@ export function suggestLoad(input: {
     (!recordsZeroLoad(ex) || set.kg !== undefined) && (ex.load !== 'bodyweight' || !ex.stepFrom || addedLoad || !set.kg)
   const previous = comparablePerformance(sessions, exerciseId, location?.id, now, keep, true)
   const last = previous && (!Number.isFinite(now) || previous.session.startedAt >= now - LOAD_HISTORY_WINDOW) ? previous : null
+  if (last) base.basedOnSessionId = last.session.id
   const step = stepKgFor(ex, location)
   const top = maxKgFor(ex, location)
   const min = minKgFor(ex, location)

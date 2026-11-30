@@ -66,6 +66,21 @@ describe('milestone clips', () => {
     const sessions = [session([tuck(8, 5, 'only', true)])]
     expect(milestoneClips({ sessions })).toEqual([{ stepId: 'tuck', kind: 'first', clipKey: 'only', value: 8, at: NOW - 5 * DAY }])
   })
+
+  it('keeps a hand-reviewed or frame-timed first recording when a later camera reading arrives', () => {
+    const first = tuck(3, 2, 'first', false)
+    const later = tuck(8, 1, 'later', true)
+    const stored = [first, later].map((set) => ({ key: set.clipKey!, at: set.at, exerciseId: set.exerciseId, seconds: set.value, bytes: 20 }))
+    const marked: SetLog = { ...first, timing: { method: 'video', videoStartSec: 1, videoEndSec: 4 } }
+    for (const baseline of [marked, { ...first, form: { rating: 'slipped' as const, confirmed: true } }]) {
+      const sessions = [session([baseline]), session([later])]
+      const chosen = progressClips({ sessions }, stored)
+      expect(chosen.find((c) => c.key === 'first')?.reason).toBe('first hold')
+      expect(chosen.find((c) => c.key === 'later')?.reason).toBe('best verified hold')
+      const manuallyUnpinned = stored.map((c) => c.key === 'first' ? { ...c, pinned: false, pinSource: 'manual' as const } : c)
+      expect(progressClips({ sessions }, manuallyUnpinned).find((c) => c.key === 'first')?.reason).toBeUndefined()
+    }
+  })
 })
 
 describe('keeping milestone clips pinned', () => {
@@ -114,6 +129,16 @@ describe('the local progress library', () => {
       expect(library.find((c) => c.reason === 'first hold')).toMatchObject({ key: 'exists', skill })
       expect(library.find((c) => c.key === 'unpin')?.reason).toBeUndefined()
     }
+  })
+  it('shows one recording on its actual movement when an imported set reuses its clip key', () => {
+    const filmed = tuck(5, 4, 'same-file', false)
+    const unrelated = { ...tuck(12, 2, 'same-file', true), exerciseId: 'wall-handstand' }
+    const sessions = [session([filmed]), session([unrelated])]
+    const stored = meta(filmed)
+    expect(milestoneClips({ sessions }, new Map([[stored.key, stored]]))).toEqual([
+      { stepId: 'tuck', kind: 'first', clipKey: stored.key, value: 5, at: filmed.at },
+    ])
+    expect(progressClips({ sessions }, [stored])[0]).toMatchObject({ set: filmed, reason: 'first hold' })
   })
   it('keeps first, reviewed best, latest and no more than three intervening references per skill', () => {
     const sets = Array.from({ length: 28 }, (_, i): SetLog => ({

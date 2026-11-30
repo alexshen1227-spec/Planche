@@ -151,7 +151,7 @@ function SyncedPair({ clips, labels }: { clips: Pair; labels: [string, string] }
         onChange={(e) => { stop(); setMessage(''); seek(Number(e.currentTarget.value)) }} />
     </label>
     {usable && from > 0 && <p className="text-caption text-ink3">Both recordings cover the hold from {from.toFixed(1)}s onward.</p>}
-    {ready && !usable && <p className="text-footnote text-ink2" role="status">These recordings have no overlapping time. Choose another clip.</p>}
+    {ready && !usable && <p className="text-footnote text-ink2" role="status">These recordings have no overlapping time. Adjust the start points or choose another clip.</p>}
     {message && <p className="text-footnote text-ink2" role="status">{message}</p>}
     {ready && <details className="mt-1 text-footnote text-ink2" onToggle={(event) => { if (event.currentTarget.open) stop() }}>
       <summary className="min-h-11 cursor-pointer py-3 font-semibold text-accent-text">Adjust start points</summary>

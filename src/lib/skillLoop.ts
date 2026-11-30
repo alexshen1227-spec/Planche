@@ -114,7 +114,8 @@ export function sessionFromWorkout(
     const exercise = EXERCISE_BY_ID[block.exerciseId]
     for (let s = 0; s < block.sets; s++) {
       clock += 60_000
-      const side = exercise?.perSide ? (s % 2 === 0 ? ('left' as const) : ('right' as const)) : undefined
+      const first = block.firstSide ?? 'left'
+      const side = exercise?.perSide ? (s % 2 === 0 ? first : first === 'left' ? 'right' : 'left') : undefined
       const light = block.light ? { light: true } : {}
       if (block.target.kind === 'reps') {
         // A rung of a rep ladder is filmed and checked on the replay, which is

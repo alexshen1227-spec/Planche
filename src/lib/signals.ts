@@ -11,6 +11,8 @@ import type { ActivityKind } from './gym/types'
 import { isHardSport, sportBetween, type SportEvent } from './plan/sport'
 import {
   capacityReading,
+  cleanOrUnrated,
+  comparableSupportSet,
   endedForNonCapacityReason,
   humanRating,
   isBarAttempt,
@@ -271,6 +273,62 @@ export interface SideGap {
   strongMean: number
   /** 0–1 fraction the weak side trails the strong one by. */
   gapPct: number
+}
+
+/** A later visit can finish the other side. Only a matched exercise, surface and target
+ * can compare sides, and one longer hold cannot decide which side is stronger. */
+export function unilateralPractice(sessions: readonly Session[], now: number) {
+  type Side = NonNullable<SetLog['side']>
+  type Pair = { left: SetLog[]; right: SetLog[] }
+  const readings = new Map<string, { at: number; sides: Set<Side>; pairs: { left: SetLog; right: SetLog }[] }>()
+  const since = addDays(now, -28)
+  for (const session of sessions) {
+    if (session.workoutName === 'Quick Log' || session.startedAt > now || session.endedAt < since) continue
+    const visits = new Map<string, { at: number; sides: Set<Side>; setups: Map<string, Pair> }>()
+    for (const set of session.sets) {
+      if (!set.side || set.kind !== 'hold' || !EXERCISE_BY_ID[set.exerciseId]?.perSide || set.at < since ||
+          !comparableSupportSet(set, now) || !cleanOrUnrated(set) || (set.value <= 0 && set.endReason !== 'effort' && set.endReason !== 'technique' && set.endReason !== 'balance')) continue
+      const visit = visits.get(set.exerciseId) ?? { at: 0, sides: new Set<Side>(), setups: new Map<string, Pair>() }
+      visit.at = Math.max(visit.at, set.at)
+      visit.sides.add(set.side)
+      const key = `${set.section}:${set.surface ?? ''}:${set.target}`
+      const pair = visit.setups.get(key) ?? { left: [], right: [] }
+      pair[set.side].push(set)
+      visit.setups.set(key, pair)
+      visits.set(set.exerciseId, visit)
+    }
+    for (const [exerciseId, visit] of visits) {
+      const history = readings.get(exerciseId) ?? { at: 0, sides: new Set<Side>(), pairs: [] }
+      if (visit.at > history.at) {
+        history.at = visit.at
+        history.sides = visit.sides
+      }
+      for (const pair of visit.setups.values()) {
+        const count = Math.min(pair.left.length, pair.right.length)
+        for (let i = 0; i < count; i++) history.pairs.push({ left: pair.left[i], right: pair.right[i] })
+      }
+      readings.set(exerciseId, history)
+    }
+  }
+  const guidance = new Map<string, { firstSide: Side; reason: 'unpaired' | 'gap'; gap?: SideGap }>()
+  for (const [exerciseId, history] of readings) {
+    const pairs = history.pairs.sort((a, b) => Math.max(b.left.at, b.right.at) - Math.max(a.left.at, a.right.at)).slice(0, 3)
+    const left = median(pairs.map((pair) => capacityReading(pair.left)))
+    const right = median(pairs.map((pair) => capacityReading(pair.right)))
+    let gap: SideGap | undefined
+    if (pairs.length >= 2 && left !== null && right !== null && Math.max(left, right) > 0) {
+      const weakMean = Math.min(left, right), strongMean = Math.max(left, right)
+      const gapPct = (strongMean - weakMean) / strongMean
+      const weakSide = left < right ? 'left' : 'right'
+      const strongSide = weakSide === 'left' ? 'right' : 'left'
+      const consistent = pairs.filter((pair) => capacityReading(pair[weakSide]) < capacityReading(pair[strongSide])).length >= 2
+      if (consistent && gapPct >= 0.15) gap = { exerciseId, weakSide, weakMean, strongMean, gapPct }
+    }
+    if (history.sides.size === 1) {
+      guidance.set(exerciseId, { firstSide: history.sides.has('left') ? 'right' : 'left', reason: 'unpaired' })
+    } else if (gap) guidance.set(exerciseId, { firstSide: gap.weakSide, reason: 'gap', gap })
+  }
+  return guidance
 }
 
 /** One joint report, from wherever it was made. */
@@ -605,31 +663,7 @@ export function readSignals(state: AppState, now = Date.now(), freshCheckIn?: Ch
     chronicDailyStrain !== null && chronicDailyStrain > 5 ? acute / (chronicDailyStrain * 2.5) : null
 
   // ——— Left/right balance on unilateral work ———
-  const sidedHolds = sessions
-    .slice(-10)
-    .flatMap((s) => s.sets.filter((x) => x.side && x.kind === 'hold' && x.value > 0))
-  const byExercise = new Map<string, SetLog[]>()
-  for (const x of sidedHolds) {
-    const list = byExercise.get(x.exerciseId) ?? []
-    list.push(x)
-    byExercise.set(x.exerciseId, list)
-  }
-  let sideGap: SideGap | null = null
-  const mostSided = [...byExercise.entries()].sort((a, b) => b[1].length - a[1].length)[0]
-  if (mostSided) {
-    const [exerciseId, sets] = mostSided
-    const leftVals = sets.filter((x) => x.side === 'left').map((x) => x.value)
-    const rightVals = sets.filter((x) => x.side === 'right').map((x) => x.value)
-    const l = median(leftVals)
-    const r = median(rightVals)
-    if (l !== null && r !== null && leftVals.length >= 2 && rightVals.length >= 2 && Math.max(l, r) > 0) {
-      const weakSide = l < r ? 'left' : 'right'
-      const weakMean = Math.min(l, r)
-      const strongMean = Math.max(l, r)
-      const gapPct = (strongMean - weakMean) / strongMean
-      if (gapPct >= 0.15) sideGap = { exerciseId, weakSide, weakMean, strongMean, gapPct }
-    }
-  }
+  const sideGap = EXERCISE_BY_ID[keyId]?.perSide ? unilateralPractice(sessions, now).get(keyId)?.gap ?? null : null
 
   // ——— Key-hold training performance, measured robustly ———
   // This is deliberately broader than progression credit. Unlocks remain

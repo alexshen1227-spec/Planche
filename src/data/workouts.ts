@@ -22,7 +22,7 @@ import { skillSession, skillWarmup } from './skillSession'
 import { mixedSession } from './mixedSession'
 import { bridgeStatus, capacityOn } from '../lib/bridge'
 import { buildPlan, cappedBase, cappedTarget, STRATEGY_BY_ID, type CoachPlan, type PlanContext, type WarmupLevel } from '../lib/coach'
-import { median } from '../lib/signals'
+import { median, unilateralPractice } from '../lib/signals'
 import { capacityReading, cleanOrUnrated, comparableSupportSet, unfinishedSkillExercise } from '../lib/progression'
 import { strictPracticeBlock, recentPushups, skillPullupBlocks, type PushupEvidence } from '../lib/skillBodyweight'
 import { firstPikeProgress, pikePreparationCue, pikeWorkingBlock } from '../lib/pikeProgression'
@@ -2491,7 +2491,14 @@ export function finalizeFromPlan(
   }
   const all = [...(workout.adjustments ?? []), ...adjustments]
   // A template is not any one skill's session; everything else is the lead's.
-  const recorded = workout.kind === 'template' ? workout : recordFor(workout, lead)
+  let recorded = workout.kind === 'template' ? workout : recordFor(workout, lead)
+  if (recorded.blocks.some((block) => EXERCISE_BY_ID[block.exerciseId]?.perSide)) {
+    const sides = unilateralPractice(whole.sessions, now)
+    if (sides.size) recorded = { ...recorded, blocks: recorded.blocks.map((block) => {
+      const practice = sides.get(block.exerciseId)
+      return practice && !block.firstSide ? { ...block, firstSide: practice.firstSide } : block
+    }) }
+  }
   // The line-up handed back describes the session handed back. It was once
   // whatever had been planned before the rails ran: Home listed three skills
   // for "today's session" above a Start button that built the pain-safe one.

@@ -4,8 +4,8 @@ import { allowsUnloaded, countUnit, countWord } from '../../lib/gym/progression'
 import { doubtedLoad, maxCountFor } from '../../lib/gym/state'
 import { conservative } from '../../lib/gym/draft'
 import { effortLabel, exerciseTitle, nextTimeLines } from '../../lib/gym/sessionLines'
-import type { GymSession, GymSet } from '../../lib/gym/types'
-import { entryLoad, formatLoad, recordsZeroLoad, toKg } from '../../lib/gym/units'
+import type { GymSession, GymSet, GymSetCorrection } from '../../lib/gym/types'
+import { entryLoad, formatLoad, recordsZeroLoad, toKg, unitFor } from '../../lib/gym/units'
 import { useStore } from '../../lib/store'
 import { pushToast } from '../../lib/toast'
 import { Button } from '../ds'
@@ -19,13 +19,13 @@ function when(at: number): string {
  * Delete behind a confirmation. Records, estimated maxes and the next suggested
  * loads are derived from the sessions, so both change them at once.
  */
-export function SessionDetail({ session, onClose }: { session: GymSession; onClose: () => void }) {
+export function SessionDetail({ session, onClose, exerciseId }: { session: GymSession; onClose: () => void; exerciseId?: string }) {
   const { state, dispatch } = useStore()
   const gym = state.gym
   const [confirming, setConfirming] = useState(false)
   const [editing, setEditing] = useState<{ ei: number; si: number } | null>(null)
   const place = gym?.locations.find((l) => l.id === session.locationId)
-  const unit = place?.unit ?? 'kg'
+  const remaining = session.remaining?.items.filter((item) => !exerciseId || item.exerciseId === exerciseId)
   // Next time for each lift, from the rule the builder uses on the history as it stands now.
   const next = nextTimeLines(session, gym?.sessions ?? [], place, conservative(state.profile), Date.now(), { state })
   const nextOf = (id: string) => next.find((n) => n.exerciseId === id)
@@ -43,14 +43,16 @@ export function SessionDetail({ session, onClose }: { session: GymSession; onClo
         ) : null}
       </div>
       {session.exercises.map((log, ei) => {
+        if (exerciseId && log.exerciseId !== exerciseId) return null
         const ex = GYM_EXERCISE_BY_ID[log.exerciseId]
+        const unit = ex ? unitFor(ex, place) : place?.unit ?? 'kg'
         return (
           <section key={`${log.exerciseId}-${ei}`}>
             <h3 className="text-body font-semibold">{exerciseTitle(log.exerciseId)}</h3>
             {log.note ? <p className="text-footnote text-ink2">Note: {log.note}</p> : null}
             <ul className="mt-1 divide-y divide-line">
               {log.sets.map((set, si) => (
-                <li key={si} className="py-1">
+                <li key={`${set.at}-${si}`} className="py-1">
                   {editing && editing.ei === ei && editing.si === si ? (
                     <SetEditor
                       session={session}
@@ -58,12 +60,12 @@ export function SessionDetail({ session, onClose }: { session: GymSession; onClo
                       set={set}
                       unit={set.unit ?? unit}
                       onDone={() => setEditing(null)}
-                      onSave={(kg, reps) => {
+                      onSave={(changes) => {
                         dispatch({
                           type: 'GYM',
-                          op: { op: 'correctSet', sessionId: session.id, exerciseIndex: ei, setIndex: si, kg, reps },
+                          op: { op: 'correctSet', sessionId: session.id, exerciseIndex: ei, setIndex: si, ...changes },
                         })
-                        pushToast('Set corrected — records are recalculated.', 'success')
+                        pushToast('Set corrected.', 'success')
                         setEditing(null)
                       }}
                     />
@@ -71,7 +73,9 @@ export function SessionDetail({ session, onClose }: { session: GymSession; onClo
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-footnote tnum text-ink2">
                         {set.warmup ? 'Warm-up · ' : ''}
-                        {countUnit(ex, set) !== 'reps' ? `${countWord(ex, set.reps, set)}${set.kg || ex?.stepFrom === 'sled' ? ` · ${formatLoad(set.kg, set.unit ?? unit, ex)}` : ''}` : `${set.reps} ${ex?.pattern === 'carry' ? 'reps ' : ''}× ${formatLoad(set.kg, set.unit ?? unit, ex)}`}
+                        {countWord(ex, set.reps, set)}
+                        {set.kg !== undefined || recordsZeroLoad(ex) || !allowsUnloaded(ex)
+                          ? ` · ${!allowsUnloaded(ex) && !set.kg ? 'Load unrecorded' : formatLoad(set.kg, set.unit ?? unit, ex)}${ex?.assisted && set.kg ? ' assistance' : ''}` : ''}
                         {effortLabel(set.rpe) ? ` · ${effortLabel(set.rpe)}` : ''}
                       </span>
                       <button
@@ -99,15 +103,15 @@ export function SessionDetail({ session, onClose }: { session: GymSession; onClo
           </section>
         )
       })}
-      {session.remaining?.items.length ? (
+      {remaining?.length ? (
         <section>
           <h3 className="text-body font-semibold">Unfinished sets</h3>
           <ul className="mt-1 text-footnote text-ink2">
-            {session.remaining.items.map((item, i) => <li key={i}>{exerciseTitle(item.exerciseId)} · {item.sets.length} {item.sets.length === 1 ? 'set' : 'sets'} left</li>)}
+            {remaining.map((item, i) => <li key={i}>{exerciseTitle(item.exerciseId)} · {item.sets.length} {item.sets.length === 1 ? 'set' : 'sets'} left</li>)}
           </ul>
         </section>
       ) : null}
-      {confirming ? (
+      {!exerciseId && (confirming ? (
         <div className="rounded-card border border-line-strong bg-raised p-4" role="alertdialog" aria-label="Confirm delete">
           <p className="text-body font-semibold">
             Delete “{session.name}” from {when(session.startedAt)}?
@@ -136,7 +140,7 @@ export function SessionDetail({ session, onClose }: { session: GymSession; onClo
         <Button variant="secondary" full onClick={() => setConfirming(true)}>
           Delete session
         </Button>
-      )}
+      ))}
     </div>
   )
 }
@@ -153,22 +157,38 @@ function SetEditor({
   exerciseId: string
   set: GymSet
   unit: 'kg' | 'lb'
-  onSave: (kg: number | null, reps: number) => void
+  onSave: (changes: GymSetCorrection) => void
   onDone: () => void
 }) {
   const { state } = useStore()
-  const [load, setLoad] = useState(set.kg !== undefined ? String(entryLoad(set.kg, unit)) : '')
-  const [reps, setReps] = useState(String(set.reps))
+  const [loadEdit, setLoad] = useState<string>()
+  const [countEdit, setReps] = useState<string>()
+  const [effortEdit, setEffort] = useState<string>()
+  const [warmupEdit, setWarmup] = useState<boolean>()
   const [doubt, setDoubt] = useState<{ bestKg: number; probablyKg?: number; typedKg: number } | null>(null)
   const field = 'min-h-11 w-24 rounded-control border border-line-strong bg-surface px-3 text-body tnum'
 
-  const submit = (kg: number | null) => onSave(kg, Math.round(Number(reps)))
-  const valid = reps !== '' && Number(reps) >= 0 && Number(reps) <= maxCountFor(exerciseId)
-  const typed = load.trim() === '' ? null : toKg(Number(load), unit)
+  // An untouched field follows incoming corrections while the editor stays open.
+  const recordedLoad = set.kg === undefined ? '' : String(entryLoad(set.kg, unit))
+  const load = loadEdit ?? recordedLoad
+  const reps = countEdit ?? String(set.reps)
+  const effort = effortEdit ?? String(set.rpe ?? '')
+  const warmup = warmupEdit ?? Boolean(set.warmup)
+  const count = Number(reps), rpe = effort.trim() === '' ? null : Number(effort.replace(',', '.'))
+  const valid = /^\d+$/.test(reps.trim()) && count <= maxCountFor(exerciseId)
+  const validEffort = rpe === null || (Number.isInteger(rpe * 2) && rpe >= 1 && rpe <= 10)
+  const entered = load.trim().replace(',', '.')
+  const typed = entered === '' ? null : /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(entered) ? toKg(Number(entered), unit) : NaN
+  const loadChanged = loadEdit !== undefined && (entered === '' || recordedLoad === '' ? entered !== recordedLoad : Number(entered) !== Number(recordedLoad))
   const exercise = GYM_EXERCISE_BY_ID[exerciseId]
   // A loaded lift cannot be corrected to no weight: that would read as a 0 kg set.
-  const needsWeight = typed === null && !allowsUnloaded(exercise)
-  const loadOk = !needsWeight && (typed === null || (Number.isFinite(typed) && (typed > 0 || (typed === 0 && recordsZeroLoad(exercise))) && typed < 1000))
+  const loadOk = !loadChanged || (typed === null ? allowsUnloaded(exercise)
+    : Number.isFinite(typed) && (typed > 0 || (typed === 0 && recordsZeroLoad(exercise))) && typed < 1000)
+  const changes: GymSetCorrection = {}
+  if (loadChanged) changes.kg = typed
+  if (count !== set.reps) changes.reps = count
+  if (rpe !== (set.rpe ?? null)) changes.rpe = rpe
+  if (warmup !== Boolean(set.warmup)) changes.warmup = warmup
 
   if (doubt) {
     const shown = (kg: number) => formatLoad(kg, unit)
@@ -179,8 +199,8 @@ function SetEditor({
           your best of {shown(doubt.bestKg)} on this lift.
         </p>
         <div className="flex flex-wrap gap-2">
-          {doubt.probablyKg !== undefined ? <Button onClick={() => submit(doubt.probablyKg!)}>Use {shown(doubt.probablyKg)}</Button> : null}
-          <Button variant="secondary" onClick={() => submit(doubt.typedKg)}>
+          {doubt.probablyKg !== undefined ? <Button onClick={() => onSave({ ...changes, kg: doubt.probablyKg })}>Use {shown(doubt.probablyKg)}</Button> : null}
+          <Button variant="secondary" onClick={() => onSave({ ...changes, kg: doubt.typedKg })}>
             Keep {shown(doubt.typedKg)}
           </Button>
           <Button variant="ghost" onClick={() => setDoubt(null)}>
@@ -195,19 +215,28 @@ function SetEditor({
     <div className="flex flex-wrap items-end gap-2 py-1">
       <label className="text-caption text-ink3">
         {exercise?.assisted ? 'Assistance' : 'Load'} ({unit})
-        <input className={`${field} mt-0.5 block`} inputMode="decimal" value={load} onChange={(e) => setLoad(e.target.value)} placeholder={recordsZeroLoad(exercise) ? 'Unknown' : allowsUnloaded(exercise) ? 'Bodyweight' : 'Weight'} />
+        <input className={`${field} mt-0.5 block`} inputMode="decimal" value={load} aria-invalid={!loadOk} onChange={(e) => setLoad(e.target.value)} placeholder={recordsZeroLoad(exercise) ? 'Unknown' : allowsUnloaded(exercise) ? 'Bodyweight' : 'Weight'} />
       </label>
       <label className="text-caption text-ink3">
         <span className="capitalize">{countUnit(exercise, set)}</span>{countUnit(exercise, set) === 'trips' ? ` of ${exercise!.distanceM} m` : ''}
-        <input className={`${field} mt-0.5 block`} inputMode="numeric" value={reps} onChange={(e) => setReps(e.target.value)} />
+        <input className={`${field} mt-0.5 block`} inputMode="numeric" value={reps} aria-invalid={!valid} onChange={(e) => setReps(e.target.value)} />
       </label>
+      <label className="text-caption text-ink3">Effort (RPE)
+        <input className={`${field} mt-0.5 block`} inputMode="decimal" value={effort} placeholder="Unrecorded" aria-invalid={!validEffort} onChange={(e) => setEffort(e.target.value)} />
+      </label>
+      <label className="flex min-h-11 items-center gap-2 text-footnote text-ink2">
+        <input type="checkbox" checked={warmup} onChange={(e) => setWarmup(e.target.checked)} />Warm-up set
+      </label>
+      {!valid && <p className="w-full text-caption text-danger-text">Enter a whole count from 0 to {maxCountFor(exerciseId)}.</p>}
+      {!validEffort && <p className="w-full text-caption text-danger-text">Enter an effort from 1 to 10 in whole or half steps, or leave it blank.</p>}
+      {!loadOk && <p className="w-full text-caption text-danger-text">{recordsZeroLoad(exercise) ? 'Enter a load of zero or more, or leave the setting blank.' : 'Enter a valid weight for this lift.'}</p>}
       <Button
-        disabled={!valid || !loadOk}
+        disabled={!valid || !loadOk || !validEffort || !Object.keys(changes).length}
         onClick={() => {
-          if (typed === null || exercise?.assisted) return submit(typed)
+          if (!loadChanged || typed === null || exercise?.assisted) return onSave(changes)
           const d = doubtedLoad(state.gym?.sessions ?? [], exerciseId, typed, session.id, session.locationId, session)
           if (d) setDoubt({ ...d, typedKg: typed })
-          else submit(typed)
+          else onSave(changes)
         }}
       >
         Save

@@ -159,7 +159,8 @@ export function nextTimeLines(
     const usual = ex ? repPlanFor(ex, 'muscle', youth) : { range: [8, 12] as [number, number], targetRpe: 7 }
     const plan = { ...usual, range: ex?.dose ? usual.range : log.repRange ?? usual.range, targetRpe: log.targetRpe ?? usual.targetRpe }
     const suggestion = suggestLoad({ exerciseId: log.exerciseId, location, sessions: all, plan, youth, now })
-    return { log, exerciseId: log.exerciseId, sets: log.sets.filter((s) => !s.warmup && s.reps > 0).length, plan, suggestion }
+    return { log, exerciseId: log.exerciseId, sets: log.sets.filter((s) => !s.warmup && s.reps > 0).length, plan, suggestion,
+      superseded: all.some((s) => s.id === suggestion.basedOnSessionId && s.startedAt > session.startedAt) }
   })
   if (context?.state.gym && location && items.some((it) => it.sets >= 2 && (preparesFor(it.exerciseId) || LEG_VARIATIONS[it.exerciseId]))) {
     // A finish screen is about the next visit. A harder variation cannot be earned and tested on the same day.
@@ -168,12 +169,11 @@ export function nextTimeLines(
     applyBodyweightTrials(items, { location, sessions: all, capacity: bodyweightCapacity({ ...context.state, gym }, nextVisit),
       ratings: gym.ratings, musclesOff: gym.prefs?.musclesOff, avoidJoints: context.avoidJoints, volumeFactor: context.volumeFactor }, nextVisit)
   }
-  return items.map(({ log, plan, suggestion: s }) => {
+  return items.map(({ log, plan, suggestion: s, superseded }) => {
     const ex = GYM_EXERCISE_BY_ID[log.exerciseId]
     const maxNote = noMaxReason(log)
     const base = { exerciseId: log.exerciseId, name: exerciseTitle(log.exerciseId), ...(maxNote ? { maxNote } : {}) }
     if (!ex) return { ...base, text: 'No suggestion: this movement is no longer in the catalogue.', why: 'Its sets are kept as logged.' }
-    const later = sessions.some((s) => s.id !== session.id && s.startedAt > session.startedAt && s.exercises.some((e) => e.exerciseId === log.exerciseId))
     const unit = unitFor(ex, location)
     const [lo, hi] = s.reps
     const word = countUnit(ex) === 'seconds' ? ' s' : ''
@@ -194,6 +194,6 @@ export function nextTimeLines(
           : s.kind === 'bodyweight' || s.kg === 0
             ? `Next time: ${ex.assisted ? 'no help' : unloadedLabel(ex).toLowerCase()} × ${s.targetReps !== undefined ? `${s.targetReps} reps` : `${lo}–${hi}${word}`}`
             : `Next time: no load suggested yet`
-    return { ...base, text, why: s.why, ...(later ? { superseded: true } : {}) }
+    return { ...base, text, why: s.why, ...(superseded ? { superseded: true } : {}) }
   })
 }

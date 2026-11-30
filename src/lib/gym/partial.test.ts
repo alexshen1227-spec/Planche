@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { adaptOpenDraft, resumePartial, sessionFromDraft, type GymDraft } from './draft'
-import { defaultGym, mergeSession, reduceGym, sanitizeGymReport } from './state'
+import { defaultGym, mergeGym, mergeSession, reduceGym, sanitizeGymReport } from './state'
 import { canPairExercises, restAfterSet, useStraightSets } from './pairedSets'
 import { buildGymSession } from './builder'
 
@@ -138,6 +138,30 @@ it('keeps a sore elbow off the remaining presses while preserving the squat alre
   const open = adaptOpenDraft(home, ['elbows'], true)
   expect(open.items.map((i) => i.exerciseId)).toEqual(['bodyweight-squat'])
   expect(open.items[0].sets[0]).toEqual(home.items[0].sets[0])
+})
+
+it('keeps an ended remainder closed when another tab later corrects, retries or continues the old visit', () => {
+  const first = sessionFromDraft(draft, start + 1000)
+  const saved = reduceGym(defaultGym(['floor']), { op: 'saveSession', session: first }, first.endedAt)!
+  const closed = reduceGym(saved, { op: 'endPartial', id: first.id, resumeFrom: first.endedAt }, start + 2000)!
+  const staleEdit = reduceGym(saved, { op: 'correctSet', sessionId: first.id, exerciseIndex: 0, setIndex: 0, reps: 7 }, start + 8000)!
+  const segment = { ...first, endedAt: start + 5000, completion: 'full' as const, remaining: undefined,
+    exercises: [{ exerciseId: 'db-lateral-raise', sets: [{ at: start + 4000, reps: 10, kg: 5 }] }] }
+  const append = { op: 'saveSession' as const, session: segment, resumeFrom: first.endedAt }
+  for (const [a, b] of [[closed, staleEdit], [staleEdit, closed]]) {
+    const merged = mergeGym(a, b)!
+    expect(merged.sessions[0].remaining).toBeUndefined()
+    expect(merged.sessions[0].exercises[0].sets[0].reps).toBe(7)
+    expect(reduceGym(merged, append, start + 9000)).toBe(merged)
+  }
+  const finished = reduceGym(saved, append, start + 5000)!
+  const correctedClosed = reduceGym(closed, { op: 'correctSet', sessionId: first.id, exerciseIndex: 0, setIndex: 0, kg: 10 }, start + 9000)!
+  for (const [a, b] of [[finished, correctedClosed], [correctedClosed, finished]]) {
+    const merged = mergeGym(a, b)!
+    expect(merged.sessions[0].completion).toBe('full')
+    expect(merged.sessions[0].exercises.map((e) => e.exerciseId)).toContain('db-lateral-raise')
+    expect(merged.sessions[0].exercises[0].sets[0].kg).toBe(10)
+  }
 })
 
 it('keeps unfinished prescription outside volume, carries a late correction, and rejects duplicate or deleted continuations', () => {

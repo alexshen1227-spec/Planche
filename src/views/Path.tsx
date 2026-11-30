@@ -12,13 +12,14 @@ import { pikePreparationCue } from '../lib/pikeProgression'
 import { goalChoices } from '../lib/placement'
 import { atPlanPlace, GOAL_HERE_TEXT, goalStanding } from '../lib/plan/screens'
 import { AddSkill } from '../components/AddSkill'
-import { barMet, bestHoldPractice, daysAtBar, qualifyingProgress } from '../lib/progression'
+import { barMet, daysAtBar, holdPracticeMarks, qualifyingProgress } from '../lib/progression'
 import { maximalHoldBlockedReason } from '../data/workouts'
 import { usePlanClock } from '../lib/plan/usePlanClock'
 import { useTodayChoice } from '../lib/plan/todayChoice'
 import { useToday } from '../lib/useToday'
 import { buildPlan } from '../lib/coach'
 import { fmtHold, fmtDate } from '../lib/time'
+import { unilateralPractice } from '../lib/signals'
 import { pushToast } from '../lib/toast'
 import { Icon } from '../components/Icon'
 import { Figure } from '../components/Figure'
@@ -128,6 +129,7 @@ export function Path({ startWorkout }: { startWorkout: (request: WorkoutRequest)
   const [pickedSkill, setPickedSkill] = useState<SkillId | null>(null)
   const viewSkill: SkillId = pickedSkill && skills.includes(pickedSkill) ? pickedSkill : skills[0]
   const state = useMemo(() => skillView(whole, viewSkill), [whole, viewSkill])
+  const sidePractice = useMemo(() => unilateralPractice(whole.sessions, Date.now()), [whole.sessions])
   const skillDef = SKILLS[viewSkill]
   const STEPS = stepsOf(viewSkill)
   const notTraining = SKILL_LIST.filter((def) => !skills.includes(def.id))
@@ -287,12 +289,15 @@ export function Path({ startWorkout }: { startWorkout: (request: WorkoutRequest)
         {STEPS.map((step, index) => {
           const unlocked = state.unlocked.includes(step.id)
           const isCurrent = state.stepId === step.id
-          const best = qualifyingProgress(state, step.id).value
-          const practice = isCurrent ? bestHoldPractice(state, step.id) : undefined
+          const verified = qualifyingProgress(state, step.id)
+          const best = verified.value
+          const practice = isCurrent ? holdPracticeMarks(state, step.id) : undefined
           const done = unlocked && step.order < currentOrder && best >= step.unlockSec
           const available = unlocked && step.order < currentOrder && !done
           const pct = Math.min(1, best / step.unlockSec)
           const keyEx = EXERCISE_BY_ID[step.keyExerciseId]
+          const showSides = isCurrent && keyEx.perSide && Boolean(verified.left || verified.right || practice?.left || practice?.right)
+          const sidePlan = showSides ? sidePractice.get(keyEx.id) : undefined
           const first = index === 0
           const last = index === STEPS.length - 1
           return (
@@ -362,8 +367,8 @@ export function Path({ startWorkout }: { startWorkout: (request: WorkoutRequest)
                   </div>
                   <div className="mt-0.5 line-clamp-2 text-footnote leading-snug text-ink2">{step.tagline}</div>
                   <div className="mt-2 space-y-1.5">
-                    {practice && practice.value > best ? <p className="text-caption font-semibold text-ink2">
-                      {fmtHold(practice.value)} in clean-rated practice{practice.value >= step.unlockSec ? ' · hold target reached' : ''}{keyEx.perSide ? ' · both sides' : ''}
+                    {practice?.both && practice.both.value > best ? <p className="text-caption font-semibold text-ink2">
+                      {fmtHold(practice.both.value)} in clean-rated practice{practice.both.value >= step.unlockSec ? ' · hold target reached' : ''}
                     </p> : null}
                     <div className="h-1.5 w-full max-w-[220px] overflow-hidden rounded-full bg-line">
                       <div
@@ -372,8 +377,8 @@ export function Path({ startWorkout }: { startWorkout: (request: WorkoutRequest)
                       />
                     </div>
                     <div className="flex flex-wrap gap-x-1.5 text-caption leading-snug text-ink3 tnum">
-                      {best ? fmtHold(best) : '0s'} / {step.unlockSec}s verified
-                      {keyEx.perSide ? <span>· both sides</span> : null}
+                      {showSides ? <span>Verified goal · {step.unlockSec}s on each side</span> :
+                        <>{best ? fmtHold(best) : '0s'} / {step.unlockSec}s verified{keyEx.perSide ? <span> · both sides</span> : null}</>}
                       {step.repeatDays && step.repeatDays > 1 ? (
                         // A balance is owned when it can be shown again, not once.
                         <span>
@@ -382,6 +387,17 @@ export function Path({ startWorkout }: { startWorkout: (request: WorkoutRequest)
                       ) : null}
                       <span className="hidden sm:inline">· {keyEx.name.toLowerCase()}</span>
                     </div>
+                    {showSides && <div className="space-y-1 text-caption text-ink2 tnum">
+                      {(['left', 'right'] as const).map((side) => {
+                        const result = verified[side] ?? 0
+                        const mark = practice?.[side]?.value ?? 0
+                        return <div key={side}>{side === 'left' ? 'Left' : 'Right'} · {result ? `${fmtHold(result)} verified` : mark ? `${fmtHold(mark)} in clean-rated practice` : 'awaiting a checked hold'}
+                          {result > 0 && mark > result ? ` · ${fmtHold(mark)} in clean-rated practice` : ''}</div>
+                      })}
+                      {sidePlan && <p className="text-ink3">{sidePlan.reason === 'unpaired'
+                        ? `Next practice starts on the ${sidePlan.firstSide} after the one-sided visit.`
+                        : `Start on the ${sidePlan.firstSide} next time and use the same target on both sides.`}</p>}
+                    </div>}
                     {(() => {
                       const line = stopLine(stopById.get(step.id), STEPS[step.order + 1] && stopById.get(STEPS[step.order + 1].id))
                       return line ? (

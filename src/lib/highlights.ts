@@ -22,12 +22,12 @@ export interface MilestoneClip {
   at: number
 }
 
-export function milestoneClips(state: Pick<AppState, 'sessions'>, available?: ReadonlySet<string>): MilestoneClip[] {
+export function milestoneClips(state: Pick<AppState, 'sessions'>, available?: ReadonlyMap<string, Pick<ClipMeta, 'exerciseId'>>): MilestoneClip[] {
   const out: MilestoneClip[] = []
   const recorded = new Map<string, SetLog[]>()
   for (const session of state.sessions) for (const set of session.sets) {
     const key = set.clipKey ?? set.form?.clipKey
-    if (!key || (available && !available.has(key)) || set.kind !== 'hold' || set.section !== 'main' || !(set.value > 0)) continue
+    if (!key || (available && available.get(key)?.exerciseId !== set.exerciseId) || set.kind !== 'hold' || set.section !== 'main' || !(set.value > 0)) continue
     const group = recorded.get(set.exerciseId) ?? []
     group.push(set.clipKey ? set : { ...set, clipKey: key })
     recorded.set(set.exerciseId, group)
@@ -36,9 +36,10 @@ export function milestoneClips(state: Pick<AppState, 'sessions'>, available?: Re
     const filmed = recorded.get(step.keyExerciseId)
     if (!filmed?.length) continue
     filmed.sort((a, b) => a.at - b.at)
-    // The first clip the camera could read: one it refused (front-on, or a
-    // recording with almost no footage) may have nothing to watch.
-    const first = filmed.find((set) => set.form?.auto && !set.form.auto.malformed) ?? filmed[0]
+    // A review or frame marks establish usable footage even when the athlete
+    // skipped camera analysis. A later camera reading cannot displace it.
+    const first = filmed.find((set) => set.form?.confirmed || set.timing?.method === 'video' ||
+      (set.form?.auto && !set.form.auto.malformed)) ?? filmed[0]
     out.push({ stepId: step.id, kind: 'first', clipKey: first.clipKey!, value: first.value, at: first.at })
     let best: { set: SetLog; credit: number } | null = null
     for (const set of filmed) {
@@ -61,25 +62,25 @@ export interface ProgressClip extends ClipMeta {
 
 /** Only the device library says which saved recordings still exist. An imported log alone has no footage. */
 export function progressClips(state: Pick<AppState, 'sessions'>, stored: ClipMeta[], decided: readonly string[] = []): ProgressClip[] {
+  const footage = new Map(stored.map((clip) => [clip.key, clip]))
   const owners = new Map<string, { set: SetLog; skill?: SkillId; eligible: boolean }>()
   for (const session of state.sessions) for (const set of session.sets) {
     const key = set.clipKey ?? set.form?.clipKey
-    if (key) owners.set(key, {
+    if (key && footage.get(key)?.exerciseId === set.exerciseId) owners.set(key, {
       set, skill: skillOfExercise(set.exerciseId) ?? STEP_BY_ID[session.stepId]?.skill,
       eligible: session.workoutName !== 'Quick Log' && set.section !== 'warmup' && set.section !== 'cooldown' && !set.repaired?.length,
     })
   }
   const clips: ProgressClip[] = stored.map((meta) => {
     const owner = owners.get(meta.key)
-    const set = owner?.set.exerciseId === meta.exerciseId ? owner.set : undefined
-    return { ...meta, at: set?.at ?? meta.at, skill: set ? owner?.skill : skillOfExercise(meta.exerciseId), set }
+    return { ...meta, at: owner?.set.at ?? meta.at, skill: owner?.skill ?? skillOfExercise(meta.exerciseId), set: owner?.set }
   }).sort((a, b) => a.at - b.at || a.key.localeCompare(b.key))
   const excluded = new Set(decided)
   const auto = clips.filter((c) => c.pinSource !== 'manual' && !excluded.has(c.key) && owners.get(c.key)?.eligible && c.set && c.set.value > 0)
   // One first/best hold per step and one first/reviewed best per rep movement.
   // Only a small, spaced selection of intervening sessions is retained for each skill.
   const eligible = new Map(auto.map((c) => [c.key, c]))
-  for (const mark of milestoneClips(state, new Set(eligible.keys()))) {
+  for (const mark of milestoneClips(state, eligible)) {
     const clip = eligible.get(mark.clipKey)!
     clip.reason = mark.kind === 'first' ? 'first hold' : 'best verified hold'
     if (mark.kind === 'best') clip.credited = mark.value

@@ -82,8 +82,21 @@ describe('6. next time, for every lift, from the builder own rule', () => {
   it('a lift trained again later is marked as taken over', () => {
     const a = lift('a', 0, 15, 15, 8)
     const b = lift('b', 1, 17.5, 12, 8)
-    expect(nextTimeLines(a, [a, b], KG, false)[0].superseded).toBe(true)
+    expect(nextTimeLines(a, [a, b], KG, false, b.endedAt + 60_000)[0].superseded).toBe(true)
     expect(nextTimeLines(b, [a, b], KG, false)[0].superseded).toBeUndefined()
+    expect(nextTimeLines(a, [a, b], KG, false, a.endedAt + 60_000)[0].superseded).toBeUndefined()
+  })
+
+  it('keeps the home machine target current after an away visit, warm-up or unrecorded load', () => {
+    const earlier = lift('first', 0, 15, 15, 8)
+    const away = { ...lift('away', 1, 60, 10, 6), locationId: 'school' }
+    const warm = lift('warm', 2, 20, 12, 7), missing = lift('missing', 3, 15, 12, 7)
+    for (const set of warm.exercises[0].sets) set.warmup = true
+    for (const set of missing.exercises[0].sets) delete set.kg
+    const now = missing.endedAt + 60_000
+    const line = nextTimeLines(earlier, [earlier, away, warm, missing], KG, false, now)[0]
+    expect(line.superseded).toBeUndefined()
+    expect(line.text).toBe(nextTimeLines(earlier, [earlier], KG, false, now)[0].text)
   })
 
   it('uses the plan the lift was programmed with, else the usual one', () => {

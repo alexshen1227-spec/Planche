@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { initialState, StoreProvider } from '../../lib/store'
+import { initialState, reducer, StoreProvider } from '../../lib/store'
 import { defaultGym, defaultPrefs } from '../../lib/gym/state'
 import type { GymSession } from '../../lib/gym/types'
 import { Stats } from '../../views/Stats'
@@ -69,4 +69,34 @@ it('switches the best set, latest set and chart together when the athlete picks 
   fireEvent.change(measure, { target: { value: loaded.value } })
   expect(region.getByRole('img', { name: /Most reps at 7.5 kg/ })).toBeTruthy()
   expect(region.getByText('Latest comparable set').nextElementSibling?.textContent).toBe('8 reps')
+})
+
+it('corrects just the edited fields from the lift chart while another tab is editing the same set', () => {
+  const saved = visit(2, 'home', 'db-row', 8, 20)
+  saved.exercises[0].sets[0].rpe = 8
+  saved.exercises.push({ exerciseId: 'leg-curl', sets: [{ at: saved.startedAt + 1000, kg: 25, reps: 10 }] })
+  const region = openProgress(0, [visit(1, 'home', 'db-row', 7, 18), saved])
+  fireEvent.click(region.getAllByRole('button', { name: /Review .*row/i })[0])
+  const sheet = within(screen.getByRole('dialog', { name: 'Review lift' }))
+  expect(sheet.queryByRole('heading', { name: 'Leg curl' })).toBeNull()
+  expect(sheet.queryByRole('button', { name: 'Delete session' })).toBeNull()
+  fireEvent.click(sheet.getByRole('button', { name: /Correct set 1/ }))
+  const reps = sheet.getByRole('textbox', { name: 'reps' })
+  const save = sheet.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+  fireEvent.change(reps, { target: { value: '2.5' } })
+  expect(save.disabled).toBe(true)
+  fireEvent.change(reps, { target: { value: '9' } })
+  fireEvent.change(sheet.getByLabelText('Effort (RPE)'), { target: { value: '7.5' } })
+  const base = JSON.parse(localStorage.getItem('planchelab.v1')!)
+  const remote = reducer(base, { type: 'GYM', op: { op: 'correctSet', sessionId: saved.id, exerciseIndex: 0, setIndex: 0, kg: 22.5 } })
+  fireEvent(window, new StorageEvent('storage', { key: 'planchelab.v1', newValue: JSON.stringify(remote) }))
+  expect((sheet.getByLabelText('Load (kg)') as HTMLInputElement).value).toBe('22.5')
+  fireEvent.click(save)
+  expect(sheet.getByText('9 reps · 22.5 kg · effort 7.5')).toBeTruthy()
+  fireEvent.click(sheet.getByRole('button', { name: /Correct set 1/ }))
+  fireEvent.click(sheet.getByLabelText('Warm-up set'))
+  fireEvent.change(sheet.getByLabelText('Effort (RPE)'), { target: { value: '' } })
+  fireEvent.click(sheet.getByRole('button', { name: 'Save' }))
+  expect(sheet.getByText('Warm-up · 9 reps · 22.5 kg')).toBeTruthy()
+  expect(region.queryByLabelText('Last two comparable sessions')).toBeNull()
 })

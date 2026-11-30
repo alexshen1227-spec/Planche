@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react'
 import { GYM_EXERCISE_BY_ID } from '../../data/gym/exercises'
 import { useStore } from '../../lib/store'
 import { ExerciseHistory } from './ExerciseHistory'
+import { SessionDetail } from './SessionDetail'
+import { Sheet } from '../ds'
 
 export function LiftHistory() {
   const { state } = useStore()
@@ -16,6 +18,8 @@ export function LiftHistory() {
     return [...ids]
   }, [sessions])
   const [picked, setPicked] = useState<string>()
+  const [review, setReview] = useState<{ sessionId: string; exerciseId: string }>()
+  const visit = sessions?.find((s) => s.id === review?.sessionId)
   const selected = picked && exercises.includes(picked) ? picked : exercises[0]
 
   return (
@@ -28,8 +32,11 @@ export function LiftHistory() {
             {exercises.map((id) => <option key={id} value={id}>{GYM_EXERCISE_BY_ID[id].name}</option>)}
           </select>
         </label>
-        <ExerciseHistory key={selected} exerciseId={selected} embedded />
+        <ExerciseHistory key={selected} exerciseId={selected} embedded onOpenSession={(sessionId) => setReview({ sessionId, exerciseId: selected })} />
       </> : <p className="text-footnote text-ink2">Log a working set in a gym workout to start your lift history.</p>}
+      <Sheet open={Boolean(visit)} onClose={() => setReview(undefined)} label="Review lift">
+        {visit && review && <SessionDetail key={visit.id} session={visit} exerciseId={review.exerciseId} onClose={() => setReview(undefined)} />}
+      </Sheet>
     </section>
   )
 }

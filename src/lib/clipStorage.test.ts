@@ -20,6 +20,40 @@ function newDevice(legacy: Record<string, string> = {}) {
 beforeEach(() => newDevice())
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
+it('refreshes a sibling window after an added or deleted clip and receives automatic pin updates', async () => {
+  const opened: BroadcastChannel[] = []
+  const tab = Object.assign(new EventTarget(), { BroadcastChannel: class extends BroadcastChannel {
+    constructor(name: string) { super(name); opened.push(this) }
+  } })
+  const peer = new BroadcastChannel('planchelab:clips-changed')
+  vi.stubGlobal('window', tab)
+  vi.resetModules()
+  const clips = await import('./clips')
+  const received = vi.fn()
+  const nextRemote = () => new Promise<unknown>((resolve) => peer.addEventListener('message', (event) => {
+    received(event.data)
+    resolve(event.data)
+  }, { once: true }))
+  try {
+    const changed = nextRemote()
+    const key = await clips.saveClip('wall-handstand', new Blob(['fixture']), 4)
+    expect(await changed).toBe('library')
+    const remoteDelete = nextRemote()
+    expect(await clips.deleteClip(key!)).toBe(true)
+    expect(await remoteDelete).toBe('library')
+    const local = new Promise<unknown>((resolve) => tab.addEventListener(clips.CLIP_LIBRARY_CHANGED,
+      (e) => resolve((e as CustomEvent).detail), { once: true }))
+    // Auto-pins refresh the gallery without starting another round of pinning.
+    peer.postMessage('auto-pins')
+    expect(await local).toBe('auto-pins')
+    expect(received).toHaveBeenCalledTimes(2)
+  } finally {
+    peer.close()
+    opened.forEach((channel) => channel.close())
+    vi.resetModules()
+  }
+})
+
 it('opens a v1 camera library without losing the original keys, pin, bytes or video format', async () => {
   const clips = [recording('first', 1), recording('practice', 2)]
   await new Promise<void>((resolve, reject) => {

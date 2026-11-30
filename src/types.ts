@@ -472,7 +472,7 @@ export interface Block {
   target: BlockTarget
   restSec: number
   section: Section
-  /** On a continued unilateral block, the side still owed the next round. */
+  /** First side for this exercise, including the side owed on a continued round. */
   firstSide?: 'left' | 'right'
   note?: string
   role?: BlockRole

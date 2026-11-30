@@ -20,6 +20,7 @@ import {
 } from '../lib/sessionSummary'
 import { adaptiveTarget, setToSetCeiling } from '../lib/workingTarget'
 import type {
+  Block,
   CheckIn,
   EndReason,
   Exercise,
@@ -50,7 +51,7 @@ import { saveClip } from '../lib/clips'
 import { isFilmable, warmDetector } from '../lib/poseForm'
 import { pushToast } from '../lib/toast'
 import { fmtClock, fmtHold } from '../lib/time'
-import { painReportedIn, readSignals } from '../lib/signals'
+import { painReportedIn, unilateralPractice } from '../lib/signals'
 import {
   creditedHoldSeconds,
   callMarksCompliance,
@@ -111,7 +112,7 @@ import {
 } from '../lib/skills'
 import { SKILLS, skillOfExercise, type RepRung } from '../data/skills'
 import { stepForKeyExercise } from '../data/progressions'
-import type { Block, SkillId, StepId } from '../types'
+import type { SkillId, StepId } from '../types'
 
 export type { CheckInContext } from '../components/CheckInForm'
 
@@ -625,14 +626,16 @@ export function SessionPlayer({
    * still shows real rounds.
    */
   const perSide = Boolean(exercise?.perSide)
-  const sideGap = useMemo(() => readSignals(state).sideGap, [state])
-  const weakSideFirst = sideGap?.weakSide ?? 'left'
+  const practiceBySide = useMemo(() => unilateralPractice(state.sessions, startedAtRef.current || Date.now()), [state.sessions])
+  const sidePractice = block ? practiceBySide.get(block.exerciseId) : undefined
   const sideFor = useCallback(
-    (setIndex: number, first = weakSideFirst): 'left' | 'right' =>
-      setIndex % 2 === 0 ? first : first === 'left' ? 'right' : 'left',
-    [weakSideFirst],
+    (setIndex: number, b?: Block): 'left' | 'right' => {
+      const first = b?.firstSide ?? (b && practiceBySide.get(b.exerciseId)?.firstSide) ?? 'left'
+      return setIndex % 2 === 0 ? first : first === 'left' ? 'right' : 'left'
+    },
+    [practiceBySide],
   )
-  const side = sideFor(si, block?.firstSide)
+  const side = sideFor(si, block)
   const roundsPerSet = perSide ? 2 : 1
   const displaySet = Math.floor(si / roundsPerSet) + 1
   const displayTotal = block ? Math.ceil(block.sets / roundsPerSet) : 0
@@ -1117,7 +1120,7 @@ export function SessionPlayer({
         kind: ex.type,
         value,
         ...(raw !== undefined && Math.abs(raw - value) > 0.05 ? { raw } : {}),
-        ...(ex.perSide ? { side: sideFor(setIndex, b.firstSide) } : {}),
+        ...(ex.perSide ? { side: sideFor(setIndex, b) } : {}),
         ...(isSurfaceAware(ex) ? { surface } : {}),
         ...(ex.type === 'hold' && leadInSec !== undefined && leadInSec !== null ? { leadInSec: round1(leadInSec) } : {}),
         ...(ex.type === 'hold' && timing ? { timing } : {}),
@@ -1587,7 +1590,8 @@ export function SessionPlayer({
     const endedAt = endedAtRef.current || savedAt
     const partial = finishedEarly || logs.length < totalSets || Boolean(workout.deferredBlocks?.length)
     const remaining = partial && !attemptReport && workout.kind !== 'micro'
-      ? remainingSkillWork({ ...workout, blocks: workout.blocks.map((b, i) => blockAt(i, logs) ?? b) }, logs, blockLogAts, skippedByBlock, weakSideFirst)
+      ? remainingSkillWork({ ...workout, blocks: workout.blocks.map((b, i) => blockAt(i, logs) ?? b) }, logs, blockLogAts, skippedByBlock,
+        (b) => practiceBySide.get(b.exerciseId)?.firstSide ?? 'left')
       : undefined
     const current = getState()
     const original = workout.continuation && current.sessions.find((s) => s.id === workout.continuation!.id)
@@ -1731,7 +1735,7 @@ export function SessionPlayer({
     if (attemptReport || painReportedIn(next, session)) return
     if (ev.unlockedStep) confetti(2)
     else if (ev.prs.length > 0 || rungs.length > 0) confetti(1)
-  }, [workout, state, logs, rpe, notes, dispatch, getState, onExit, checkIn, finishedEarly, totalSets, blockLogAts, blockAt, attemptReport, skippedByBlock, skippedRounds, weakSideFirst, canEdit, sessionId, openedEpoch, revisingOnly, recorder])
+  }, [workout, state, logs, rpe, notes, dispatch, getState, onExit, checkIn, finishedEarly, totalSets, blockLogAts, blockAt, attemptReport, skippedByBlock, skippedRounds, practiceBySide, canEdit, sessionId, openedEpoch, revisingOnly, recorder])
 
   // Keyboard shortcuts.
   useEffect(() => {
@@ -2191,9 +2195,11 @@ export function SessionPlayer({
               {side === 'left' ? 'Left side' : 'Right side'}
               <span className="text-caption font-normal text-ink2">
                 {si % 2 === 0
-                  ? sideGap
-                    ? `weaker side first — then the ${side === 'left' ? 'right' : 'left'}`
-                    : `then you’ll do the ${side === 'left' ? 'right' : 'left'}`
+                  ? workout.continuation
+                    ? 'next side in your saved set'
+                    : sidePractice?.firstSide === side
+                      ? sidePractice.reason === 'unpaired' ? 'this side was missing last visit' : 'shorter holds on this side'
+                      : `then you’ll do the ${side === 'left' ? 'right' : 'left'}`
                   : 'second half of this set'}
               </span>
             </div>

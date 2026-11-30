@@ -51,6 +51,26 @@ describe('movement coverage under real session limits', () => {
     const short = build('upper', 20, { capacity: undefined })
     expect(patterns(short)).toContain('vertical-pull')
     expect(patterns(build('upper', 20, { capacity: undefined, sessions: [log(short, addDays(now, -2))] }))).toContain('horizontal-pull')
+    const drill = log(short, addDays(now, -2))
+    drill.exercises = [{ exerciseId: 'scapular-pull-up', sets: drill.exercises[0].sets }]
+    expect(patterns(build('upper', 20, { capacity: undefined, sessions: [drill] }))).toContain('vertical-pull')
+  })
+
+  it.each(['upper', 'full'] as const)('fits a practice set for the second pulling angle on a 25-minute starter %s', (focus) => {
+    const gymOnly = { goals: { ...goals, skills: 0 } }
+    const plan = build(focus, 25, gymOnly)
+    const pulls = plan.items.filter((it) => ['horizontal-pull', 'vertical-pull'].includes(GYM_EXERCISE_BY_ID[it.exerciseId].pattern))
+    expect(pulls.map((it) => it.sets).sort()).toEqual([1, 2])
+    expect(pulls.every((it) => GYM_EXERCISE_BY_ID[it.exerciseId].compound && it.restSec >= 120)).toBe(true)
+    expect(plan.items).toHaveLength(4)
+    expect(plan.estimatedMin).toBeLessThanOrEqual(25)
+    expect(plan.notes.some((line) => line.includes('another visit'))).toBe(false)
+
+    const short = build(focus, 24, gymOnly)
+    expect(short.notes.some((line) => line.includes('time budget leaves a row for another visit'))).toBe(true)
+    const limited = build(focus, 24, { ...gymOnly, location: { ...place, equipment: ['floor', 'dumbbells'] } })
+    expect(limited.notes.some((line) => line.startsWith('No pull-up or pulldown today'))).toBe(true)
+    expect(limited.notes.some((line) => line.includes('another visit'))).toBe(false)
   })
 
   it('uses a short skill-day Upper accessory for the week’s leading chest deficit while keeping the main movements', () => {

@@ -85,7 +85,7 @@ export function latestSkillPartial(sessions: Session[], now = Date.now()): Sessi
 
 /** Map work to its block (the same hold can occur twice), including drafts made before the player kept block timestamps. */
 export function remainingSkillWork(workout: Workout, logs: SetLog[], byBlock: Record<number, number[]>,
-  skippedByBlock: Record<number, number> = {}, startingSide: 'left' | 'right' = 'left'): SkillRemainder | undefined {
+  skippedByBlock: Record<number, number> = {}, startingSide: 'left' | 'right' | ((block: Block) => 'left' | 'right') = 'left'): SkillRemainder | undefined {
   const assigned = new Set(Object.values(byBlock).flat())
   const unassigned = logs.filter((set) => !assigned.has(set.at))
   const byTime = new Map(logs.map((set) => [set.at, set]))
@@ -101,7 +101,7 @@ export function remainingSkillWork(workout: Workout, logs: SetLog[], byBlock: Re
     const sets = block.sets - done.length - skipped
     if (sets < 1) return
     if (EXERCISE_BY_ID[block.exerciseId]?.perSide) {
-      const first = block.firstSide ?? done.find((s) => s.side)?.side ?? startingSide
+      const first = block.firstSide ?? done.find((s) => s.side)?.side ?? (typeof startingSide === 'function' ? startingSide(block) : startingSide)
       const firstSide = (done.length + skipped) % 2 === 0 ? first : first === 'left' ? 'right' : 'left'
       blocks.push({ ...block, sets, firstSide })
     } else blocks.push({ ...block, sets })

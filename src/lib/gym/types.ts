@@ -49,15 +49,24 @@ export interface GymSet {
   reps: number
   /** New timed carries record their unit. Earlier carry logs counted reps. */
   measure?: 'seconds'
-  /** 6–10, half steps allowed. Absent when not asked or skipped. */
+  /** Athlete-reported effort on a 1–10 scale. Half steps are allowed. */
   rpe?: number
   originalTarget?: OriginalSetTarget
   /** The unit it was entered in, for showing it back the same way. */
   unit?: Unit
   warmup?: boolean
   at: number
-  /** When this set was last corrected; two tabs' corrections merge set by set on it. */
+  /** Most recent correction. Earlier saves used only this clock for load and reps. */
   editedAt?: number
+  /** The edit time of each corrected field, including a cleared load or effort. */
+  fieldTimes?: Partial<Record<'kg' | 'reps' | 'rpe' | 'warmup', number>>
+}
+
+export interface GymSetCorrection {
+  kg?: number | null
+  reps?: number
+  rpe?: number | null
+  warmup?: boolean
 }
 
 export interface GymExerciseLog {

@@ -22,7 +22,9 @@ function describeSet(ex: GymExercise, set: GymSet, unit: Unit): string {
 }
 
 /** The working sets of one lift, compared at the same machine when its setting depends on the gym. */
-export function ExerciseHistory({ exerciseId, embedded = false }: { exerciseId: string; embedded?: boolean }) {
+export function ExerciseHistory({ exerciseId, embedded = false, onOpenSession }: {
+  exerciseId: string; embedded?: boolean; onOpenSession?: (id: string) => void
+}) {
   const { state } = useStore()
   const gym = state.gym
   const ex = GYM_EXERCISE_BY_ID[exerciseId]
@@ -104,9 +106,12 @@ export function ExerciseHistory({ exerciseId, embedded = false }: { exerciseId: 
         {(embedded && !showAll ? rows.slice(0, 5) : rows).map(({ s, sets }) => (
           <li key={s.id} className="py-2.5">
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-footnote font-semibold">
+              {onOpenSession ? <button type="button" className="min-h-11 text-left text-footnote font-semibold text-accent-text underline underline-offset-2"
+                onClick={() => onOpenSession(s.id)} aria-label={`Review ${ex.name} on ${new Date(s.startedAt).toLocaleDateString()}`}>
                 {new Date(s.startedAt).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}
-              </span>
+              </button> : <span className="text-footnote font-semibold">
+                {new Date(s.startedAt).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}
+              </span>}
               <span className="text-caption text-ink3">{place(s.locationId)}</span>
             </div>
             <p className="mt-0.5 text-footnote tnum text-ink2">

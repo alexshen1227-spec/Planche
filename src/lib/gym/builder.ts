@@ -48,12 +48,14 @@ export function namedGroupLabel(group: readonly Pattern[]): string {
   return group.includes('vertical-press') ? 'overhead press' : 'press'
 }
 
+function withBothPulls(groups: Pattern[][]): Pattern[][] {
+  return [...groups.filter((group) => !group.includes('vertical-pull')), ['vertical-pull'], ['horizontal-pull']]
+}
+
 /** A constrained mixed day keeps lower/push/pull first. Once there is room, train both pulling directions. */
 function mainGroups(focus: GymFocus, minutes: number, lightPress: boolean): Pattern[][] {
   const groups = namedGroups(focus, lightPress)
-  if (minutes >= 30 && (focus === 'upper' || focus === 'full')) {
-    return [...groups.filter((group) => !group.includes('vertical-pull')), ['vertical-pull'], ['horizontal-pull']]
-  }
+  if (minutes >= 30 && (focus === 'upper' || focus === 'full')) return withBothPulls(groups)
   if (minutes >= 30 && focus === 'lower') return [['squat', 'lunge'], ['hinge']]
   return groups
 }
@@ -179,8 +181,8 @@ function recentMovementWork(sessions: GymSession[], now: number) {
       const ex = GYM_EXERCISE_BY_ID[row.exerciseId]
       if (!ex) continue
       const sets = row.sets.filter((s) => workingSet(s) && (s.at ?? session.startedAt) >= from && (s.at ?? session.startedAt) <= now).length
-      if (ex.pattern === 'vertical-pull') trained.verticalPulls += sets
-      if (ex.pattern === 'horizontal-pull') trained.rows += sets
+      if (ex.compound && ex.pattern === 'vertical-pull') trained.verticalPulls += sets
+      if (ex.compound && ex.pattern === 'horizontal-pull') trained.rows += sets
       if (ex.pattern === 'squat' || ex.pattern === 'lunge') trained.knee += sets
       if (ex.pattern === 'hinge') trained.hip += sets
       for (const muscle of ['quads', 'hamstrings', 'chest', 'lats'] as const) {
@@ -700,7 +702,11 @@ export function planGymExercises(input: GymSessionInput) {
     // direction fits, start with the one the athlete has done less of. Warm-ups and future sets do not vote.
     if (briefFocus || focus === 'full' || (focus === 'upper' && (introductory || minutes < 30))) {
       const trained = recentMovementWork(sessions, now)
-      const pulls: Pattern[] = trained.rows < trained.verticalPulls ? ['horizontal-pull', 'vertical-pull'] : ['vertical-pull', 'horizontal-pull']
+      // If one pulling slot must serve two purposes, a row can also train a rear-delt deficit.
+      // A previously undertrained direction still comes first, and a scapular drill cannot settle the tie.
+      const rowForRearDelts = trained.rows === trained.verticalPulls && priority.has('rear-delts') && !priority.has('lats') &&
+        here.some((e) => e.pattern === 'horizontal-pull' && e.compound && volumeShare(e, 'rear-delts') > 0 && usable(e) && !spareIn(e))
+      const pulls: Pattern[] = trained.rows < trained.verticalPulls || rowForRearDelts ? ['horizontal-pull', 'vertical-pull'] : ['vertical-pull', 'horizontal-pull']
       if (briefFocus) {
         const preferred = pulls.find((p) => here.some((e) => e.pattern === p && e.compound && usable(e)))
         slots = briefSlots(briefFocus, trained, preferred ? [preferred] : pulls)
@@ -1034,7 +1040,7 @@ export function planGymExercises(input: GymSessionInput) {
   if (split && !items.some((it) => (focus === 'pull' ? PULLING_PATTERNS : PRESSING_PATTERNS).has(exOf(it).pattern))) items.length = 0
   if (introductory && items.length) {
     items.splice(4)
-    notes.push('Start with up to four movements and two sets each. Leave about three reps in reserve. The next step opens after two days with several manageable sets across at least two lifts.')
+    notes.push('Start with up to four movements and one or two sets each. Leave about three reps in reserve. The next step opens after two days with several manageable sets across at least two lifts.')
   }
   // Fit the time strictly: trim sets on isolation work, then on compounds,
   // down to two; then give up the last slots, down to one block. A block that
@@ -1270,6 +1276,17 @@ export function planGymExercises(input: GymSessionInput) {
       }
     }
     if (items.length === 1) break
+    // Before dropping the second pulling direction entirely, see whether one introductory set fits
+    // alongside the other lifts, with the normal rest. The first working angle keeps its dose.
+    const extra = items[cut]
+    const extraPull = introductory && factor >= 1 && !steered.has(last) && (focus === 'upper' || focus === 'full') && extra.sets === 2 &&
+      !anchors.has(last) && !protectSets.has(last) && isBackCompound(exOf(extra)) &&
+      items.some((it) => isBackCompound(exOf(it)) && exOf(it).pattern !== exOf(extra).pattern)
+    if (extraPull) {
+      extra.sets = 1
+      if (total() <= minutes) { trimmed = true; break }
+      extra.sets = 2
+    }
     if (protectSets.has(last) && (!requested.size || GYM_EXERCISE_BY_ID[last].primary.some((m) => requested.has(m)))) {
       // On a very short day a single accessory set can keep a chosen muscle in the program.
       const spareSet = [...items].reverse().find((it) => it.sets > 1 && !anchors.has(it.exerciseId) && !protectSets.has(it.exerciseId))
@@ -1792,12 +1809,22 @@ export function planGymExercises(input: GymSessionInput) {
       if (note) notes.push(note)
     }
   } else {
+    const mixedPull = (focus === 'full' || focus === 'upper') && items.find((it) => isBackCompound(exOf(it)))
+    // Show both directions even on a short visit. A shoulder-blade drill does not fill the compound pull-up slot.
     const groups = namedGroups(focus, lightPress)
-    const hasOnePull = (focus === 'full' || focus === 'upper') && items.some((it) => ['horizontal-pull', 'vertical-pull'].includes(exOf(it).pattern))
-    for (const group of hasOnePull ? mainGroups(focus, minutes, lightPress) : groups) {
-      if (items.some((it) => group.includes(exOf(it).pattern))) continue
-      const options = here.filter((e) => !e.explosive && group.includes(e.pattern))
-      if (options.some(usable)) continue
+    for (const group of mixedPull ? withBothPulls(groups) : groups) {
+      const direction = mixedPull && (group.includes('vertical-pull') || group.includes('horizontal-pull'))
+      if (items.some((it) => group.includes(exOf(it).pattern) && (!direction || isBackCompound(exOf(it))))) continue
+      const options = here.filter((e) => !e.explosive && group.includes(e.pattern) && (!direction || isBackCompound(e)))
+      if (options.some(usable)) {
+        if (direction && (introductory || minutes < 30) && options.some((e) => usable(e) && !spareIn(e))) {
+          const missing = group.includes('vertical-pull') ? 'a pull-up or pulldown' : 'a row'
+          const limit = introductory && items.length === 4 ? 'The four-movement starter limit'
+            : factor < 1 ? 'Today’s lighter training target' : capped ? 'Your current set limit' : 'Today’s time budget'
+          notes.push(`${exOf(mixedPull).name} covers today’s pulling work. ${limit} leaves ${missing} for another visit. Your logged working sets help choose the next direction.`)
+        }
+        continue
+      }
       const note = refusal(namedGroupLabel(group), options)
       if (note) notes.push(note)
     }

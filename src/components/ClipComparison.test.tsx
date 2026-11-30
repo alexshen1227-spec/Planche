@@ -74,3 +74,24 @@ it('keeps loading distinct from missing, leaves the surviving clip playable, and
   await waitFor(() => expect((screen.getByRole('button', { name: 'Play both' }) as HTMLButtonElement).disabled).toBe(false))
   expect(l.controls).toBe(false)
 })
+
+it('keeps the marked finish out of the recording tail when the replay start changes', async () => {
+  const marked = { ...left, set: { ...left.set!, value: 1, timing: { method: 'video' as const, videoStartSec: 1, videoEndSec: 2 } } }
+  render(<ClipComparison clips={[marked, { key: 'longer', reps: 3 }]} labels={labels} />)
+  await screen.findByLabelText('Later', { selector: 'video' })
+  const first = ready('Earlier', 5)
+  ready('Later', 6)
+  const shared = screen.getByRole('slider', { name: 'Scrub both clips' }) as HTMLInputElement
+  await waitFor(() => expect(shared.max).toBe('1'))
+  fireEvent.click(screen.getByText('Adjust start points'))
+  const start = screen.getByRole('slider', { name: 'First clip start' })
+  fireEvent.change(start, { target: { value: '0.5' } })
+  expect(shared.max).toBe('1.5')
+  fireEvent.change(shared, { target: { value: shared.max } })
+  expect(first.currentTime).toBe(2)
+  fireEvent.change(start, { target: { value: '2.5' } })
+  expect(shared.disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Restore recorded starts' }))
+  expect(shared.max).toBe('1')
+  expect(first.currentTime).toBe(1)
+})

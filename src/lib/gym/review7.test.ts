@@ -138,7 +138,11 @@ describe('1. long days use their minutes', () => {
             const key = `${focus}|${minutes}|${factor}|${youth ? 'y' : 'a'}`
             seen.push(key)
             expect(`${b.estimatedMin}:${b.items.map((i) => `${i.exerciseId}x${i.sets}`).join(',')}`, key).toBe(BEFORE[key])
-            expect(b.notes, key).toEqual([])
+            const onePull = minutes === 20 && (focus === 'full' || focus === 'upper')
+            const limit = factor < 1 ? 'lighter training target' : 'time budget'
+            expect(b.notes, key).toEqual(onePull
+              ? [`Pull-up covers today’s pulling work. Today’s ${limit} leaves a row for another visit. Your logged working sets help choose the next direction.`]
+              : [])
           }
         }
       }

@@ -3,6 +3,7 @@ import type { EquipmentId, SkillId, StepId } from '../../types'
 import { GYM_EXERCISE_BY_ID } from '../../data/gym/exercises'
 import { GYM_EQUIPMENT } from '../../data/gym/catalog'
 import { STEP_BY_ID, stepsOf } from '../../data/progressions'
+import { SKILL_PULLUP_PREPARATION } from '../../data/skills/frontLever'
 import { finalizeWorkout } from '../../data/workouts'
 import { calisthenicsRequest } from './screens'
 import { buildPlan } from '../coach'
@@ -218,11 +219,26 @@ describe('one skill and whole-body training on three days', () => {
     const out = season({ skills: ['frontlever', 'handstand'], active: 'gym', birthYear: 1994,
       steps: { frontlever: 'fl-hang', handstand: 'hs-foundations' }, prefs: { minutesByDay: [0, 0, 45, 0, 45, 0, 45],
         goals: { physique: 5, skills: 5, strength: 1, power: 0, endurance: 0 }, musclesPriority: ['hamstrings'] } }, 28, {}, place)
-    for (const week of weeksOf(out)) {
+    for (const [index, week] of weeksOf(out).entries()) {
       const from = weekStart(week[0].at)
       const sets = setsPerMuscle(out.state.sessions, out.state.gym!.sessions, from, addDays(from, 7))
       expect(week.filter((d) => d.skill.some((s) => s.parts.frontlever?.key))).toHaveLength(2)
       expect(keySets(week, 'handstand')).toBeGreaterThanOrEqual(2)
+      const day = week.find((d) => d.gym?.focus === 'upper')!
+      const upper = day.gym!
+      const pulls = upper.items.map((it) => GYM_EXERCISE_BY_ID[it.id]).filter((ex) => ex.compound)
+      expect(pulls.some((ex) => ex.pattern === 'horizontal-pull')).toBe(true)
+      expect(upper.estimatedMin).toBeLessThanOrEqual(day.plan.gym!.minutes)
+      if (index === 0) {
+        expect(upper.items.length).toBeLessThanOrEqual(4)
+        expect(upper.items.every((it) => it.sets <= 2 && it.targetRpe <= 7)).toBe(true)
+        const verticalPractice = new Set<string>(['pullup', ...SKILL_PULLUP_PREPARATION])
+        const skillPull = out.state.sessions.some((s) => s.sets.some((set) => set.at >= from && set.at < addDays(from, 7) &&
+          verticalPractice.has(set.exerciseId) && set.kind === 'reps' && set.value > 0 && set.section !== 'warmup'))
+        expect(skillPull || pulls.some((ex) => ex.pattern === 'vertical-pull')).toBe(true)
+      } else {
+        expect(pulls.some((ex) => ex.pattern === 'vertical-pull')).toBe(true)
+      }
       expect(sets.chest ?? 0).toBeGreaterThanOrEqual(4)
       expect(sets['side-delts'] ?? 0).toBeGreaterThanOrEqual(3)
       expect(sets.quads ?? 0).toBeGreaterThanOrEqual(2)

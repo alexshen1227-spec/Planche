@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AppState, StepId, Workout } from '../types'
+import type { AppState, Session, StepId, Workout } from '../types'
 import { initialState, StoreProvider } from '../lib/store'
 import { STEPS, STEP_BY_ID } from '../data/progressions'
 import { SessionPlayer, SkillWorkoutGate } from './SessionPlayer'
@@ -171,6 +171,42 @@ it.each([false, true])('stops a front lever session after a joint report, includ
 })
 
 describe('what the athlete hears during a hold', () => {
+  it('uses the first side for this exercise in a legacy mixed workout and saves the actual side', () => {
+    const athlete = makeAthlete({ skills: ['flag', 'frontlever'], steps: { flag: 'flag-tuck', frontlever: 'fl-oneleg' },
+      kit: ['floor', 'pole', 'pullup-bar'], active: 'home' })
+    const lever = STEP_BY_ID['fl-oneleg'].keyExerciseId
+    const earlier = (id: string, values: number[], days: number): Session => {
+      const at = Date.now() - days * 86_400_000
+      return { id, startedAt: at, endedAt: at + 1_000_000, workoutName: 'Skill practice', workoutKind: 'auto', stepId: 'foundations',
+        skills: { flag: { stepId: 'flag-tuck' }, frontlever: { stepId: 'fl-oneleg' } },
+        sets: values.map((value, i) => ({ at: at + i * 60_000, value, target: 12, exerciseId: id, kind: 'hold',
+          section: 'main', side: i % 2 ? 'right' : 'left', endReason: 'effort' })) }
+    }
+    athlete.sessions = [earlier('tuck-flag', [4, 10, 4, 10, 4, 10], 9), earlier(lever, [9, 3, 9, 3], 5)]
+    localStorage.setItem('planchelab.v1', JSON.stringify(athlete))
+    const workout: Workout = { id: 'earlier-mixed-draft', name: 'Lever and flag', focus: '', minutes: 15, kind: 'auto', skills: ['frontlever', 'flag'],
+      blocks: [lever, 'tuck-flag'].map((exerciseId) => ({ exerciseId, section: 'main', role: 'skill', sets: 2, target: { kind: 'hold', sec: 5 }, restSec: 45 })) }
+    const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+    render(<StoreProvider><SessionPlayer workout={workout} onExit={() => {}} /></StoreProvider>)
+    click(/Begin session/)
+    expect(screen.getByText('Right side', { exact: true })).toBeTruthy()
+    expect(screen.getByText('shorter holds on this side')).toBeTruthy()
+    click(/lead-in$/)
+    click('Skip lead-in')
+    holdFor(5.8)
+    click('Stop hold')
+    click('Skip rest')
+    act(() => { vi.advanceTimersByTime(100) })
+    expect(screen.getByText('Left side', { exact: true })).toBeTruthy()
+    click('Exit session')
+    click(/Finish early/)
+    click('Save session')
+    const saved: AppState = JSON.parse(localStorage.getItem('planchelab.v1')!)
+    const last = saved.sessions.find((s) => s.workoutName === workout.name)!
+    expect(last.sets[0].side).toBe('right')
+    expect(last.remaining?.blocks.map((b) => [b.exerciseId, b.firstSide])).toEqual([[lever, 'left'], ['tuck-flag', 'left']])
+  })
+
   it('preserves explicit skips and distinguishes one logged flag pair from eight prescribed rounds after a reload', () => {
     const athlete = makeAthlete({ skills: ['flag'], steps: { flag: 'flag-tuck' }, kit: ['floor', 'pole'], active: 'home' })
     localStorage.setItem('planchelab.v1', JSON.stringify(athlete))

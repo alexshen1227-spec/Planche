@@ -18,8 +18,30 @@ const META = 'meta'
 export const CLIP_RETENTION_DAYS = 30
 export const CLIPS_PER_EXERCISE = 16
 export const CLIP_LIBRARY_CHANGED = 'planchelab:clips-changed'
-export function notifyClipLibrary(change: 'library' | 'auto-pins' = 'library'): void {
-  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(CLIP_LIBRARY_CHANGED, { detail: change }))
+type ClipLibraryChange = 'library' | 'auto-pins'
+
+function announceClipChange(change: ClipLibraryChange) {
+  window.dispatchEvent(new CustomEvent(CLIP_LIBRARY_CHANGED, { detail: change }))
+}
+
+// IndexedDB commits do not send storage events to other open copies of the app.
+// Send only the type of change; each window reads the committed library itself.
+const clipChannel = (() => {
+  if (typeof window === 'undefined' || typeof window.BroadcastChannel !== 'function') return
+  try {
+    const channel = new window.BroadcastChannel(CLIP_LIBRARY_CHANGED)
+    channel.onmessage = ({ data }) => {
+      if (data === 'library' || data === 'auto-pins') announceClipChange(data)
+    }
+    return channel
+  } catch { return undefined }
+})()
+if (import.meta.hot) import.meta.hot.dispose(() => clipChannel?.close())
+
+export function notifyClipLibrary(change: ClipLibraryChange = 'library'): void {
+  if (typeof window === 'undefined') return
+  announceClipChange(change)
+  try { clipChannel?.postMessage(change) } catch { /* The window can close after the write has committed. */ }
 }
 
 export interface ClipMeta {
