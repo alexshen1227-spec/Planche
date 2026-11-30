@@ -12,6 +12,7 @@ import {
   openerLine,
   remainingLifts,
   resolveGymPlace,
+  trainedToday,
   type GymEntry,
   type GymPreset,
 } from '../../lib/plan/screens'
@@ -20,10 +21,11 @@ import { endTheDay, useDayMarks, useNextBlock } from '../../lib/plan/nextBlock'
 import { useTodayChoice } from '../../lib/plan/todayChoice'
 import { useStore } from '../../lib/store'
 import { useToday } from '../../lib/useToday'
-import { latestPartialToday, type GymDraft } from '../../lib/gym/draft'
+import type { GymDraft } from '../../lib/gym/draft'
 import { OpenGymWorkout, PartialWorkout } from '../gym/PartialWorkout'
 import { PartialSkillWorkout } from './PartialSkillWorkout'
-import { countsSkillDay, latestSkillPartial } from '../../lib/skillSession'
+import { OvernightWorkout } from './OvernightWorkout'
+import { savedWorkout } from '../../lib/plan/savedWorkout'
 import type { WorkoutRequest } from '../../types'
 import { Button, Card, Sheet, ToggleChip } from '../ds'
 import { Icon } from '../Icon'
@@ -71,18 +73,19 @@ export function TodayPlanCard({
   if (sheet) lastSheet.current = sheet
   const shown = sheet ?? lastSheet.current
   // Today's parts tick off as they are done, and the next one takes the button.
-  const todayStart = new Date()
-  todayStart.setHours(0, 0, 0, 0)
-  const skillDone = state.sessions.some((s) => s.startedAt >= todayStart.getTime() && s.startedAt <= Date.now() && countsSkillDay(s))
-  const gymDone = (state.gym?.sessions ?? []).some((s) => s.startedAt >= todayStart.getTime() && s.startedAt <= Date.now())
+  const now = Date.now()
+  const trained = trainedToday(state, now)
+  const skillDone = trained && trained.skill
+  const gymDone = trained && trained.gym
   // Today's main session done: nothing more is recommended, only a quiet way to train again.
   const marks = useDayMarks(todayKey)
   const remembered = useNextBlock<GymPreset>(todayKey)
-  const stage = dayStage(state, plan, Date.now(), marks)
+  const saved = savedWorkout(state.gym?.sessions, state.sessions, now)
+  const stage = dayStage(state, plan, now, marks, saved)
   const allDone = stage === 'done'
   const endedAtRest = marks.ended && !skillDone && !gymDone
-  const skillPartial = stage === 'skill-partial' ? latestSkillPartial(state.sessions) : undefined
-  const partial = allDone ? latestPartialToday(state.gym?.sessions) : undefined
+  const skillPartial = stage === 'skill-partial' && saved?.kind === 'skill' ? saved.session : undefined
+  const partial = allDone && saved?.kind === 'gym' && !saved.overnight ? saved.session : undefined
   // A gym day whose opener is saved: the lifts are what is left, whatever the planner now calls the day.
   const liftsNext = stage === 'lifts-next'
   const opener = plan.kind === 'gym' && plan.skill?.opener ? plan.skill : undefined
@@ -178,6 +181,7 @@ export function TodayPlanCard({
         </p>
       ) : null}
 
+      {!openGym && saved?.overnight && <OvernightWorkout saved={saved} startWorkout={startWorkout} onStartGym={onStartGym} />}
       {openGym ? (
         <section className="mt-4 rounded-inner bg-raised p-4" aria-label="Today’s session">
           <OpenGymWorkout draft={openGym} onContinue={() => onStartGym({ openDraftId: openGym.id })} />

@@ -2,7 +2,7 @@ import { Button } from '../components/ds'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SkillId, StepDef, StepId, WorkoutRequest } from '../types'
 import { useStore } from '../lib/store'
-import { STEP_BY_ID, stepBefore, stepsOf } from '../data/progressions'
+import { STEP_BY_ID, stepAfter, stepBefore, stepsOf } from '../data/progressions'
 import { EXERCISE_BY_ID } from '../data/exercises'
 import { SKILL_LIST, SKILLS } from '../data/skills'
 import { kitStatusLine } from '../components/weekPlanCopy'
@@ -12,7 +12,7 @@ import { pikePreparationCue } from '../lib/pikeProgression'
 import { goalChoices } from '../lib/placement'
 import { atPlanPlace, GOAL_HERE_TEXT, goalStanding } from '../lib/plan/screens'
 import { AddSkill } from '../components/AddSkill'
-import { barMet, daysAtBar, holdPracticeMarks, qualifyingProgress } from '../lib/progression'
+import { barMet, cameraFreePractice, daysAtBar, holdPracticeMarks, qualifyingProgress } from '../lib/progression'
 import { maximalHoldBlockedReason } from '../data/workouts'
 import { usePlanClock } from '../lib/plan/usePlanClock'
 import { useTodayChoice } from '../lib/plan/todayChoice'
@@ -120,13 +120,13 @@ function RoadSoFar({ stops, firstSessionAt, totalSessions, road }: ReturnType<ty
 /** Destinations worth aiming at; the early steps are waypoints, not goals. */
 const GOAL_CHOICES: StepId[] = ['tuck', 'advtuck', 'straddle', 'full']
 
-export function Path({ startWorkout }: { startWorkout: (request: WorkoutRequest) => void }) {
+export function Path({ startWorkout, initialSkill }: { startWorkout: (request: WorkoutRequest) => void; initialSkill?: SkillId }) {
   const { state: whole, dispatch } = useStore()
   const [detail, setDetail] = useState<StepDef | null>(null)
   const [adding, setAdding] = useState(false)
   // One road on screen at a time, read through the same per-skill view the coach uses.
   const skills = activeSkills(whole)
-  const [pickedSkill, setPickedSkill] = useState<SkillId | null>(null)
+  const [pickedSkill, setPickedSkill] = useState<SkillId | null>(initialSkill ?? null)
   const viewSkill: SkillId = pickedSkill && skills.includes(pickedSkill) ? pickedSkill : skills[0]
   const state = useMemo(() => skillView(whole, viewSkill), [whole, viewSkill])
   const sidePractice = useMemo(() => unilateralPractice(whole.sessions, Date.now()), [whole.sessions])
@@ -147,6 +147,13 @@ export function Path({ startWorkout }: { startWorkout: (request: WorkoutRequest)
   const ladder = useMemo(() => ladderStatus(whole, viewSkill), [whole, viewSkill])
   const goalStep = STEP_BY_ID[goalStepId]
   const currentStep = STEP_BY_ID[state.stepId]
+  const practiceClock = usePlanClock()
+  const practice = useMemo(() => cameraFreePractice(state, state.stepId, Date.now()), [state, practiceClock])
+  const next = stepAfter(state.stepId)
+  const practiceReady = Boolean(practice && practice.days >= practice.needed && next && !state.unlocked.includes(next.id))
+  const canReview = useMemo(() => practiceReady && buildPlan(state, Date.now()).loadPermission === 'normal',
+    [state, practiceReady, practiceClock])
+  const access = next && kitStatusLine(viewSkill, whole.profile.equipment, whole.gym?.locations ?? [], next.id).kind !== 'waiting'
   // The goal on the step being trained is not reached until that step is passed (a placement once read as "reached").
   const standing = goalStep && currentStep ? goalStanding(currentStep, goalStep, barMet(state, goalStep.id)) : undefined
 
@@ -264,6 +271,18 @@ export function Path({ startWorkout }: { startWorkout: (request: WorkoutRequest)
         ) : null}
       </div>
 
+      {practice && <section aria-label="Practice without filming" className="mt-5 rounded-card border border-line bg-surface p-4">
+        <h2 className="font-display text-body font-semibold text-ink">Practice without filming</h2>
+        <p className="mt-1 text-footnote text-ink2">{practice.sets} logged {practice.sets === 1 ? 'hold' : 'holds'} of {EXERCISE_BY_ID[currentStep.keyExerciseId].name.toLowerCase()} in the last six weeks. Longest logged hold {fmtHold(practice.best)}.</p>
+        <p className="mt-2 text-footnote font-semibold text-ink">{Math.min(practice.days, practice.needed)} of {practice.needed} separate practice days at {currentStep.unlockSec}s{EXERCISE_BY_ID[currentStep.keyExerciseId].perSide ? ' on both sides' : ''} rated Clean by you.</p>
+        {practice.days < practice.needed ? <p className="mt-1 text-footnote leading-relaxed text-ink2">After a main hold, open “Check my form without filming” and rate how it went. Count the time you can hold the shape with control.</p> :
+          next && !state.unlocked.includes(next.id) ? <p className="mt-1 text-footnote leading-relaxed text-ink2">
+            {canReview && access ? `Your self-check is repeatable. If you can already enter and leave ${next.name} in control without joint pain, review its form and decide whether to train it. Manual placement keeps your filmed verification separate.` :
+              !canReview ? 'Your practice is saved. Review the next shape on a day when your coach clears normal training.' : 'Your practice is saved. The next shape needs suitable equipment at a training place.'}
+          </p> : null}
+        {canReview && access && next && <Button className="mt-3" variant="secondary" onClick={() => setDetail(next)}>Review {next.name} readiness</Button>}
+      </section>}
+
       <div className="mt-6 flex flex-wrap items-center gap-2 text-footnote">
         <span className="inline-flex items-center gap-1.5 rounded-full border border-ok/25 bg-ok-soft px-3 py-1.5 font-medium text-ok-text">
           <Icon name="check" size={13} /> Clean hold
@@ -292,12 +311,12 @@ export function Path({ startWorkout }: { startWorkout: (request: WorkoutRequest)
           const verified = qualifyingProgress(state, step.id)
           const best = verified.value
           const practice = isCurrent ? holdPracticeMarks(state, step.id) : undefined
-          const done = unlocked && step.order < currentOrder && best >= step.unlockSec
+          const done = unlocked && step.order < currentOrder && best >= step.unlockSec && barMet(state, step.id)
           const available = unlocked && step.order < currentOrder && !done
           const pct = Math.min(1, best / step.unlockSec)
           const keyEx = EXERCISE_BY_ID[step.keyExerciseId]
-          const showSides = isCurrent && keyEx.perSide && Boolean(verified.left || verified.right || practice?.left || practice?.right)
-          const sidePlan = showSides ? sidePractice.get(keyEx.id) : undefined
+          const sidePlan = isCurrent && keyEx.perSide ? sidePractice.get(keyEx.id) : undefined
+          const showSides = isCurrent && keyEx.perSide && Boolean(verified.left || verified.right || practice?.left || practice?.right || sidePlan)
           const first = index === 0
           const last = index === STEPS.length - 1
           return (
@@ -396,7 +415,8 @@ export function Path({ startWorkout }: { startWorkout: (request: WorkoutRequest)
                       })}
                       {sidePlan && <p className="text-ink3">{sidePlan.reason === 'unpaired'
                         ? `Next practice starts on the ${sidePlan.firstSide} after the one-sided visit.`
-                        : `Start on the ${sidePlan.firstSide} next time and use the same target on both sides.`}</p>}
+                        : sidePlan.reason === 'rounds' ? `The ${sidePlan.firstSide} has fewer recent rounds. Start there next time.`
+                          : `Start on the ${sidePlan.firstSide} next time and use the same target on both sides.`}</p>}
                     </div>}
                     {(() => {
                       const line = stopLine(stopById.get(step.id), STEPS[step.order + 1] && stopById.get(STEPS[step.order + 1].id))
@@ -716,8 +736,7 @@ function SkipStepFlow({
               className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--t-accent)]"
             />
             <span className="text-footnote leading-relaxed text-ink2">
-              I understand this does not certify my form, and I will move back if the position causes wrist, elbow or
-              shoulder pain.
+              I can already enter and leave {step.name} in control and without joint pain. I will stop if it hurts.
             </span>
           </label>
           <div className="mt-5 flex flex-wrap gap-2.5">

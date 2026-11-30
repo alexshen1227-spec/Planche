@@ -1,5 +1,6 @@
-import { countsSkillDay } from './skillSession'
+import { skillVisitsBetween } from './skillSession'
 import { skillHoldSecOf } from './progressTotals'
+import { gymVisitsBetween } from './gym/performedVisits'
 import type { AppState, Session, Settings, TrainingSurface } from '../types'
 import { EXERCISE_BY_ID } from '../data/exercises'
 import { addDays, CLOCK_SKEW_MS, dayKey, weekStart } from './time'
@@ -107,11 +108,10 @@ export function goalForWeek(settings: Settings, weekStartsAt: number): number {
 export function goalDaysInWeekOf(state: AppState, ts: number, now = Date.now()): Map<string, 'calisthenics' | 'gym'> {
   const whole = wholeState(state)
   const start = weekStart(ts)
-  const end = addDays(start, 7)
-  const counts = (t: number) => t >= start && t < end && t <= now + CLOCK_SKEW_MS
+  const end = Math.min(addDays(start, 7), now + CLOCK_SKEW_MS + 1)
   const kinds = new Map<string, 'calisthenics' | 'gym'>()
-  for (const s of whole.sessions) if (counts(s.startedAt) && countsSkillDay(s)) kinds.set(dayKey(s.startedAt), 'calisthenics')
-  for (const s of whole.gym?.sessions ?? []) if (counts(s.startedAt)) kinds.set(dayKey(s.startedAt), 'gym')
+  for (const visit of skillVisitsBetween(whole.sessions, start, end)) if (visit.countsDay) kinds.set(dayKey(visit.at), 'calisthenics')
+  for (const visit of gymVisitsBetween(whole.gym?.sessions ?? [], start, end)) kinds.set(dayKey(visit.at), 'gym')
   return kinds
 }
 
@@ -141,9 +141,8 @@ export function sessionsInWeekOf(state: AppState, ts: number, now = Date.now()):
   // device in another state) has not happened yet and cannot meet a goal.
   // A minimum dose is extra, not one of the week's sessions: counting it let a
   // few six-minute top-ups stand in for the sessions the goal is about.
-  return state.sessions.filter(
-    (s) => s.startedAt >= start && s.startedAt < end && s.startedAt <= now + CLOCK_SKEW_MS && countsSkillDay(s),
-  )
+  const visits = skillVisitsBetween(state.sessions, start, Math.min(end, now + CLOCK_SKEW_MS + 1))
+  return [...new Set(visits.filter((v) => v.countsDay).map((v) => v.session))]
 }
 
 /**
@@ -234,11 +233,10 @@ export function weeklyVolume(state: AppState, weeks = 12, now = Date.now()): Wee
     out.push({ start, skillSec: 0, otherSec: 0 })
   }
   const first = out[0].start
-  for (const s of state.sessions) {
-    if (s.startedAt < first) continue
-    const idx = out.findIndex((w) => s.startedAt >= w.start && s.startedAt < addDays(w.start, 7))
+  for (const visit of skillVisitsBetween(state.sessions, first, now + 1)) {
+    const idx = out.findIndex((w) => visit.at >= w.start && visit.at < addDays(w.start, 7))
     if (idx === -1) continue
-    for (const set of s.sets) {
+    for (const set of visit.sets) {
       if (set.kind !== 'hold') continue
       const ex = EXERCISE_BY_ID[set.exerciseId]
       if (isSkillHold(ex)) out[idx].skillSec += set.value

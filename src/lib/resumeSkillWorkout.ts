@@ -6,7 +6,7 @@ import { latestSkillPartial, skillPlanVersion } from './skillSession'
 
 /** Start, or recheck, the actual remaining rounds using the equipment and readiness available now. */
 export function resumeSkillWorkout(state: AppState, id: string, checkIn?: CheckIn, now = Date.now()) {
-  const session = latestSkillPartial(state.sessions, now)
+  const session = latestSkillPartial(state.sessions, now, state.gym?.sessions)
   const left = session?.remaining
   if (!left || !session || session.id !== id) return undefined
   const placeId = readTodayChoice(now).placeId ?? left.placeId ?? state.gym?.activeLocationId

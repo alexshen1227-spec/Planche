@@ -8,7 +8,7 @@ import { STEP_BY_ID } from '../../data/progressions'
 import { SPORT_KINDS, sportStart } from '../plan/sport'
 import { stableJson } from '../stableJson'
 import { isBackoffFor, LEG_VARIATIONS, preparesFor } from './bodyweightSteps'
-import { recordsZeroLoad } from './units'
+import { recordsZeroLoad, usesBandResistance } from './units'
 import { correctGymSet, mergeSetCorrections, readSetFieldTimes } from './setCorrections'
 import type { GymSetCorrection } from './types'
 import { FOCUS_LABEL, type GymFocus } from './focus'
@@ -981,6 +981,7 @@ export function reduceGym(gym: GymState | undefined, action: GymOp, now = Date.n
       const log = session?.exercises[action.exerciseIndex]
       const set = log?.sets[action.setIndex]
       if (!session || !log || !set) return gym
+      if (action.kg != null && usesBandResistance(GYM_EXERCISE_BY_ID[log.exerciseId])) return gym
       if (action.kg != null && (!Number.isFinite(action.kg) || action.kg < 0 || action.kg >= 1000 ||
         (action.kg === 0 && !recordsZeroLoad(GYM_EXERCISE_BY_ID[log.exerciseId])))) return gym
       if (action.reps !== undefined && (!Number.isInteger(action.reps) || action.reps < 0 || action.reps > maxCountFor(log.exerciseId))) return gym

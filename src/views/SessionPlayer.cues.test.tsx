@@ -12,6 +12,10 @@ import { makeAthlete } from '../lib/plan/wholeAthleteLoop'
 import { skillView } from '../lib/skills'
 import { readSignals } from '../lib/signals'
 import { buildPlan } from '../lib/coach'
+import { finalizeWorkoutWithPlan } from '../data/workouts'
+import { barMet, cameraFreePractice, qualifyingProgress } from '../lib/progression'
+import { addDays } from '../lib/time'
+import { Path } from './Path'
 
 /**
  * What the athlete hears during a hold, driven through the real player on a
@@ -171,6 +175,215 @@ it.each([false, true])('stops a front lever session after a joint report, includ
 })
 
 describe('what the athlete hears during a hold', () => {
+  const interruptedFlag: Workout = { id: 'short-flag', name: 'Short flag practice', focus: '', minutes: 10, kind: 'auto', skills: ['flag'],
+    blocks: [{ exerciseId: 'tuck-flag', section: 'main', role: 'skill', sets: 4, target: { kind: 'hold', sec: 3 }, firstSide: 'right', restSec: 30 }] }
+  function foreground(visible: boolean) {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: visible ? 'visible' : 'hidden' })
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+  }
+  const click = (name: RegExp | string) => fireEvent.click(screen.getByRole('button', { name }))
+
+  it('carries an odd set into the next independently scheduled flag visit through the actual player and Save', () => {
+    const start = makeAthlete({ skills: ['flag'], steps: { flag: 'flag-tuck' }, birthYear: 2010, kit: ['floor', 'pole'], active: 'home' })
+    localStorage.setItem('planchelab.v1', JSON.stringify(start))
+    const request = { source: 'auto' as const, skills: ['flag' as const], minutes: 35 }
+    const { workout } = finalizeWorkoutWithPlan(start, request, undefined, Date.now())
+    const keyIndex = workout.blocks.findIndex((b) => b.exerciseId === 'tuck-flag' && b.section === 'main' && b.role === 'skill')
+    expect(keyIndex).toBeGreaterThanOrEqual(0)
+    const ui = render(<StoreProvider><SessionPlayer workout={workout} onExit={() => {}} /></StoreProvider>)
+    click(/Begin session/)
+    for (let i = 0; i < keyIndex; i++) click('Skip exercise')
+    for (const side of ['Left', 'Right', 'Left']) {
+      expect(screen.getByText(`${side} side`, { exact: true })).toBeTruthy()
+      click(/lead-in$/)
+      click('Skip lead-in')
+      act(() => vi.advanceTimersByTime(8000))
+      click('Stop hold')
+      click('Skip rest')
+      act(() => vi.advanceTimersByTime(100))
+    }
+    click('Exit session')
+    click(/Finish early/)
+    click('Save session')
+    const saved: AppState = JSON.parse(localStorage.getItem('planchelab.v1')!)
+    expect(saved.sessions[0].sets.map((s) => s.side)).toEqual(['left', 'right', 'left'])
+    expect(saved.sessions[0].remaining?.blocks.find((b) => b.exerciseId === 'tuck-flag')?.firstSide).toBe('right')
+    ui.unmount()
+    vi.setSystemTime(addDays(Date.now(), 4))
+    const next = finalizeWorkoutWithPlan(saved, request, undefined, Date.now())
+    expect(next.workout.continuation).toBeUndefined()
+    const idx = next.workout.blocks.findIndex((b) => b.exerciseId === 'tuck-flag' && b.section === 'main' && b.role === 'skill')
+    expect(next.workout.blocks[idx].firstSide).toBe('right')
+    render(<StoreProvider><SessionPlayer workout={next.workout} onExit={() => {}} /></StoreProvider>)
+    click(/Begin session/)
+    for (let i = 0; i < idx; i++) click('Skip exercise')
+    expect(screen.getByText('Right side', { exact: true })).toBeTruthy()
+    expect(screen.getByText('fewer recent rounds on this side')).toBeTruthy()
+  })
+
+  it('takes a self-rated hold from training to the next-step self-assessment without inventing filmed progress', () => {
+    const athlete = seed('foundations', 1)
+    const old = addDays(Date.now(), -4)
+    athlete.sessions = [{ id: 'first-self-check', startedAt: old, endedAt: old + 300_000, stepId: 'foundations',
+      workoutKind: 'auto', workoutName: 'Foundations', sets: [{ exerciseId: 'ppp-hold', kind: 'hold', section: 'main',
+        value: 31, target: 30, at: old + 90_000, form: { rating: 'clean', confirmed: true } }] }]
+    localStorage.setItem('planchelab.v1', JSON.stringify(athlete))
+    const onViewPractice = vi.fn()
+    const workout: Workout = { id: 'two-planks', name: 'Foundations', focus: '', minutes: 10, kind: 'auto', skills: ['planche'],
+      blocks: [{ exerciseId: 'ppp-hold', section: 'main', role: 'skill', sets: 2, target: { kind: 'hold', sec: 30 }, restSec: 60 }] }
+    const player = render(<StoreProvider><SessionPlayer workout={workout} onExit={() => {}} onViewPractice={onViewPractice} /></StoreProvider>)
+    click(/Begin session/)
+    expect(screen.getByText(/After the hold, rate the shape you kept/)).toBeTruthy()
+    click(/lead-in$/)
+    click('Skip lead-in')
+    act(() => vi.advanceTimersByTime(38_000))
+    click('Stop hold')
+    fireEvent.click(screen.getByText('Check my form without filming'))
+    expect(screen.getByText('Ribs down, glutes squeezed, body one straight line')).toBeTruthy()
+    click('Clean')
+    expect(screen.getByText(/Your Clean rating is saved as self-rated practice/)).toBeTruthy()
+    click('Check my form without filming')
+    act(() => vi.advanceTimersByTime(65_000))
+    expect(screen.getByText('Rest over — finish reviewing to continue')).toBeTruthy()
+    click('Check my form without filming')
+    click('Exit session')
+    click(/Finish early/)
+    click('Save session')
+    click(/View Planche practice on Path/i)
+    expect(onViewPractice).toHaveBeenCalledWith('planche')
+    const saved: AppState = JSON.parse(localStorage.getItem('planchelab.v1')!)
+    expect(cameraFreePractice(saved, 'foundations', Date.now())).toMatchObject({ sets: 2, days: 2 })
+    expect(saved.stepId).toBe('foundations')
+    player.unmount()
+    render(<StoreProvider><Path startWorkout={() => {}} initialSkill="planche" /></StoreProvider>)
+    const practice = screen.getByRole('region', { name: 'Practice without filming' })
+    expect(within(practice).getByText(/2 of 2 separate practice days at 30s rated Clean by you/)).toBeTruthy()
+    click('Review Planche Lean readiness')
+    click('Skip ahead to Planche Lean')
+    click('I understand')
+    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('checkbox', { name: /I can already enter and leave Planche Lean in control/ }))
+    click('Continue')
+    click(/Yes — move me to Planche Lean/)
+    const placed: AppState = JSON.parse(localStorage.getItem('planchelab.v1')!)
+    expect(placed.stepId).toBe('lean')
+    expect(qualifyingProgress(placed, 'foundations').value).toBe(0)
+    expect(barMet(placed, 'foundations')).toBe(false)
+    expect(placed.achievements).toEqual(saved.achievements)
+    const next = finalizeWorkoutWithPlan(placed, { source: 'auto', skills: ['planche'], minutes: 35 }, undefined, addDays(Date.now(), 4))
+    expect(next.workout.blocks.some((b) => b.exerciseId === 'planche-lean' && b.section === 'main')).toBe(true)
+  })
+
+  it.each(['pain', 'missing pole'] as const)('keeps a teen’s self-check visible without proposing a harder flag during %s', (limit) => {
+    const flag = 'flag-tuck'
+    const athlete = makeAthlete({ skills: ['flag'], steps: { flag }, birthYear: 2010, kit: limit === 'pain' ? ['floor', 'pole'] : ['floor'], active: 'home' })
+    athlete.sessions = [-8, -4].map((d) => {
+      const at = addDays(Date.now(), d)
+      return { id: String(at), startedAt: at, endedAt: at + 90_000, stepId: 'foundations', workoutKind: 'auto', workoutName: 'Flag practice',
+        skills: { flag: { stepId: flag } }, sets: (['left', 'right'] as const).map((side, i) => ({ exerciseId: 'tuck-flag', kind: 'hold',
+          section: 'main', value: STEP_BY_ID[flag].unlockSec, target: STEP_BY_ID[flag].unlockSec, side, at: at + i * 60_000, form: { rating: 'clean', confirmed: true } })) }
+    })
+    if (limit === 'pain') athlete.symptoms = [{ id: 'shoulder-pain', at: Date.now() - 60_000, joints: 'pain', source: 'manual', regions: ['shoulder'] }]
+    localStorage.setItem('planchelab.v1', JSON.stringify(athlete))
+    render(<StoreProvider><Path startWorkout={() => {}} initialSkill="flag" /></StoreProvider>)
+    const card = within(screen.getByRole('region', { name: 'Practice without filming' }))
+    expect(card.getByText(/2 of 2 separate practice days.*on both sides rated Clean by you/)).toBeTruthy()
+    expect(card.queryByRole('button', { name: /readiness/ })).toBeNull()
+    expect(card.getByText(limit === 'pain' ? /coach clears normal training/ : /needs suitable equipment/)).toBeTruthy()
+  })
+
+  it('restores a short first hold across midnight, focuses the decision and timestamps the original side on Save', () => {
+    vi.setSystemTime(new Date(2026, 9, 31, 23, 59, 30))
+    startHold(interruptedFlag, 'tuck', 5)
+    holdFor(1.8)
+    const stoppedAt = Date.now()
+    foreground(false)
+    act(() => vi.advanceTimersByTime(120_000))
+    foreground(true)
+    const interrupted = loadDraft()!
+    expect(interrupted).toMatchObject({ interrupted: 0, interruptedRaw: 1.8, interruptedAt: { bi: 0, si: 0, stoppedAt, side: 'right' },
+      wasHolding: false, logs: [], pausedMs: 120_000 })
+    cleanup()
+    render(<StoreProvider><SessionPlayer workout={interrupted.workout} resumeFrom={interrupted} onExit={() => {}} /></StoreProvider>)
+    const heading = screen.getByRole('heading', { name: 'Your last hold was interrupted' })
+    expect(document.activeElement).toBe(heading)
+    expect(document.getElementById(heading.getAttribute('aria-describedby')!)?.textContent).toMatch(/Tuck Flag · right side.*1\.8s/)
+    fireEvent.keyDown(heading, { code: 'Space' })
+    expect((screen.getByRole('button', { name: /lead-in$/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect(loadDraft()?.interrupted).toBe(0)
+    click('Exit session')
+    click(/Finish early/)
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Your last hold was interrupted' }))
+    click('Log 0s')
+    click('Save session')
+    const [saved] = (JSON.parse(localStorage.getItem('planchelab.v1')!) as AppState).sessions
+    expect(saved).toMatchObject({ pausedMs: 120_000, sets: [{ at: stoppedAt, side: 'right', value: 0, raw: 1.8, timing: { method: 'interrupted' } }] })
+    expect(saved.remaining?.blocks[0]).toMatchObject({ sets: 3, firstSide: 'left' })
+    expect(loadDraft()).toBeNull()
+  })
+
+  it('lets an athlete redo a subsecond first hold from a raw pagehide snapshot without adding a set', () => {
+    startHold(interruptedFlag, 'tuck', 5)
+    holdFor(0.7)
+    act(() => window.dispatchEvent(new Event('pagehide')))
+    const draft = loadDraft()!
+    expect(draft).toMatchObject({ wasHolding: true, holdElapsed: 0.7, logs: [] })
+    cleanup()
+    render(<StoreProvider><SessionPlayer workout={draft.workout} resumeFrom={draft} onExit={() => {}} /></StoreProvider>)
+    expect(screen.getByRole('button', { name: 'Log 0s' })).toBeTruthy()
+    click('Redo the set')
+    expect(screen.getByText('Right side', { exact: true })).toBeTruthy()
+    expect((screen.getByRole('button', { name: /lead-in$/ }) as HTMLButtonElement).disabled).toBe(false)
+    expect(loadDraft()).toBeNull()
+    expect((JSON.parse(localStorage.getItem('planchelab.v1')!) as AppState).sessions).toHaveLength(0)
+  })
+
+  it('keeps the completed right hold, then logs a recovered left hold at its own stop time', () => {
+    startHold(interruptedFlag, 'tuck', 5)
+    holdFor(8)
+    click('Stop hold')
+    click('Skip rest')
+    act(() => vi.advanceTimersByTime(100))
+    click(/lead-in$/)
+    click('Skip lead-in')
+    holdFor(3.2)
+    const stoppedAt = Date.now()
+    foreground(false)
+    act(() => vi.advanceTimersByTime(120_000))
+    const draft = loadDraft()!
+    cleanup()
+    foreground(true)
+    render(<StoreProvider><SessionPlayer workout={draft.workout} resumeFrom={draft} onExit={() => {}} /></StoreProvider>)
+    click(/^Log 0.9s$/)
+    click('Exit session')
+    click(/Finish early/)
+    click('Save session')
+    const [saved] = (JSON.parse(localStorage.getItem('planchelab.v1')!) as AppState).sessions
+    expect(saved).toMatchObject({ pausedMs: 120_000, sets: [
+      { side: 'right', value: 5.7, timing: { method: 'stopwatch' } },
+      { side: 'left', at: stoppedAt, raw: 3.2, value: 0.9, timing: { method: 'interrupted' } },
+    ] })
+    expect(saved.remaining?.blocks[0]).toMatchObject({ sets: 2, firstSide: 'right' })
+  })
+
+  it('uses the original pause time for an older interrupted draft and lets the athlete explicitly leave the hold out', () => {
+    const pausedAt = Date.now() - 120_000
+    saveDraft({ sessionId: 'legacy-short-flag', workout: interruptedFlag, startedAt: pausedAt - 8000, pausedAt,
+      blockIndex: 0, setIndex: 1, logs: [{ exerciseId: 'tuck-flag', section: 'main', kind: 'hold', target: 3, value: 3, side: 'right', at: pausedAt - 5000 }],
+      wasHolding: false, holdElapsed: 0, restEndsAt: null, phase: 'ready', interrupted: 0, interruptedRaw: 1.1, interruptedAt: { bi: 0, si: 1 } })
+    const legacy = loadDraft()!
+    render(<StoreProvider><SessionPlayer workout={legacy.workout} resumeFrom={legacy} onExit={() => {}} /></StoreProvider>)
+    expect(loadDraft()?.interruptedAt?.stoppedAt).toBe(pausedAt)
+    click('Exit session')
+    click(/Finish early/)
+    expect((screen.getByRole('button', { name: 'Save session' }) as HTMLButtonElement).disabled).toBe(true)
+    click('Leave it out')
+    click('Save session')
+    const [saved] = (JSON.parse(localStorage.getItem('planchelab.v1')!) as AppState).sessions
+    expect(saved.sets.map((set) => set.side)).toEqual(['right'])
+    expect(saved.remaining?.blocks[0]).toMatchObject({ sets: 3, firstSide: 'left' })
+  })
+
   it('uses the first side for this exercise in a legacy mixed workout and saves the actual side', () => {
     const athlete = makeAthlete({ skills: ['flag', 'frontlever'], steps: { flag: 'flag-tuck', frontlever: 'fl-oneleg' },
       kit: ['floor', 'pole', 'pullup-bar'], active: 'home' })

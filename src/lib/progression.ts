@@ -2,7 +2,7 @@ import { EXERCISE_BY_ID } from '../data/exercises'
 import { STEP_BY_ID } from '../data/progressions'
 import type { AppState, AutoForm, FormCheck, FormIssue, FormRating, Session, SetLog, StepId, TrainingSurface } from '../types'
 import { trustedCameraEvidence } from './formEvidence'
-import { dayKey } from './time'
+import { addDays, dayKey } from './time'
 import { PROGRESSION_STOP_LATENCY_SEC, WALK_BACK_MAX_SEC } from './sessionTiming'
 
 export interface Qualification {
@@ -674,8 +674,54 @@ export function bestHoldPractice(state: Pick<AppState, 'sessions'>, stepId: Step
   return best.both ?? (best.left && best.right ? (best.left.value < best.right.value ? best.left : best.right) : undefined)
 }
 
+export function isCameraFreePracticeSet(set: SetLog, now: number) {
+  return set.section === 'main' && set.kind === 'hold' && set.value > 0 && comparableSupportSet(set, now) &&
+    !set.clipKey && !set.form?.clipKey && !set.form?.auto && !set.form?.visualReviewPassed && set.timing?.method !== 'video'
+}
+
+/** Practice feedback for athletes who train without recording. Only a person's own form
+ * rating counts toward the repeatability check. This never supplies verified hold credit. */
+export function cameraFreePractice(state: Pick<AppState, 'sessions'>, stepId: StepId, now: number) {
+  const step = STEP_BY_ID[stepId]
+  const since = addDays(now, -42)
+  const sided = EXERCISE_BY_ID[step.keyExerciseId].perSide
+  type Side = 'left' | 'right' | 'both'
+  const days = new Map<string, Map<Side, number>>()
+  let sets = 0, best = 0
+  for (const session of state.sessions) {
+    if (session.startedAt > now || session.endedAt < since || session.workoutName === 'Quick Log' || session.workoutKind === 'micro') continue
+    for (const set of session.sets) {
+      if (set.exerciseId !== step.keyExerciseId || set.at < since || !isCameraFreePracticeSet(set, now)) continue
+      sets++
+      best = Math.max(best, set.value)
+      const side = sided ? set.side : 'both'
+      if (!side || (session.checkIn && session.checkIn.joints !== 'good') || practiceHoldCredit(set, set.exerciseId) < step.unlockSec) continue
+      const day = dayKey(set.at)
+      const trained = days.get(day) ?? new Map<Side, number>()
+      trained.set(side, Math.min(trained.get(side) ?? Infinity, set.at))
+      days.set(day, trained)
+    }
+  }
+  if (!sets) return undefined
+  const completeDays = [...days.values()].flatMap((trained) => {
+    const at = sided ? Math.max(trained.get('left') ?? Infinity, trained.get('right') ?? Infinity) : trained.get('both')
+    return at !== undefined && Number.isFinite(at) ? [at] : []
+  })
+  return { sets, best, days: countSeparateDays(completeDays), needed: Math.max(2, step.repeatDays ?? 1) }
+}
+
 /** Sessions closer together than this are the same day's practice, wherever the clock is. */
 const SEPARATE_DAYS_MS = 18 * 3_600_000
+
+function countSeparateDays(timestamps: number[]): number {
+  let days = 0, last = Number.NEGATIVE_INFINITY
+  for (const at of timestamps.sort((a, b) => a - b)) {
+    if (at - last < SEPARATE_DAYS_MS) continue
+    days++
+    last = at
+  }
+  return days
+}
 
 /**
  * How many separate days a step's bar has been shown on with full evidence.
@@ -693,16 +739,7 @@ export function daysAtBar(
   const at = [...state.sessions, ...extraSessions]
     .filter((session) => session.workoutName !== 'Quick Log' && qualifyingSessionValue(session, stepId) >= step.unlockSec)
     .map((session) => session.startedAt)
-    .sort((a, b) => a - b)
-  let days = 0
-  let last = Number.NEGATIVE_INFINITY
-  for (const t of at) {
-    if (t - last >= SEPARATE_DAYS_MS) {
-      days += 1
-      last = t
-    }
-  }
-  return days
+  return countSeparateDays(at)
 }
 
 /**

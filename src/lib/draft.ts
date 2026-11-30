@@ -16,8 +16,8 @@ export const SKILL_DRAFT_KEY = 'planchelab.draft'
 /**
  * Older than this, a draft with nothing logged (a hold that was running when
  * the page went away) is yesterday's session, not an interruption. A draft
- * with logged sets never expires: those sets are the athlete's work, and the
- * 18 hours once deleted them — sets and all — without a word.
+ * with saved sets, a recorded interruption or a decision to skip/stop survives
+ * until the athlete finishes or discards it.
  */
 export const MAX_EMPTY_DRAFT_AGE_MS = 18 * 3_600_000
 
@@ -47,7 +47,7 @@ export interface SessionDraft {
   interrupted?: number
   /** The stopwatch reading behind `interrupted`, so the raw observation survives a reload. */
   interruptedRaw?: number
-  interruptedAt?: { bi: number; si: number }
+  interruptedAt?: { bi: number; si: number; stoppedAt?: number; side?: 'left' | 'right' }
   /** When training actually ended (the summary opened). Review time after it is not training. */
   endedAt?: number
   /** The athlete chose to finish before the plan was complete. */
@@ -114,6 +114,20 @@ export function saveDraft(input: DraftInput): void {
   }
 }
 
+/** The athlete still has a log-or-redo decision even when the stop allowance uses all the measured time. */
+export function hasPendingHold(draft: Pick<SessionDraft, 'wasHolding' | 'holdElapsed' | 'interrupted'>): boolean {
+  return (draft.wasHolding && draft.holdElapsed > 0) || hasInterruptedReading(draft.interrupted)
+}
+
+function hasInterruptedReading(value: unknown): boolean {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+export function hasSavedSkillWork(draft: Pick<SessionDraft, 'logs' | 'attemptReport' | 'interrupted' | 'skippedByBlock'>): boolean {
+  return Boolean(draft.logs.length || draft.attemptReport || Object.values(draft.skippedByBlock ?? {}).some((count) => count > 0) ||
+    hasInterruptedReading(draft.interrupted))
+}
+
 export function loadDraft(now = Date.now(), epoch?: string): SessionDraft | null {
   try {
     const raw = localStorage.getItem(SKILL_DRAFT_KEY)
@@ -124,19 +138,17 @@ export function loadDraft(now = Date.now(), epoch?: string): SessionDraft | null
     // Nothing logged and nothing mid-hold means nothing to lose — don't force
     // someone back into a session they only opened and walked away from. An
     // interrupted first hold still counts as work worth recovering.
-    const holdInFlight = d.wasHolding && d.holdElapsed > 1 || (d.interrupted ?? 0) > 0
     if (d.skippedByBlock) {
       d.skippedByBlock = Object.fromEntries(Object.entries(d.skippedByBlock).filter(([index, count]) =>
         Number.isInteger(Number(index)) && Number.isInteger(count) && count > 0 && count <= (d.workout.blocks?.[Number(index)]?.sets ?? 0)))
     }
-    if (d.logs.length === 0 && !holdInFlight && !d.attemptReport && !Object.keys(d.skippedByBlock ?? {}).length) {
+    if (!hasSavedSkillWork(d)) {
       // Another tab may own this still-empty workout. Reading it must not erase its snapshot.
-      if (now - d.savedAt > MAX_EMPTY_DRAFT_AGE_MS) clearDraft()
-      return null
-    }
-    if (d.logs.length === 0 && now - d.savedAt > MAX_EMPTY_DRAFT_AGE_MS) {
-      clearDraft()
-      return null
+      if (now - d.savedAt > MAX_EMPTY_DRAFT_AGE_MS) {
+        clearDraft()
+        return null
+      }
+      if (!hasPendingHold(d)) return null
     }
     // An old one is offered like any other, and the athlete is told how old.
     announceOldDraft(d, now)
@@ -150,11 +162,14 @@ export function loadDraft(now = Date.now(), epoch?: string): SessionDraft | null
  * What to tell the athlete about an unfinished session past the interruption
  * window, or null while it is still a recent interruption.
  */
-export function oldDraftNotice(draft: Pick<SessionDraft, 'savedAt' | 'logs'>, now = Date.now()): string | null {
+export function oldDraftNotice(draft: Pick<SessionDraft, 'savedAt' | 'logs' | 'interrupted' | 'attemptReport'>, now = Date.now()): string | null {
   if (!Number.isFinite(draft.savedAt) || now - draft.savedAt <= MAX_EMPTY_DRAFT_AGE_MS) return null
   const days = calendarDaysBetween(draft.savedAt, now)
   const when = days <= 0 ? 'earlier today' : days === 1 ? 'yesterday' : `${days} days ago`
   const sets = draft.logs.length
+  if (!sets && draft.interrupted !== undefined) return `Your first hold from ${when} is waiting. Open the workout to log it or redo it.`
+  if (!sets && draft.attemptReport) return `Your stopped workout from ${when} is ready to review.`
+  if (!sets) return `Your unfinished workout from ${when} is ready to review.`
   return `This unfinished session is from ${when}, with ${sets} ${sets === 1 ? 'set' : 'sets'} logged. Finish it to save those sets, or end it without saving.`
 }
 

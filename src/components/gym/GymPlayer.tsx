@@ -15,11 +15,12 @@ import { GymExerciseGuide } from './ExerciseGuide'
 import { ExercisePicker } from './ExercisePicker'
 import { ExerciseRating } from './ExerciseRating'
 import { VisitAdjustment } from './VisitAdjustment'
+import { gymWarmUp, rehearsalCue } from '../../lib/gym/warmUp'
 import { addedSetReps, conservative, FINISHER_LABEL, prefillReps, saveDraft, sessionFromDraft, type DraftItem, type GymDraft } from '../../lib/gym/draft'
 import { draftItemFor, replacementItem } from '../../lib/gym/draftItem'
 import { allowsUnloaded, countUnit, countWord, estimatedMaxGains, FIRST_ESTIMATE_NOTE, gymRecords, isFirstEstimate, isUnloadedSet, plyoGate, prescribedCount } from '../../lib/gym/progression'
 import type { GymLocation, Rating } from '../../lib/gym/types'
-import { displayLoad, entryLoad, formatLoad, minKgFor, recordsZeroLoad, stepKgFor, takesAddedLoad, toKg, unloadedLabel } from '../../lib/gym/units'
+import { canEnterLoad, displayLoad, entryLoad, formatLoad, minKgFor, recordsZeroLoad, stepKgFor, takesAddedLoad, toKg, unloadedLabel } from '../../lib/gym/units'
 import { easierDragonFlag } from '../../lib/gym/bodyweightSteps'
 import { continueGymSession, doubtedLoad, maxCountFor, newGymSessionId } from '../../lib/gym/state'
 import { gymBadges, type GymBadge } from '../../lib/plan/weekly'
@@ -508,6 +509,13 @@ export function GymPlayer({
   const plannedSets = draft.items.reduce((n, it) => n + it.sets.length, 0)
   const elapsed = Math.max(0, (draft.stopReport?.at ?? now) - (draft.resumedAt ?? draft.startedAt)) / 1000
   const earlierSets = previous?.exercises.reduce((n, log) => n + log.sets.length, 0) ?? 0
+  const warmUp = gymWarmUp(draft, now, previous)
+  const firstLift = !stale && !draft.stopReport && split && warmUp.remainingMin > 0 && draft.items.find((it) =>
+    !it.held && it.sets.some((s) => !s.done) && canDoHere(it.exerciseId, here))
+  const warmUpLift = firstLift ? GYM_EXERCISE_BY_ID[firstLift.exerciseId] : undefined
+  const finishWarmUpStep = (stage: 'rehearse' | 'complete') => {
+    if (canEdit()) update((d) => ({ ...d, warmUpProgress: { stage, at: Date.now() } }))
+  }
   const restLeft = rest ? (rest.until - now) / 1000 : 0
   const rating = (id: string): Rating | undefined => gym.ratings[id]
   const sheetItem = sh?.item !== undefined ? draft.items[sh.item] : undefined
@@ -566,6 +574,25 @@ export function GymPlayer({
 
       <main className="flex-1 overflow-y-auto px-4 pb-40 pt-3">
         <div className="mx-auto max-w-xl space-y-4">
+          {warmUpLift && <section aria-label="Gym warm-up" className="space-y-2 rounded-card border border-line bg-surface p-4">
+            <h2 className="text-title3 font-semibold">Warm up before your first set</h2>
+            <p className="text-caption text-ink3">{warmUp.minutes} min included in your session</p>
+            {warmUp.phase === 'move' ? <>
+              <p className="text-footnote text-ink2">{draft.avoidJoints?.some((j) => j === 'ankles' || j === 'knees' || j === 'hips')
+                ? `Sit comfortably and gently move the joints you can use today for about ${warmUp.minutes - warmUp.rehearsalMin} min. Keep weight off the areas you are resting.`
+                : `Walk or march at an easy pace for about ${warmUp.minutes - warmUp.rehearsalMin} min. Keep your breathing comfortable.`}</p>
+              <p className="text-caption text-ink3">Then rehearse {warmUpLift.name.toLowerCase()}.</p>
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => finishWarmUpStep('rehearse')}>Easy movement done</Button>
+                <Button variant="ghost" onClick={() => finishWarmUpStep('complete')}>I’m already warmed up</Button>
+              </div>
+            </> : <>
+              <p className="text-body font-semibold">Rehearse {warmUpLift.name.toLowerCase()}</p>
+              <p className="text-footnote text-ink2">{rehearsalCue(warmUpLift)}</p>
+              <p className="text-caption text-ink3">Use the remaining {warmUp.rehearsalMin} min to practise the setup and rest before set 1.</p>
+              <Button onClick={() => finishWarmUpStep('complete')}>Warm-up complete</Button>
+            </>}
+          </section>}
           {!draft.stopReport && !stale && (draft.items.length > 0 || !!blockedGear?.length) && <div>
             <Button variant="secondary" onClick={() => openSheet({ kind: 'adjust' })}>Adjust remaining workout</Button>
             {!!blockedGear?.length && <p className="mt-1 text-caption text-ink2">Unavailable this visit · {blockedGear.map(locationEquipmentLabel).join(', ')}</p>}
@@ -601,7 +628,7 @@ export function GymPlayer({
                 <p className="mt-1 text-footnote text-ink2">{item.heldAfterReplan ? 'Completed before rebuilding the workout' : 'Completed before this check-in'}</p>
                 <ul className="mt-2 space-y-1 text-footnote text-ink2">
                   {item.sets.filter((s) => s.done).map((s, j) => <li key={j}>
-                    Set {j + 1} · {countWord(ex, s.reps, item.plan)}{s.load !== undefined ? ` · ${s.load} ${item.unit}` : ''}{s.rpe ? ` · RPE ${s.rpe}` : ''}
+                    Set {j + 1} · {countWord(ex, s.reps, item.plan)}{s.load !== undefined && canEnterLoad(ex, location, s.load) ? ` · ${s.load} ${item.unit}` : ''}{s.rpe ? ` · RPE ${s.rpe}` : ''}
                   </li>)}
                 </ul>
               </section>
@@ -717,7 +744,7 @@ export function GymPlayer({
                             {item.previous[j].rpe !== undefined ? ` @${item.previous[j].rpe}` : ''} · tap to use
                           </button>
                         ) : null}
-                        {ex.load !== 'bodyweight' || addedLoad || s.load !== undefined ? (
+                        {canEnterLoad(ex, location, s.load) ? (
                           <Stepper
                             value={s.load ?? (addedLoad ? 0 : undefined)}
                             first={entryLoad(minKgFor(ex, location) ?? step, item.unit)}

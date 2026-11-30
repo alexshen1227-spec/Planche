@@ -1,5 +1,5 @@
 import { lazy, startTransition, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import type { CheckIn, Tab, Workout, WorkoutRequest } from './types'
+import type { CheckIn, SkillId, Tab, Workout, WorkoutRequest } from './types'
 import { useStore } from './lib/store'
 import { loadDraft } from './lib/draft'
 import { BACKUP_RESUME_EVENT, type OpenBackupWorkout } from './lib/backupWorkouts'
@@ -98,6 +98,7 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
   const [askCheckIn, setAskCheckIn] = useState(false)
   /** A just-saved session to open in History, from the celebration screen. */
   const [focusSessionId, setFocusSessionId] = useState<string | null>(null)
+  const [practiceSkill, setPracticeSkill] = useState<SkillId>()
   const [checkInContext, setCheckInContext] = useState<CheckInContext>({})
 
   useEffect(() => {
@@ -270,7 +271,7 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
             />
           ) : null}
           {tab === 'train' ? <Train startWorkout={startWorkout} entryPreset={gymEntry} onEntryUsed={() => setGymEntry(null)} onGymWorkoutChange={setGymWorkoutOpen} /> : null}
-          {tab === 'path' ? <Path startWorkout={startWorkout} /> : null}
+          {tab === 'path' ? <Path startWorkout={startWorkout} initialSkill={practiceSkill} /> : null}
           {tab === 'library' ? <Library /> : null}
           {tab === 'stats' ? <Stats focusSessionId={focusSessionId} onFocused={() => setFocusSessionId(null)} /> : null}
           {tab === 'settings' ? <Settings go={setTab} /> : null}
@@ -346,6 +347,13 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
             setActiveWorkout(null)
             setFocusSessionId(sessionId)
             setTab('stats')
+          }}
+          onViewPractice={(skill) => {
+            setResuming(false)
+            setAskCheckIn(false)
+            setActiveWorkout(null)
+            setPracticeSkill(skill)
+            setTab('path')
           }}
         />
         </Suspense>

@@ -280,7 +280,7 @@ export interface SideGap {
 export function unilateralPractice(sessions: readonly Session[], now: number) {
   type Side = NonNullable<SetLog['side']>
   type Pair = { left: SetLog[]; right: SetLog[] }
-  const readings = new Map<string, { at: number; sides: Set<Side>; pairs: { left: SetLog; right: SetLog }[] }>()
+  const readings = new Map<string, { at: number; sides: Set<Side>; balance: number; pairs: { left: SetLog; right: SetLog }[] }>()
   const since = addDays(now, -28)
   for (const session of sessions) {
     if (session.workoutName === 'Quick Log' || session.startedAt > now || session.endedAt < since) continue
@@ -298,19 +298,20 @@ export function unilateralPractice(sessions: readonly Session[], now: number) {
       visits.set(set.exerciseId, visit)
     }
     for (const [exerciseId, visit] of visits) {
-      const history = readings.get(exerciseId) ?? { at: 0, sides: new Set<Side>(), pairs: [] }
+      const history = readings.get(exerciseId) ?? { at: 0, sides: new Set<Side>(), balance: 0, pairs: [] }
       if (visit.at > history.at) {
         history.at = visit.at
         history.sides = visit.sides
       }
       for (const pair of visit.setups.values()) {
+        history.balance += pair.left.length - pair.right.length
         const count = Math.min(pair.left.length, pair.right.length)
         for (let i = 0; i < count; i++) history.pairs.push({ left: pair.left[i], right: pair.right[i] })
       }
       readings.set(exerciseId, history)
     }
   }
-  const guidance = new Map<string, { firstSide: Side; reason: 'unpaired' | 'gap'; gap?: SideGap }>()
+  const guidance = new Map<string, { firstSide: Side; reason: 'unpaired' | 'rounds' | 'gap'; gap?: SideGap }>()
   for (const [exerciseId, history] of readings) {
     const pairs = history.pairs.sort((a, b) => Math.max(b.left.at, b.right.at) - Math.max(a.left.at, a.right.at)).slice(0, 3)
     const left = median(pairs.map((pair) => capacityReading(pair.left)))
@@ -324,7 +325,13 @@ export function unilateralPractice(sessions: readonly Session[], now: number) {
       const consistent = pairs.filter((pair) => capacityReading(pair[weakSide]) < capacityReading(pair[strongSide])).length >= 2
       if (consistent && gapPct >= 0.15) gap = { exerciseId, weakSide, weakMean, strongMean, gapPct }
     }
-    if (history.sides.size === 1) {
+    // A visit can contain both sides and still end halfway through a pair. A shorter
+    // side gets first turn unless that would leave the other two or more rounds behind.
+    const owed = history.balance > 0 ? 'right' : history.balance < 0 ? 'left' : undefined
+    if (owed && (!gap || gap.weakSide !== owed && Math.abs(history.balance) >= 2)) {
+      const onlyOther = history.sides.size === 1 && !history.sides.has(owed)
+      guidance.set(exerciseId, { firstSide: owed, reason: onlyOther ? 'unpaired' : 'rounds', ...(gap ? { gap } : {}) })
+    } else if (history.sides.size === 1) {
       guidance.set(exerciseId, { firstSide: history.sides.has('left') ? 'right' : 'left', reason: 'unpaired' })
     } else if (gap) guidance.set(exerciseId, { firstSide: gap.weakSide, reason: 'gap', gap })
   }
@@ -485,6 +492,8 @@ export interface Signals {
   chronicDailyStrain: number | null
   /** Left/right imbalance on unilateral work, when both sides have data. */
   sideGap: SideGap | null
+  /** When fewer recent working rounds decide the first turn, independently of measured strength. */
+  owedSide?: 'left' | 'right'
   /** The most recent joint report from any source. */
   lastCheckIn?: ReadinessAnswer
   daysSinceCheckIn: number | null
@@ -663,7 +672,8 @@ export function readSignals(state: AppState, now = Date.now(), freshCheckIn?: Ch
     chronicDailyStrain !== null && chronicDailyStrain > 5 ? acute / (chronicDailyStrain * 2.5) : null
 
   // ——— Left/right balance on unilateral work ———
-  const sideGap = EXERCISE_BY_ID[keyId]?.perSide ? unilateralPractice(sessions, now).get(keyId)?.gap ?? null : null
+  const sidePractice = EXERCISE_BY_ID[keyId]?.perSide ? unilateralPractice(sessions, now).get(keyId) : undefined
+  const sideGap = sidePractice?.gap ?? null
 
   // ——— Key-hold training performance, measured robustly ———
   // This is deliberately broader than progression credit. Unlocks remain
@@ -1160,6 +1170,7 @@ export function readSignals(state: AppState, now = Date.now(), freshCheckIn?: Ch
     readinessLoad,
     chronicDailyStrain,
     sideGap,
+    ...(sidePractice && sidePractice.reason !== 'gap' ? { owedSide: sidePractice.firstSide } : {}),
     lastCheckIn,
     daysSinceCheckIn,
     persistentComplaint,

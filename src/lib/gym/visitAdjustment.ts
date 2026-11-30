@@ -8,6 +8,7 @@ import { replacementItem } from './draftItem'
 import { splitCoverage, type GymFocus } from './focus'
 import { lastWorkingSet, nextPairAt, partnerIndex, useStraightSets } from './pairedSets'
 import { countUnit, plyoGate } from './progression'
+import { gymWarmUp } from './warmUp'
 import type { GoalWeights, GymLocation, GymSession, Rating } from './types'
 
 export interface VisitOptions {
@@ -33,8 +34,7 @@ function workSeconds(item: DraftItem, set: DraftSet): number {
 
 /** Estimate working time, changes of station and prescribed rests. The last set needs no post-workout rest. */
 export function remainingSeconds(draft: GymDraft, now: number, previous?: GymSession): number {
-  const started = previous?.exercises.some((e) => e.sets.length) || draft.items.some((it) => it.sets.some((set) => set.done))
-  const warmUp = started ? 0 : (draft.warmUpMin ?? 6) * 60
+  const warmUp = gymWarmUp(draft, now, previous).remainingMin * 60
   let clock = Math.max(now, draft.rest?.until ?? 0) + warmUp * 1000, lastRest = 0, stations = 0
   const taken = new Set<number>()
   for (const [i, item] of draft.items.entries()) {

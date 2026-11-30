@@ -9,10 +9,10 @@ import type { OverdueMuscle } from './catchUp'
 import { readRoutine } from './routines'
 import type { GymRoutine } from './types'
 import { partnerIndex, useStraightSets } from './pairedSets'
-import { dayKey } from '../time'
-import { entryLoad, recordsZeroLoad, toKg, unitFor } from './units'
+import { savedWorkout } from '../plan/savedWorkout'
+import { comparableLoadKg, entryLoad, recordsZeroLoad, toKg, unitFor, usesBandResistance } from './units'
 import type { Unit } from '../../data/gym/catalog'
-import type { AttemptSymptom, Profile } from '../../types'
+import type { AttemptSymptom, Profile, Session } from '../../types'
 
 /** A gym session in progress, mirrored to storage on every change so a dying tab loses nothing. */
 export interface DraftSet extends GymSetEntry {
@@ -57,11 +57,10 @@ export function previousSets(
   const ex = GYM_EXERCISE_BY_ID[exerciseId]
   const last = comparablePerformance(sessions, exerciseId, locationId, now, (s) => countUnit(ex, s) === countUnit(ex))
   if (!last) return undefined
-  return last.sets.map((s) => ({
-    ...(s.kg !== undefined ? { load: entryLoad(s.kg, unit) } : {}),
-    reps: s.reps,
-    ...(s.rpe !== undefined ? { rpe: s.rpe } : {}),
-  }))
+  return last.sets.map((s) => {
+    const kg = comparableLoadKg(ex, s)
+    return { ...(kg !== undefined ? { load: entryLoad(kg, unit) } : {}), reps: s.reps, ...(s.rpe !== undefined ? { rpe: s.rpe } : {}) }
+  })
 }
 
 export interface GymDraft {
@@ -72,6 +71,8 @@ export interface GymDraft {
   /** The minutes and warm-up the plan was built for, so a newer builder can rebuild it to the same budget. */
   planMinutes?: number
   warmUpMin?: number
+  /** Hands-on preparation is tracked separately from completed working sets. */
+  warmUpProgress?: { stage: 'rehearse' | 'complete'; at: number }
   edited?: true
   epoch?: string
   startedAt: number
@@ -213,13 +214,27 @@ export function loadDraft(epoch?: string): GymDraft | null {
     const d = JSON.parse(raw) as GymDraft
     if (!d || typeof d.id !== 'string' || !Array.isArray(d.items)) return null
     if (d.epoch && epoch && d.epoch !== epoch) return null
-    const items = d.items.filter((it) => it && typeof it.exerciseId === 'string' && it.exerciseId in GYM_EXERCISE_BY_ID)
+    const items = d.items.filter((it) => it && typeof it.exerciseId === 'string' && it.exerciseId in GYM_EXERCISE_BY_ID).map(clearBandLoadTargets)
     const legacy = d.planRevision === undefined && !d.edited && !d.resumeFrom && !d.stopReport && (d.volumeFactor ?? 1) > 0.6
     const { routine, ...base } = d
     const savedRoutine = readRoutine(routine)
     return { ...base, ...(savedRoutine ? { routine: savedRoutine } : {}), items: legacy ? items.map(restoreLegacyPrefills) : items }
   } catch {
     return null
+  }
+}
+
+/** Old weight entries stay on finished sets. A future band set carries only its rep target. */
+function clearBandLoadTargets(item: DraftItem): DraftItem {
+  if (!usesBandResistance(GYM_EXERCISE_BY_ID[item.exerciseId])) return item
+  return {
+    ...item,
+    sets: item.sets.map((set) => set.done || set.load === undefined ? set : { ...set, load: undefined, loadEdited: undefined }),
+    ...(item.previous ? { previous: item.previous.map(({ reps, rpe }) => ({ reps, rpe })) } : {}),
+    ...(item.suggestion?.kg !== undefined ? { suggestion: {
+      reps: item.plan.range, targetRpe: item.plan.targetRpe, kind: 'bodyweight',
+      why: 'Repeat with the same band and starting stretch. Log the reps you can control.',
+    } } : {}),
   }
 }
 
@@ -336,12 +351,9 @@ export function remainingSetCount(plan?: GymRemainder): number {
   return plan?.items.reduce((n, it) => n + it.sets.length, 0) ?? 0
 }
 
-export function latestPartialToday(sessions: GymSession[] = [], now = Date.now()): GymSession | undefined {
-  const today = dayKey(now)
-  const latest = sessions.reduce<GymSession | undefined>((last, s) =>
-    s.startedAt <= now && (dayKey(s.startedAt) === today || (s.endedAt <= now && dayKey(s.endedAt) === today)) &&
-      (!last || s.endedAt > last.endedAt) ? s : last, undefined)
-  return latest?.completion === 'partial' ? latest : undefined
+export function latestPartialToday(sessions: GymSession[] = [], now = Date.now(), skills: Session[] = []): GymSession | undefined {
+  const saved = savedWorkout(sessions, skills, now)
+  return saved?.kind === 'gym' ? saved.session : undefined
 }
 
 /** Keep the original prescription, unit and location, and leave saved sets in history. */
@@ -387,7 +399,7 @@ export function resumePartial(session: GymSession, avoid: Joint[] = [], location
 }
 
 export function draftItemFromRemaining(it: RemainingLift, allowPair: boolean): DraftItem {
-  return {
+  return clearBandLoadTargets({
     exerciseId: it.exerciseId, plan: { range: it.repRange, targetRpe: it.targetRpe, ...(it.measure ? { measure: it.measure } : {}) }, restSec: it.restSec, unit: it.unit,
     ...(it.finisherOf ? { finisherOf: it.finisherOf } : {}),
     ...(it.catchUp ? { catchUp: it.catchUp } : {}),
@@ -404,7 +416,7 @@ export function draftItemFromRemaining(it: RemainingLift, allowPair: boolean): D
       ...(it.variationTrial ? { variationTrial: it.variationTrial } : {}),
       ...(it.trialReps && (preparesFor(it.exerciseId) === 'push-up' ? { floorPushupTrial: it.trialReps } : { pullupTrial: it.trialReps })),
     } } : {}),
-  }
+  })
 }
 
 /** Age from the profile, when known. */

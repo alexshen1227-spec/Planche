@@ -11,6 +11,7 @@ import { AFTER_OPENER_WARM_UP_MIN, gymToday, MIN_GYM_MINUTES, skillFamily, skill
 import { weekForChoice } from '../../lib/plan/currentWeek'
 import { dayStage, gymPlaceLine, gymPreset, openerLine, remainingLifts, resolveGymPlace, steerInput, trainedToday, type GymEntry, type GymPreset } from '../../lib/plan/screens'
 import { usePlanClock } from '../../lib/plan/usePlanClock'
+import { savedWorkout } from '../../lib/plan/savedWorkout'
 import { useDayMarks, useNextBlock } from '../../lib/plan/nextBlock'
 import { chooseGymRoutine, useTodayChoice } from '../../lib/plan/todayChoice'
 import { useToday } from '../../lib/useToday'
@@ -84,10 +85,12 @@ export function GymHub({
   const [again, setAgain] = useState(false)
   const marks = useDayMarks(todayKey)
   const remembered = useNextBlock<GymPreset>(todayKey)
-  const stage = dayStage(state, today, Date.now(), marks)
+  const now = Date.now()
+  const saved = savedWorkout(gym?.sessions, state.sessions, now)
+  const stage = dayStage(state, today, now, marks, saved)
   const finished = stage === 'done'
   const endedAtRest = marks.ended && !trainedToday(state)
-  const partial = finished ? latestPartialToday(gym?.sessions) : undefined
+  const partial = finished && saved?.kind === 'gym' && !saved.overnight ? saved.session : undefined
   // The opener is saved and the lifts are what is left: no second opener, and the lifts keep the minutes the day planned.
   const liftsNext = stage === 'lifts-next'
   const [editingLifts, setEditingLifts] = useState(false)
@@ -341,20 +344,28 @@ export function GymHub({
     }
     const avoid = [...new Set([...sore.joints, ...joints])]
     const light = kind === 'pain' || sore.pain
+    const continuation = pending.resumeSessionId ? latestPartialToday(gym.sessions, Date.now(), state.sessions) : undefined
+    if (pending.resumeSessionId && (!continuation?.remaining || continuation.id !== pending.resumeSessionId)) {
+      setPending(null)
+      pushToast('The saved workout has changed. Open its latest entry in workout history.', 'info')
+      return
+    }
     if (open && !refreshOpen) {
+      if (continuation && open.id !== continuation.id) {
+        setPending(null)
+        setResumable(open)
+        pushToast('Another gym workout is open. Finish it or discard its draft before continuing the saved workout.', 'info')
+        return
+      }
       setRunning(adaptOpenDraft(open, avoid, light, gym.locations.find((l) => l.id === open.locationId) ?? location))
       setPending(null)
       setResumable(null)
       return
     }
-    if (pending.resumeSessionId) {
+    if (continuation) {
       setPending(null)
-      if (!source?.remaining || source.completion !== 'partial') {
-        pushToast('The saved workout has changed. Open its latest entry in workout history.', 'info')
-        return
-      }
-      const originalPlace = gym.locations.find((l) => l.id === source.locationId)
-      const next = originalPlace && resumePartial(source, avoid, originalPlace)
+      const originalPlace = gym.locations.find((l) => l.id === continuation.locationId)
+      const next = originalPlace && resumePartial(continuation, avoid, originalPlace)
       if (next) setRunning(adaptOpenDraft(next, avoid, light))
       else pushToast(originalPlace ? 'None of the remaining lifts fit this joint check and equipment. Your completed sets are in history.' : 'The original training place was removed. Your completed sets are in history.', 'info')
       return

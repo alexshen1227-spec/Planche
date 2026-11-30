@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AutoForm, FormCheck, FormIssue, FormRating, SetLog } from '../types'
 import { EXERCISE_BY_ID } from '../data/exercises'
+import { stepForKeyExercise } from '../data/progressions'
 import { getClipBlob } from '../lib/clips'
 import {
   analyseClipDetailed,
@@ -248,6 +249,7 @@ export function FormCheckRow({
   restReportAction,
   onReportOpenChange,
   onReviewOpenChange,
+  onSelfCheckOpenChange,
   onHuman,
   onModel,
   onBusyChange,
@@ -274,6 +276,7 @@ export function FormCheckRow({
   onReportOpenChange?: (open: boolean) => void
   /** Fullscreen review opened or closed — the session holds its rest clock for it. */
   onReviewOpenChange?: (open: boolean) => void
+  onSelfCheckOpenChange?: (open: boolean) => void
   onHuman: (review: HumanReview) => void
   onModel: (reading: ModelReading) => void
   /** Per-operation busy reporting; only the operation that set busy can clear it. */
@@ -303,6 +306,12 @@ export function FormCheckRow({
   const [analysis, setAnalysis] = useState<PoseFormResult | null>(null)
   const [status, setStatus] = useState<'idle' | 'loading' | 'queued' | 'running'>('idle')
   const [showProblemReport, setShowProblemReport] = useState(false)
+  const [showSelfCheck, setShowSelfCheck] = useState(false)
+  useEffect(() => {
+    if (!showSelfCheck || !onSelfCheckOpenChange) return
+    onSelfCheckOpenChange(true)
+    return () => onSelfCheckOpenChange(false)
+  }, [showSelfCheck, onSelfCheckOpenChange])
   const [problemNote, setProblemNote] = useState('')
   const [reportSaving, setReportSaving] = useState(false)
   const [reportSaved, setReportSaved] = useState(false)
@@ -544,6 +553,7 @@ export function FormCheckRow({
   }
 
   const progressionFormPassed = passesProgressionFormCheck(value, exerciseId)
+  const selfCheck = !clipKey && !value?.auto && set?.kind === 'hold' && set.section === 'main' ? stepForKeyExercise(exerciseId) : undefined
   // What this hold's evidence earns, read off the set itself: the camera's clean seconds alone cannot say, because
   // only the filmed part of the counted hold is credited.
   const shortfall = set
@@ -650,6 +660,13 @@ export function FormCheckRow({
       <div className="text-[13px] font-semibold text-ink" id={`rating-${clipKey ?? exerciseId}`}>
         How did {setLabel ?? 'that set'} look?
       </div>
+      {selfCheck && <div className="mt-1 text-[12.5px] leading-relaxed text-ink2">
+        <button type="button" aria-expanded={showSelfCheck} onClick={() => setShowSelfCheck(!showSelfCheck)} className="min-h-11 py-2 font-semibold text-accent-text">Check my form without filming</button>
+        {showSelfCheck && <>
+          <ul className="mb-1 list-disc space-y-1 pl-5">{selfCheck.formChecks.map((cue) => <li key={cue}>{cue}</li>)}</ul>
+          <p>Rate Clean if these held throughout the set. Path tracks the time you checked yourself.</p>
+        </>}
+      </div>}
       <div className="mt-2 flex gap-2" role="group" aria-labelledby={`rating-${clipKey ?? exerciseId}`}>
         {RATING_CHOICES.map(([id, label]) => (
           <button
@@ -658,6 +675,7 @@ export function FormCheckRow({
               // Refs updated synchronously so an analysis resolving a moment
               // later sees this tap and defers to it.
               ratingRef.current = id
+              setShowSelfCheck(false)
               const nextIssues = id === 'clean' ? [] : issues
               issuesRef.current = nextIssues
               if (id !== 'clean') {

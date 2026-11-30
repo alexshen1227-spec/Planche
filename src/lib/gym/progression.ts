@@ -5,10 +5,11 @@ import {
   type GymExercise,
   type IntensityTier,
 } from '../../data/gym/exercises'
-import { formatLoad, maxKgFor, minKgFor, recordsZeroLoad, roundToStep, stepKgFor, takesAddedLoad, unitFor, unloadedLabel } from './units'
+import { comparableLoadKg, formatLoad, maxKgFor, minKgFor, recordsZeroLoad, roundToStep, stepKgFor, takesAddedLoad, unitFor, unloadedLabel, usesBandResistance } from './units'
 import type { GymExerciseLog, GymSession, GymSet } from './types'
 import type { StampedLocation } from './state'
 import { addDays, dayKey } from '../time'
+import { chronologicalLiftVisits, performedAt, performedSetVisits, visitEndedAt, type PerformedSetVisit } from './performedVisits'
 
 /**
  * Double progression (CONSENSUS — the standard way gyms program it, not a
@@ -25,12 +26,25 @@ export interface RepPlan {
 }
 
 /** Read both newer per-lift prescriptions and the outstanding sets in older partial workouts. */
-export function unfinishedLiftSets(session: GymSession, exerciseId: string): number {
+export function unfinishedLiftSets(session: GymSession, exerciseId: string, through = Infinity): number {
   const pending = session.remaining?.items.reduce((n, it) =>
     n + (it.exerciseId === exerciseId ? it.sets.filter((s) => !s.warmup).length : 0), 0) ?? 0
-  const missing = session.exercises.reduce((n, log) => n + (log.exerciseId === exerciseId && log.plannedWorkingSets ?
-    Math.max(0, log.plannedWorkingSets - log.sets.filter((s) => !s.warmup && s.reps > 0).length) : 0), 0)
-  return Math.max(pending, missing)
+  let missing = 0
+  let later = 0
+  for (const log of session.exercises) {
+    if (log.exerciseId !== exerciseId) continue
+    if (!log.plannedWorkingSets && !pending) continue
+    if (Number.isFinite(through) && log.sets.length && log.sets.every((s) => performedAt(session, s) > through)) continue
+    let completed = 0
+    for (const set of log.sets) {
+      if (set.warmup || set.reps <= 0) continue
+      if (performedAt(session, set) <= through) completed++
+      else later++
+    }
+    if (log.plannedWorkingSets) missing += Math.max(0, log.plannedWorkingSets - completed)
+  }
+  // With no saved prescription or remainder, later sets alone cannot tell us how many were originally planned.
+  return Math.max(pending ? pending + later : 0, missing)
 }
 
 /** A bodyweight movement that needs coaching to do well: dosed in a few slow reps. */
@@ -160,29 +174,27 @@ export interface MaxGain {
 }
 
 /**
- * Every time a session's best comparable estimate beat the best of the sessions before it on the same lift (same
- * place for a machine). A new max needs an earlier estimate from an earlier session: the first session has nothing
- * to beat, and a heavier set inside the same session is not a new max. Derived by replay, never stored.
+ * Every time a visit's best comparable estimate beat an earlier visit on the same lift (at the same place for a
+ * machine). Sets performed on one visit establish a single best. Derived by replay, never stored.
  */
 export function estimatedMaxGains(sessions: GymSession[]): MaxGain[] {
   const out: MaxGain[] = []
   const best = new Map<string, number>()
-  for (const s of [...sessions].sort((a, b) => a.startedAt - b.startedAt || a.endedAt - b.endedAt)) {
-    const today = new Map<string, { estimate: number; set: GymSet }>()
-    for (const log of s.exercises) {
-      const key = maxKey(log.exerciseId, s.locationId)
-      for (const set of log.sets) {
-        if (set.warmup || !(set.reps > 0)) continue
-        const e = comparableMax(set, log.exerciseId)
-        if (e !== null && e > (today.get(key)?.estimate ?? 0)) today.set(key, { estimate: e, set })
-      }
+  for (const { session, exerciseId, at, sets } of chronologicalLiftVisits(sessions)) {
+    const key = maxKey(exerciseId, session.locationId)
+    let top: { kg: number; set: GymSet } | undefined
+    for (const set of sets) {
+      if (set.warmup || !(set.reps > 0)) continue
+      const kg = comparableMax(set, exerciseId)
+      if (kg !== null && kg > (top?.kg ?? 0)) top = { kg, set }
     }
-    for (const [key, { estimate: e, set }] of today) {
-      const had = best.get(key)
-      const exerciseId = key.includes(':') ? key.slice(key.indexOf(':') + 1) : key
-      if (had !== undefined && e > had + 0.01) out.push({ sessionId: s.id, exerciseId, at: s.startedAt, endedAt: s.endedAt, kg: e, before: had, set })
-      if (had === undefined || e > had) best.set(key, e)
+    if (!top) continue
+    const had = best.get(key)
+    if (had !== undefined && top.kg > had + 0.01) {
+      const endedAt = visitEndedAt(session, { at, sets })
+      out.push({ ...top, sessionId: session.id, exerciseId, at, endedAt, before: had })
     }
+    if (had === undefined || top.kg > had) best.set(key, top.kg)
   }
   return out
 }
@@ -193,12 +205,19 @@ export function loadForReps(oneRepMax: number, reps: number, rpe: number): numbe
   return total <= 1 ? oneRepMax : oneRepMax / (1 + total / 30)
 }
 
-export interface LastPerformance {
+export interface LastPerformance extends PerformedSetVisit {
   session: GymSession
-  sets: GymSet[]
 }
 
-/** The latest session's working sets of this exercise — at this location when `locationId` is given. */
+function visitCutoff(at: number, before: number): number {
+  return Math.min(before, new Date(at).setHours(23, 59, 59, 999))
+}
+
+function doseRows(visit: LastPerformance, exerciseId: string): GymExerciseLog[] {
+  return visit.session.exercises.filter((log) => log.exerciseId === exerciseId && log.sets.some((set) => visit.sets.includes(set)))
+}
+
+/** Working sets from the latest performed visit. A visit cursor moves back without including the current visit. */
 export function lastPerformance(
   sessions: GymSession[],
   exerciseId: string,
@@ -206,16 +225,18 @@ export function lastPerformance(
   before = Infinity,
   keep?: (set: GymSet) => boolean,
   includeMisses = false,
+  beforeVisit = Infinity,
 ): LastPerformance | null {
   let latest: LastPerformance | null = null
   for (let i = sessions.length - 1; i >= 0; i--) {
     const s = sessions[i]
-    if (s.startedAt >= before || (latest && s.startedAt <= latest.session.startedAt)) continue
-    if (locationId !== undefined && s.locationId !== locationId) continue
-    const sets = s.exercises.flatMap((log) => log.exerciseId === exerciseId
-      ? log.sets.filter((set) => !set.warmup && (set.reps > 0 || (includeMisses && set.reps === 0)) &&
-        (set.at ?? s.startedAt) <= before && (!keep || keep(set))) : [])
-    if (sets.length) latest = { session: s, sets }
+    if (s.startedAt >= before || (locationId !== undefined && s.locationId !== locationId)) continue
+    for (const visit of performedSetVisits(s, exerciseId)) {
+      if (visit.at > before || visit.at >= beforeVisit || (latest && visit.at <= latest.at)) continue
+      const sets = visit.sets.filter((set) => !set.warmup && (set.reps > 0 || (includeMisses && set.reps === 0)) &&
+        performedAt(s, set) <= before && (!keep || keep(set)))
+      if (sets.length) latest = { session: s, at: visit.at, sets }
+    }
   }
   return latest
 }
@@ -233,7 +254,7 @@ export function comparablePerformance(sessions: GymSession[], exerciseId: string
   const ex = GYM_EXERCISE_BY_ID[exerciseId]
   if (!ex || !portableReps(ex) || local?.sets.some((s) => (s.kg ?? 0) > 0)) return local
   const latest = lastPerformance(sessions, exerciseId, undefined, now, (set) => !set.kg && (!keep || keep(set)), includeMisses)
-  return latest && (!local || latest.session.startedAt > local.session.startedAt) ? latest : local
+  return latest && (!local || latest.at > local.at) ? latest : local
 }
 
 /**
@@ -244,9 +265,12 @@ export function comparablePerformance(sessions: GymSession[], exerciseId: string
 export function sharedEstimate(sessions: GymSession[], exerciseId: string, before = Infinity): number | null {
   const ex = GYM_EXERCISE_BY_ID[exerciseId]
   if (!ex || !isFreeWeight(ex)) return null
-  const cutoff = Number.isFinite(before) ? before - LOAD_HISTORY_WINDOW : -Infinity
   const latest = lastPerformance(sessions, exerciseId, undefined, before, (set) => !isUnloadedSet(ex, set), true)
-  if (!latest || latest.session.startedAt < cutoff) return null
+  return estimateFromVisit(latest, exerciseId, before)
+}
+
+function estimateFromVisit(latest: LastPerformance | null, exerciseId: string, before: number): number | null {
+  if (!latest || (Number.isFinite(before) && latest.at < before - LOAD_HISTORY_WINDOW)) return null
   let best: number | null = null
   for (const set of latest.sets) {
     const e = estimateOneRepMax(set, exerciseId)
@@ -313,18 +337,18 @@ function failedStepsAbove(
   exerciseId: string,
   locationId: string | undefined,
   kg: number,
-  from: GymSession,
+  from: number,
   lo: number,
   targetRpe: number,
   keep: (set: GymSet) => boolean,
 ): number {
   let failed = 0
-  let before = from.startedAt
+  let before = from
   for (let i = 0; i < 16; i++) {
-    const prev = lastPerformance(sessions, exerciseId, locationId, before, keep, true)
+    const prev = lastPerformance(sessions, exerciseId, locationId, before, keep, true, before)
     if (!prev) break
-    if (from.startedAt - prev.session.startedAt > FAILED_STEP_MEMORY_DAYS * 86_400_000) break
-    before = prev.session.startedAt
+    if (from - prev.at > FAILED_STEP_MEMORY_DAYS * 86_400_000) break
+    before = prev.at
     const load = workingLoad(prev.sets.map((s) => s.kg ?? 0), 'heaviest')
     if (!(load > kg + 0.01)) continue
     const atHeavier = prev.sets.filter((s) => (s.kg ?? 0) === load)
@@ -351,6 +375,8 @@ function shortAtHighEffort(sets: GymSet[], floor: number, targetRpe: number): bo
 export interface LoadSuggestion {
   /** The comparable visit behind the current prescription, when one exists. */
   basedOnSessionId?: string
+  /** The day the lift was performed, including work resumed after the draft was opened. */
+  basedOnAt?: number
   /** kg, rounded to a load this location can make; absent when the app will not guess. */
   kg?: number
   /** Reps to aim for. */
@@ -420,15 +446,18 @@ export function suggestLoad(input: {
   const { exerciseId, location, sessions, plan, youth = false, now = Infinity } = input
   const ex = GYM_EXERCISE_BY_ID[exerciseId]
   const [lo, hi] = plan.range
-  const base: Pick<LoadSuggestion, 'reps' | 'targetRpe' | 'basedOnSessionId'> = { reps: plan.range, targetRpe: plan.targetRpe }
+  const base: Pick<LoadSuggestion, 'reps' | 'targetRpe' | 'basedOnSessionId' | 'basedOnAt'> = { reps: plan.range, targetRpe: plan.targetRpe }
   if (!ex) return { ...base, kind: 'first-time', why: 'Not a movement this app knows.' }
   // A set of a loaded movement with no weight logged says nothing about the load.
   const addedLoad = takesAddedLoad(ex, location)
   const keep = (set: GymSet) => countUnit(ex, set) === countUnit(ex) && !isUnloadedSet(ex, set) &&
     (!recordsZeroLoad(ex) || set.kg !== undefined) && (ex.load !== 'bodyweight' || !ex.stepFrom || addedLoad || !set.kg)
   const previous = comparablePerformance(sessions, exerciseId, location?.id, now, keep, true)
-  const last = previous && (!Number.isFinite(now) || previous.session.startedAt >= now - LOAD_HISTORY_WINDOW) ? previous : null
-  if (last) base.basedOnSessionId = last.session.id
+  const last = previous && (!Number.isFinite(now) || previous.at >= now - LOAD_HISTORY_WINDOW) ? previous : null
+  if (last) {
+    base.basedOnSessionId = last.session.id
+    base.basedOnAt = last.at
+  }
   const step = stepKgFor(ex, location)
   const top = maxKgFor(ex, location)
   const min = minKgFor(ex, location)
@@ -443,20 +472,21 @@ export function suggestLoad(input: {
       why: `Choose a load you can walk with for ${lo} seconds${ex.unilateral ? ' on each side' : ''} at a steady pace. Stop if you lose your position.` }
     if (ex.stepFrom === 'sled' && ex.distanceM) return { ...base, kind: 'first-time', targetReps: 1,
       why: `Push the sled ${ex.distanceM} m once per set. Start with a load you can move smoothly and log the plates you add. An empty sled is fine.` }
-    const shared = sharedEstimate(sessions, exerciseId, now)
-    if (shared !== null) {
+    const elsewhere = isFreeWeight(ex) ? lastPerformance(sessions, exerciseId, undefined, now, keep, true) : null
+    const shared = estimateFromVisit(elsewhere, exerciseId, now)
+    if (shared !== null && elsewhere) {
+      base.basedOnSessionId = elsewhere.session.id
+      base.basedOnAt = elsewhere.at
       const estimate = loadForReps(shared, hi, plan.targetRpe)
       let kg = roundToStep(estimate, step, top, min)
       // Under 18 a new place never asks for more than one step past what was really lifted last (the youth rule).
-      const elsewhereLast = lastPerformance(sessions, exerciseId, undefined, now, keep)
-      if (youth && elsewhereLast && step > 0) {
-        const lifted = workingLoad(elsewhereLast.sets.map((x) => x.kg ?? 0), 'heaviest')
+      if (youth && step > 0) {
+        const lifted = workingLoad(elsewhere.sets.map((x) => x.kg ?? 0), 'heaviest')
         if (lifted > 0) kg = Math.min(kg, youthCeiling(lifted, step, top, min))
       }
       if (external && (kg <= 0 || (min !== undefined && estimate < min))) return changeLift('Your starting estimate from the other gym is below the first available weight here.')
       // Time away follows the lift, not the place: a new gym does not forget it.
-      const elsewhere = lastPerformance(sessions, exerciseId, undefined, now, keep)
-      const awayDays = elsewhere && Number.isFinite(now) ? (now - elsewhere.session.startedAt) / 86_400_000 : 0
+      const awayDays = Number.isFinite(now) ? (now - elsewhere.at) / 86_400_000 : 0
       if (awayDays > STEP_DOWN_DAYS && step > 0 && kg > 0) {
         const lower = stepDownKg(kg, step, top, min)
         if (external && (lower <= 0 || lower >= kg)) return changeLift('Your return session calls for a lighter weight than this rack can supply.')
@@ -492,41 +522,42 @@ export function suggestLoad(input: {
     }
   }
   const working = last.sets
-  const unfinished = unfinishedLiftSets(last.session, exerciseId)
+  const unfinished = unfinishedLiftSets(last.session, exerciseId, visitCutoff(last.at, now))
   // Time away: a session this old says little about what the body can do today (CONSENSUS —
   // the usual return-to-training convention, not a measured rule), at any age.
   // Free weights carry between gyms, so the gap runs from the lift's latest session at any place
   // (work elsewhere is not time away); a machine's is its own place's.
-  const gapFrom = isFreeWeight(ex) ? (lastPerformance(sessions, exerciseId, undefined, now, keep) ?? last).session : last.session
-  const gapDays = Number.isFinite(now) ? (now - gapFrom.startedAt) / 86_400_000 : 0
+  const gapFrom = isFreeWeight(ex) ? lastPerformance(sessions, exerciseId, undefined, now, keep) ?? last : last
+  const gapDays = Number.isFinite(now) ? (now - gapFrom.at) / 86_400_000 : 0
   const stale = gapDays > NO_STEP_UP_DAYS
   const away = gapDays > STEP_DOWN_DAYS
   const weeksAway = Math.round(gapDays / 7)
   // The working load is where the working sets were done: the load most sets
   // used, the heavier one on a tie. A heavier top set before back-off sets is
   // not what the next session repeats.
-  const kg = workingLoad(working.map((s) => s.kg ?? 0), 'heaviest')
-  const atLoad = working.filter((s) => (s.kg ?? 0) === kg)
+  const setKg = (set: GymSet) => comparableLoadKg(ex, set) ?? 0
+  const kg = workingLoad(working.map(setKg), 'heaviest')
+  const atLoad = working.filter((s) => setKg(s) === kg)
   const hitTop = (s: GymSet) => s.reps >= hi && s.rpe !== undefined && s.rpe <= plan.targetRpe + 0.5
-  const singleDose = (s: GymSession) => {
-    const logs = s.exercises.filter((log) => log.exerciseId === exerciseId)
+  const singleDose = (visit: LastPerformance) => {
+    const logs = doseRows(visit, exerciseId)
     return logs.length === 1 && logs[0].sets.filter((set) => !set.warmup).length === 1 &&
-      (logs[0].plannedWorkingSets === 1 || (logs[0].plannedWorkingSets === undefined && s.completion === 'full' && !!logs[0].repRange))
+      (logs[0].plannedWorkingSets === 1 || (logs[0].plannedWorkingSets === undefined && visit.session.completion === 'full' && !!logs[0].repRange))
   }
-  const single = !stale && !unfinished && atLoad.length === 1 && hitTop(atLoad[0]) && singleDose(last.session)
-  const previousSingle = single ? lastPerformance(sessions, exerciseId, location?.id, last.session.startedAt, keep, true) : null
-  const repeatedSingle = Boolean(previousSingle && singleDose(previousSingle.session) &&
-    dayKey(previousSingle.session.startedAt) !== dayKey(last.session.startedAt) &&
-    last.session.startedAt - previousSingle.session.startedAt <= NO_STEP_UP_DAYS * 86_400_000 &&
-    !unfinishedLiftSets(previousSingle.session, exerciseId) && (previousSingle.sets[0].kg ?? 0) === kg && hitTop(previousSingle.sets[0]))
+  const priorVisit = () => lastPerformance(sessions, exerciseId, location?.id, last.at, keep, true, last.at)
+  const recentCompleted = (prior: LastPerformance) => dayKey(prior.at) !== dayKey(last.at) &&
+    last.at - prior.at <= NO_STEP_UP_DAYS * 86_400_000 && !unfinishedLiftSets(prior.session, exerciseId, visitCutoff(prior.at, last.at))
+  const single = !stale && !unfinished && atLoad.length === 1 && hitTop(atLoad[0]) && singleDose(last)
+  const previousSingle = single ? priorVisit() : null
+  const repeatedSingle = Boolean(previousSingle && singleDose(previousSingle) && recentCompleted(previousSingle) &&
+    setKg(previousSingle.sets[0]) === kg && hitTop(previousSingle.sets[0]))
   // A pair of deliberately programmed singles on separate days can establish the
   // same repeatability. Stopping after one of several prescribed sets cannot.
   const allTop = !stale && !unfinished && (atLoad.length >= 2 || repeatedSingle) && atLoad.every(hitTop)
   const reachedTopOnPreviousVisit = () => {
-    const before = previousSingle ?? lastPerformance(sessions, exerciseId, location?.id, last.session.startedAt, keep, true)
-    if (!before || dayKey(before.session.startedAt) === dayKey(last.session.startedAt) ||
-        last.session.startedAt - before.session.startedAt > NO_STEP_UP_DAYS * 86_400_000 || unfinishedLiftSets(before.session, exerciseId)) return false
-    const prior = before.sets.filter((s) => (s.kg ?? 0) === kg)
+    const before = previousSingle ?? priorVisit()
+    if (!before || !recentCompleted(before)) return false
+    const prior = before.sets.filter((s) => setKg(s) === kg)
     return (prior.length >= 2 || repeatedSingle) && prior.every(hitTop)
   }
   const anyShort = atLoad.some((s) => s.reps < lo)
@@ -536,10 +567,9 @@ export function suggestLoad(input: {
   // in two sessions running is repeatable: that earns one step.
   const unratedTwice = (() => {
     if (stale || unfinished || allTop || atLoad.length < 2 || atLoad.some((s) => s.rpe !== undefined) || !atLoad.every((s) => s.reps >= hi)) return false
-    const before = lastPerformance(sessions, exerciseId, location?.id, last.session.startedAt, keep, true)
-    if (!before || unfinishedLiftSets(before.session, exerciseId) || dayKey(before.session.startedAt) === dayKey(last.session.startedAt) ||
-        last.session.startedAt - before.session.startedAt > NO_STEP_UP_DAYS * 86_400_000) return false
-    const prior = before.sets.filter((s) => (s.kg ?? 0) === kg)
+    const before = priorVisit()
+    if (!before || !recentCompleted(before)) return false
+    const prior = before.sets.filter((s) => setKg(s) === kg)
     return prior.length >= 2 && prior.every((s) => s.reps >= hi && (s.rpe === undefined || s.rpe <= plan.targetRpe + 0.5))
   })()
   const failing = failedWithoutEffort(atLoad, lo)
@@ -556,12 +586,13 @@ export function suggestLoad(input: {
     let closest = grid
     let gap = distance(grid) > 0.001 ? distance(grid) : Infinity
     for (const visit of sessions) {
-      if (visit.locationId !== location.id || visit.startedAt >= now || visit.startedAt < (location.fieldTimes?.gear ?? 0)) continue
+      if (visit.locationId !== location.id || visit.startedAt >= now) continue
       for (const row of visit.exercises) {
         if (GYM_EXERCISE_BY_ID[row.exerciseId]?.stepFrom !== ex.stepFrom) continue
         for (const set of row.sets) {
           const weight = set.kg
-          if (weight === undefined || set.reps <= 0 || set.at > now || set.unit !== unit ||
+          const at = performedAt(visit, set)
+          if (weight === undefined || set.reps <= 0 || at > now || at < (location.fieldTimes?.gear ?? 0) || set.unit !== unit ||
             weight < (min ?? 0) || (top !== undefined && weight > top)) continue
           const diff = distance(weight)
           if (diff > 0.001 && diff < gap) { closest = weight; gap = diff }
@@ -642,7 +673,8 @@ export function suggestLoad(input: {
     const targetReps = repeatable ?? Math.max(1, Math.min(hi, typical + (easy ? 1 : grinding || away ? -1 : 0)))
     let why = `Last time you did ${atLoad.map((s) => s.reps).join(', ')} reps. Aim for ${targetReps} clean reps per set.${incompleteWhy ? ' ' + incompleteWhy : ''}`
     if (reps[0] === 0 || (grinding && typical < lo)) why += ` Swap to an easier version if you need help reaching ${lo} with reps to spare.`
-    if (allTop) why += ' When every set feels controlled, try a harder variation.'
+    if (usesBandResistance(ex)) why += ' Use the same band and starting stretch for this target.'
+    else if (allTop) why += ' When every set feels controlled, try a harder variation.'
     return { ...base, kind: 'bodyweight', targetReps, why }
   }
   const lower = adjacent(kg, false)
@@ -686,7 +718,7 @@ export function suggestLoad(input: {
   // A step that fell short lately is not tried again on the same evidence: the sets that earned it last time did
   // not hold at the heavier load. Reps past the top of the range are the proof that there is room (double
   // progression, CONSENSUS; the extra bar is the app's own rule, not a measured one).
-  const failedSteps = wantsUp ? failedStepsAbove(sessions, exerciseId, location?.id, kg, last.session, lo, plan.targetRpe, keep) : 0
+  const failedSteps = wantsUp ? failedStepsAbove(sessions, exerciseId, location?.id, kg, last.at, lo, plan.targetRpe, keep) : 0
   const retryBar = hi + FAILED_STEP_EXTRA_REPS * Math.min(failedSteps, FAILED_STEP_CAP)
   // Under 18 a step that is a large share of the load is earned with reps first, however the equipment is graded.
   const youthNext = youth && wantsUp && kg > 0 ? next : 0
@@ -852,33 +884,36 @@ export function isFirstEstimate(rec: Pick<GymRecord, 'e1rmSessions'> | undefined
 /** Records per exercise, derived by replaying history — never stored, never edited. */
 export function gymRecords(sessions: GymSession[], locationId?: string): Record<string, GymRecord> {
   const out: Record<string, GymRecord> = {}
-  const ordered = [...sessions].sort((a, b) => a.startedAt - b.startedAt)
+  const visits = chronologicalLiftVisits(sessions)
   // A machine's estimate is only comparable inside one place: the record is the one at the place it was last used.
   const lastPlace = new Map<string, string>()
-  for (const s of ordered) for (const log of s.exercises) if (log.sets.some((x) => !x.warmup && x.reps > 0)) lastPlace.set(log.exerciseId, s.locationId)
-  for (const s of ordered) {
-    const estimated = new Set<string>()
-    for (const log of s.exercises) {
-      const rec = (out[log.exerciseId] ??= { exerciseId: log.exerciseId })
-      const assisted = Boolean(GYM_EXERCISE_BY_ID[log.exerciseId]?.assisted)
-      const sameBar = maxKey(log.exerciseId, s.locationId) === log.exerciseId || (locationId ?? lastPlace.get(log.exerciseId)) === s.locationId
-      for (const set of log.sets) {
-        if (set.warmup || !(set.reps > 0)) continue
-        const e = sameBar ? estimateOneRepMax(set, log.exerciseId) : null
-        if (e !== null) estimated.add(log.exerciseId)
-        if (e !== null && (!rec.bestE1rm || e > rec.bestE1rm.kg)) rec.bestE1rm = { kg: e, at: set.at, locationId: s.locationId, set }
-        // The heaviest load follows the same rule as the estimate: a machine's weight stack is only comparable inside
-        // one place, so another gym's machine never sets this one's heaviest.
-        if (!assisted && sameBar && set.kg !== undefined && set.kg > 0 && (!rec.heaviest || set.kg > rec.heaviest.kg)) {
-          rec.heaviest = { kg: set.kg, reps: set.reps, at: set.at }
-        }
-        if (countUnit(GYM_EXERCISE_BY_ID[log.exerciseId], set) === 'seconds' && (!rec.longestHold || set.reps > rec.longestHold.sec)) {
-          rec.longestHold = { sec: set.reps, at: set.at }
-        }
-        if (!set.measure && (!rec.mostReps || set.reps > rec.mostReps.reps)) rec.mostReps = { reps: set.reps, ...(set.kg ? { kg: set.kg } : {}), at: set.at }
+  for (const { session, exerciseId, sets } of visits) {
+    if (sets.some((set) => !set.warmup && set.reps > 0)) lastPlace.set(exerciseId, session.locationId)
+  }
+  for (const s of sessions) for (const log of s.exercises) out[log.exerciseId] ??= { exerciseId: log.exerciseId }
+  for (const { session, exerciseId, sets } of visits) {
+    const rec = out[exerciseId]
+    const ex = GYM_EXERCISE_BY_ID[exerciseId]
+    const sameBar = maxKey(exerciseId, session.locationId) === exerciseId || (locationId ?? lastPlace.get(exerciseId)) === session.locationId
+    let estimated = false
+    for (const set of sets) {
+      if (set.warmup || !(set.reps > 0)) continue
+      const at = performedAt(session, set)
+      const e = sameBar ? estimateOneRepMax(set, exerciseId) : null
+      if (e !== null) {
+        estimated = true
+        if (!rec.bestE1rm || e > rec.bestE1rm.kg) rec.bestE1rm = { kg: e, at, locationId: session.locationId, set }
       }
+      const kg = comparableLoadKg(ex, set)
+      if (!ex?.assisted && sameBar && kg !== undefined && kg > 0 && (!rec.heaviest || kg > rec.heaviest.kg)) {
+        rec.heaviest = { kg, reps: set.reps, at }
+      }
+      if (countUnit(ex, set) === 'seconds' && (!rec.longestHold || set.reps > rec.longestHold.sec)) {
+        rec.longestHold = { sec: set.reps, at }
+      }
+      if (!set.measure && (!rec.mostReps || set.reps > rec.mostReps.reps)) rec.mostReps = { reps: set.reps, ...(kg ? { kg } : {}), at }
     }
-    for (const id of estimated) out[id].e1rmSessions = (out[id].e1rmSessions ?? 0) + 1
+    if (estimated) rec.e1rmSessions = (rec.e1rmSessions ?? 0) + 1
   }
   return out
 }
@@ -917,25 +952,29 @@ export function liftTrend(sessions: GymSession[], exerciseId: string, now: numbe
   if (!ex || ex.assisted || ex.count || ex.explosive || ex.dose) return { status: 'unknown', sessions: 0 }
   const from = now - TREND_WINDOW_DAYS * 86_400_000
   const points: { at: number; value: number; kind: 'e1rm' | 'reps' | 'practice' }[] = []
-  const machinePlace = ex.load === 'machine' || ex.load === 'cable'
+  const machinePlace = ex.load === 'machine' || ex.load === 'cable' || usesBandResistance(ex)
     ? locationId ?? lastPerformance(sessions, exerciseId, undefined, now)?.session.locationId
     : undefined
-  for (const s of [...sessions].sort((a, b) => a.startedAt - b.startedAt)) {
-    if (s.startedAt >= now || s.startedAt < from) continue
+  for (const s of sessions) {
+    if (s.startedAt >= now) continue
     if (machinePlace !== undefined && s.locationId !== machinePlace) continue
-    const rows = s.exercises.filter((e) => e.exerciseId === exerciseId)
-    const sets = rows.flatMap((e) => e.sets.filter((x) => !x.warmup && x.reps > 0 && (x.at ?? s.startedAt) <= now))
-    if (!sets.length) continue
-    const e1rm = Math.max(-1, ...sets.map((x) => estimateOneRepMax(x, exerciseId) ?? -1))
-    if (e1rm > 0) points.push({ at: s.startedAt, value: e1rm, kind: 'e1rm' })
-    else if (ex.load === 'bodyweight' && sets.every((x) => !(x.kg && x.kg > 0))) {
-      const practice = rows.every(fixedBodyweightPractice)
-      // A visit cut short says little about the athlete's capacity for a whole prescribed dose.
-      if (practice && unfinishedLiftSets(s, exerciseId)) continue
-      const value = practice ? sets.reduce((sum, x) => sum + x.reps, 0) : Math.max(...sets.map((x) => x.reps))
-      points.push({ at: s.startedAt, value, kind: practice ? 'practice' : 'reps' })
+    for (const visit of performedSetVisits(s, exerciseId)) {
+      const { at } = visit
+      if (at > now || at < from) continue
+      const sets = visit.sets.filter((x) => !x.warmup && x.reps > 0 && performedAt(s, x) <= now)
+      if (!sets.length) continue
+      const e1rm = Math.max(-1, ...sets.map((x) => estimateOneRepMax(x, exerciseId) ?? -1))
+      if (e1rm > 0) points.push({ at, value: e1rm, kind: 'e1rm' })
+      else if (ex.load === 'bodyweight' && sets.every((x) => (comparableLoadKg(ex, x) ?? 0) === 0)) {
+        const practice = doseRows({ session: s, at, sets }, exerciseId).every(fixedBodyweightPractice)
+        // A visit cut short says little about the athlete's capacity for a whole prescribed dose.
+        if (practice && unfinishedLiftSets(s, exerciseId, visitCutoff(at, now))) continue
+        const value = practice ? sets.reduce((sum, x) => sum + x.reps, 0) : Math.max(...sets.map((x) => x.reps))
+        points.push({ at, value, kind: practice ? 'practice' : 'reps' })
+      }
     }
   }
+  points.sort((a, b) => a.at - b.at)
   // One kind of number only: the latest session's.
   const kind = points[points.length - 1]?.kind
   const series = points.filter((p) => p.kind === kind)
@@ -954,22 +993,22 @@ export function useStallVariation(sessions: GymSession[], exercise: GymExercise,
   if (exercise.id !== 'pull-up' && exercise.id !== 'push-up') return true
   const previous = lastPerformance(sessions, exercise.id, undefined, now, (set) => !(set.kg && set.kg > 0), true)
   if (!previous) return true
-  const rows = previous.session.exercises.filter((row) => row.exerciseId === exercise.id)
+  const rows = doseRows(previous, exercise.id)
   if (!rows.every(fixedBodyweightPractice)) return true
   // A controlled recheck earns the ladder's next working dose. Checking the old best again would send it
   // straight back to its substitute before it could show progress.
   const target = Math.max(...rows.map((row) => row.repRange![0]))
-  if (!unfinishedLiftSets(previous.session, exercise.id) &&
+  if (!unfinishedLiftSets(previous.session, exercise.id, visitCutoff(previous.at, now)) &&
       previous.sets.every((s) => s.reps >= target && s.rpe !== undefined && s.rpe <= 7)) return false
-  const lastDay = dayKey(Math.max(...previous.sets.map((s) => s.at ?? previous.session.startedAt)))
+  const lastDay = dayKey(previous.at)
   const alternativeDays = new Set<string>()
   for (const session of sessions) {
-    if (session.startedAt < previous.session.startedAt || session.startedAt > now) continue
+    if (session.startedAt > now) continue
     for (const row of session.exercises) {
       const other = GYM_EXERCISE_BY_ID[row.exerciseId]
       if (!other?.compound || other.explosive || other.pattern !== exercise.pattern || other.id === exercise.id) continue
       for (const set of row.sets) {
-        const at = set.at ?? session.startedAt
+        const at = performedAt(session, set)
         if (set.warmup || set.reps <= 0 || at > now) continue
         const day = dayKey(at)
         if (day > lastDay) alternativeDays.add(day)
@@ -997,18 +1036,22 @@ export function tierSessions(sessions: GymSession[], domain: AthleticDomain, now
   const today = Number.isFinite(now) ? new Date(now).setHours(0, 0, 0, 0) : Infinity
   const from = Number.isFinite(now) ? addDays(today, -84) : -Infinity
   for (const s of sessions) {
-    if (s.startedAt >= today || s.endedAt >= today || s.endedAt < from) continue
-    for (const log of s.exercises) {
-      const ex = GYM_EXERCISE_BY_ID[log.exerciseId]
-      if (!ex?.dose || athleticDomain(ex) !== domain || !ex.tier || unfinishedLiftSets(s, ex.id)) continue
+    if (s.startedAt >= today || s.endedAt < from) continue
+    for (const exerciseId of new Set(s.exercises.map((log) => log.exerciseId))) {
+      const ex = GYM_EXERCISE_BY_ID[exerciseId]
+      if (!ex?.dose || athleticDomain(ex) !== domain || !ex.tier) continue
       const tier = gateTier(ex)!
       // A medium coordination drill can prepare the warm-up. High-speed running needs actual runs.
       if (domain === 'sprint' && tier === 'medium' && ex.pattern !== 'sprint') continue
-      const work = log.sets.filter((set) => !set.warmup && set.at >= from && set.at < today && set.at <= s.endedAt)
       const effort = Math.min(8.5, ex.dose.rpe + 1)
-      if (work.length < 2 || !work.some((set) => set.rpe !== undefined) ||
-          work.some((set) => set.reps < ex.dose!.range[0] || (set.rpe !== undefined && set.rpe > effort))) continue
-      dates[tier].add(dayKey(Math.max(...work.map((set) => set.at))))
+      const minimum = ex.dose.range[0]
+      for (const visit of performedSetVisits(s, exerciseId)) {
+        if (visit.at < from || visit.at >= today || unfinishedLiftSets(s, exerciseId, visitCutoff(visit.at, now))) continue
+        const work = visit.sets.filter((set) => !set.warmup && performedAt(s, set) <= s.endedAt)
+        if (work.length < 2 || !work.some((set) => set.rpe !== undefined) ||
+            work.some((set) => set.reps < minimum || (set.rpe !== undefined && set.rpe > effort))) continue
+        dates[tier].add(dayKey(visit.at))
+      }
     }
   }
   return { low: dates.low.size, medium: dates.medium.size, high: dates.high.size }

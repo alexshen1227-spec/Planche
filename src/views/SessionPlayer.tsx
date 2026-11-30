@@ -97,7 +97,7 @@ import {
 import { adjustsSetToSet, adviseNextHold, adviseNextReps, type NextSetAdvice, type SetOutcome } from '../lib/autoregulate'
 import { useLiveElbowCue } from '../components/useLiveElbowCue'
 import { POSE_PROFILES, withLockout, currentLockoutDeg, postureOf, type Posture } from '../lib/poseForm'
-import { isReviewOnly } from '../lib/progression'
+import { isCameraFreePracticeSet, isReviewOnly } from '../lib/progression'
 import { repSetsToReview, rungInPlay, rungOutcome, rungsOpenedBy, withRepCount } from '../lib/repLadder'
 import { RepReviewRow } from '../components/RepReviewRow'
 import { rolesTrained } from '../lib/lineup'
@@ -334,6 +334,7 @@ interface SessionPlayerProps {
   onExit: (savedSessionId?: string) => void
   /** Open the saved session in History. */
   onViewSession?: (sessionId: string) => void
+  onViewPractice?: (skill: SkillId) => void
   resumeFrom?: SessionDraft | null
   askCheckIn?: boolean
   checkInContext?: CheckInContext
@@ -365,7 +366,7 @@ export function SkillWorkoutGate(props: SessionPlayerProps) {
 }
 
 export function SessionPlayer({
-  workout, onExit, resumeFrom, askCheckIn = false, checkInContext, onCheckInAnswered, onViewSession, canEdit = editable,
+  workout, onExit, resumeFrom, askCheckIn = false, checkInContext, onCheckInAnswered, onViewSession, onViewPractice, canEdit = editable,
 }: SessionPlayerProps & { canEdit?: () => boolean }) {
   const { state, dispatch, persist, getState } = useStore()
   const [sessionId] = useState(() => resumeFrom ? restoredId(resumeFrom) : newId())
@@ -429,7 +430,7 @@ export function SessionPlayer({
    * to be dropped on the way, so a logged interruption looked like an
    * ordinary measured hold.
    */
-  const restoredHolding = Boolean(resumeFrom?.wasHolding && resumeFrom.holdElapsed > 1)
+  const restoredHolding = Boolean(resumeFrom?.wasHolding && resumeFrom.holdElapsed > 0)
   const [interrupted, setInterrupted] = useState<number | null>(
     resumeFrom?.interrupted !== undefined
       ? resumeFrom.interrupted
@@ -452,6 +453,7 @@ export function SessionPlayer({
   const [problemReportOpen, setProblemReportOpen] = useState(false)
   /** Fullscreen clip review is open: the session holds its rest clock and keyboard for it. */
   const [reviewOpen, setReviewOpen] = useState(false)
+  const [selfCheckOpen, setSelfCheckOpen] = useState(false)
   /**
    * The live preview shows the scene on its side: the phone has been turned as
    * asked, but rotation lock kept the frame portrait. The judge turns such a
@@ -549,15 +551,22 @@ export function SessionPlayer({
    * card would follow you to later exercises and could log a planche hold as
    * reps of whatever came next.
    */
-  const interruptedAt = useRef(
-    resumeFrom?.interruptedAt ?? (resumeFrom ? { bi: resumeFrom.blockIndex, si: resumeFrom.setIndex } : null),
+  const interruptedAt = useRef<SessionDraft['interruptedAt'] | null>(
+    resumeFrom && (resumeFrom.interrupted !== undefined || restoredHolding)
+      ? { bi: resumeFrom.blockIndex, si: resumeFrom.setIndex, ...resumeFrom.interruptedAt,
+          stoppedAt: resumeFrom.interruptedAt?.stoppedAt ?? resumeFrom.pausedAt ?? resumeFrom.savedAt }
+      : null,
   )
+  const interruptionHeading = useRef<HTMLHeadingElement>(null)
 
   useWakeLock(phase !== 'summary' && phase !== 'celebrate')
 
   useEffect(() => {
     sessionRef.current?.focus()
   }, [])
+  useEffect(() => {
+    if (interrupted !== null && !suspended) interruptionHeading.current?.focus()
+  }, [interrupted, suspended, phase])
 
   // A swipe that ran past the end of a session screen used to scroll the page
   // lying behind it.
@@ -636,6 +645,7 @@ export function SessionPlayer({
     [practiceBySide],
   )
   const side = sideFor(si, block)
+  const pendingHere = interrupted !== null && interruptedAt.current?.bi === bi && interruptedAt.current.si === si
   const roundsPerSet = perSide ? 2 : 1
   const displaySet = Math.floor(si / roundsPerSet) + 1
   const displayTotal = block ? Math.ceil(block.sets / roundsPerSet) : 0
@@ -746,6 +756,7 @@ export function SessionPlayer({
         logs,
         wasHolding: phase === 'hold',
         holdElapsed: elapsed,
+        ...(phase === 'hold' ? { interruptedAt: { bi, si, ...(perSide ? { side } : {}), ...(hiddenAtRef.current !== null ? { stoppedAt: hiddenAtRef.current } : {}) } } : {}),
         restEndsAt: phase === 'rest' || attemptReport?.returnTo === 'rest' ? restEnd : null,
         restTotal,
         ...(checkIn ? { checkIn } : {}),
@@ -783,7 +794,8 @@ export function SessionPlayer({
         hiddenAtRef.current = Date.now()
       }
       if (phase === 'hold') {
-        const raw = Math.max(0, (Date.now() - holdStart) / 1000)
+        const stoppedAt = hiddenAtRef.current ?? Date.now()
+        const raw = Math.max(0, (stoppedAt - holdStart) / 1000)
         frozenElapsedRef.current = raw
         // Hidden time is unknowable. End the attempt now rather than letting a
         // locked phone manufacture a PR; the athlete can log or redo it. The
@@ -791,7 +803,7 @@ export function SessionPlayer({
         // moment the position was left is not known either.
         setInterrupted(Math.max(0, round1(raw - latency)))
         setInterruptedRaw(round1(raw))
-        interruptedAt.current = { bi, si }
+        interruptedAt.current = { bi, si, stoppedAt, ...(perSide ? { side } : {}) }
         stoppingHoldRef.current = true
         // Footage of an interrupted attempt is not kept: it cannot be lined
         // up with a value the athlete has not chosen yet.
@@ -859,6 +871,8 @@ export function SessionPlayer({
     phase,
     bi,
     si,
+    perSide,
+    side,
     logs,
     holdStart,
     restEnd,
@@ -904,17 +918,17 @@ export function SessionPlayer({
   useEffect(() => {
     if (suspended) return
     if (phase === 'ready') {
-      if (wantsFilm) void prepareCamera()
+      if (wantsFilm && !pendingHere) void prepareCamera()
       else releaseCamera()
     } else if (phase !== 'lead' && phase !== 'hold' && !(phase === 'reps' && filmAttemptRef.current)) {
       releaseCamera()
     }
-  }, [phase, wantsFilm, suspended, prepareCamera, releaseCamera])
+  }, [phase, wantsFilm, pendingHere, suspended, prepareCamera, releaseCamera])
 
   // Countdown cues for lead-in and rest: spoken when voice is on, ticks otherwise.
   useEffect(() => {
     if (phase !== 'lead' && phase !== 'rest') return
-    if (phase === 'rest' && (problemReportOpen || reviewOpen || editingSymptom || liveReportOpen)) return
+    if (phase === 'rest' && (problemReportOpen || reviewOpen || selfCheckOpen || editingSymptom || liveReportOpen)) return
     const remaining = phase === 'lead' ? leadRemaining : restRemaining
     const whole = Math.ceil(remaining)
     if (whole <= 3 && whole >= 1 && whole !== lastBeepRef.current) {
@@ -922,7 +936,7 @@ export function SessionPlayer({
       if (state.settings.voice) speak(String(whole))
       else if (state.settings.beeps) sfx.tick()
     }
-  }, [phase, leadRemaining, restRemaining, problemReportOpen, reviewOpen, editingSymptom, liveReportOpen, state.settings.beeps, state.settings.voice])
+  }, [phase, leadRemaining, restRemaining, problemReportOpen, reviewOpen, selfCheckOpen, editingSymptom, liveReportOpen, state.settings.beeps, state.settings.voice])
 
   // Lead-in finished → the hold starts.
   useEffect(() => {
@@ -959,13 +973,13 @@ export function SessionPlayer({
   // Rest finished → back to ready. Never underneath an open review or report:
   // finishing the rest must not dismiss the clip someone is looking at.
   useEffect(() => {
-    if (phase === 'rest' && restRemaining <= 0 && !problemReportOpen && !reviewOpen && !editingSymptom && !liveReportOpen) {
+    if (phase === 'rest' && restRemaining <= 0 && !problemReportOpen && !reviewOpen && !selfCheckOpen && !editingSymptom && !liveReportOpen) {
       sfx.go()
       if (state.settings.voice) speak('Rest over')
       lastBeepRef.current = -1
       setPhase('ready')
     }
-  }, [phase, restRemaining, problemReportOpen, reviewOpen, editingSymptom, liveReportOpen, state.settings.voice])
+  }, [phase, restRemaining, problemReportOpen, reviewOpen, selfCheckOpen, editingSymptom, liveReportOpen, state.settings.voice])
 
   // The live elbow cue (beta): only on a filmed hold of a position whose
   // profile checks the elbows, and only when the athlete turned it on.
@@ -1536,6 +1550,7 @@ export function SessionPlayer({
     const raw = interruptedRaw ?? undefined
     const allowanceSec = raw !== undefined ? round1(raw - interrupted) : 0
     const entry = buildLog(where.bi, where.si, interrupted, {
+      ...(where.stoppedAt !== undefined ? { at: where.stoppedAt } : {}),
       ...(raw !== undefined ? { raw } : {}),
       // The page was restored after this attempt, so its exact setup countdown
       // is unknowable. Leave it unspecified and let rest reconstruction use
@@ -1548,6 +1563,7 @@ export function SessionPlayer({
     })
     clearInterrupted()
     if (!entry) return
+    if (where.side && entry.side) entry.side = where.side
     setLogs((l) => [...l, entry])
     setBlockLogAts((m) => ({ ...m, [where.bi]: [...(m[where.bi] ?? []), entry.at] }))
     if (phaseRef.current === 'ready' && where.bi === bi && where.si === si) advance(true)
@@ -1761,7 +1777,7 @@ export function SessionPlayer({
         // run per phase. The claim is taken synchronously and cleared when the
         // phase actually changes.
         if (e.repeat || spaceClaimRef.current === phase) return
-        if (phase === 'ready' && startWaitsForCamera) return
+        if (phase === 'ready' && (startWaitsForCamera || pendingHere)) return
         spaceClaimRef.current = phase
         if (phase === 'intro') startSession()
         else if (phase === 'ready') beginSet(wantsFilm && cameraLive)
@@ -1790,6 +1806,7 @@ export function SessionPlayer({
     liveReportOpen,
     startSession,
     startWaitsForCamera,
+    pendingHere,
     wantsFilm,
     cameraLive,
     requestExit,
@@ -1857,12 +1874,16 @@ export function SessionPlayer({
   )
 
   /** The interrupted-hold card, on Ready for its own set and on the summary when still pending. */
+  const interruptedRound = interruptedAt.current
+  const interruptedBlock = interruptedRound ? workout.blocks[interruptedRound.bi] : undefined
+  const interruptedExercise = interruptedBlock && EXERCISE_BY_ID[interruptedBlock.exerciseId]
+  const interruptedSide = interruptedRound && interruptedExercise?.perSide ? interruptedRound.side ?? sideFor(interruptedRound.si, interruptedBlock) : undefined
   const interruptedCard = (where: 'ready' | 'summary') =>
     interrupted !== null ? (
-      <div className="mx-auto mt-3 max-w-sm rounded-inner border border-accent/30 bg-accent-soft p-4 text-left">
-        <div className="text-footnote font-semibold text-ink">Your last hold was interrupted</div>
-        <p className="mt-0.5 text-footnote leading-relaxed text-ink2">
-          The app was hidden mid-set
+      <section aria-labelledby="interrupted-hold-title" className="mx-auto mt-3 max-w-sm rounded-inner border border-accent/30 bg-accent-soft p-4 text-left">
+        <h2 ref={interruptionHeading} tabIndex={-1} id="interrupted-hold-title" aria-describedby="interrupted-hold-time" className="text-footnote font-semibold text-ink">Your last hold was interrupted</h2>
+        <p id="interrupted-hold-time" className="mt-0.5 text-footnote leading-relaxed text-ink2">
+          {interruptedExercise ? `${interruptedExercise.name}${interruptedSide ? ` · ${interruptedSide} side` : ''}. ` : ''}The app was hidden mid-set
           {interruptedRaw !== null ? (
             <>
               {' '}
@@ -1889,7 +1910,7 @@ export function SessionPlayer({
             {where === 'ready' ? 'Redo the set' : 'Leave it out'}
           </button>
         </div>
-      </div>
+      </section>
     ) : null
 
   const formRowFor = (log: SetLog, rest: boolean) => {
@@ -1920,6 +1941,7 @@ export function SessionPlayer({
         restReportAction={rest}
         onReportOpenChange={setProblemReportOpen}
         onReviewOpenChange={setReviewOpen}
+        onSelfCheckOpenChange={rest ? setSelfCheckOpen : undefined}
         onHuman={(review) => applyHuman(log.at, review)}
         onModel={(reading) => applyModel(log.at, reading)}
         onBusyChange={onBusyChange}
@@ -2179,6 +2201,7 @@ export function SessionPlayer({
 
     if (phase === 'ready') {
       const isHold = exercise.type === 'hold'
+      const selfCheck = isHold && block.section === 'main' && !block.light && (!wantsFilm || cameraFailure) ? currentStepForExercise(state, exercise.id) : undefined
       const target = block.target.kind === 'hold' ? `${block.target.sec}s` : `${block.target.reps} reps`
       const filmingThis = wantsFilm && cameraLive
       // Where the phone goes: the judged view for a hold, the shape of the rep for a rung.
@@ -2190,6 +2213,9 @@ export function SessionPlayer({
             {blockLabel(block) ?? SECTION_LABEL[block.section]} · Set {displaySet} of {displayTotal}
           </div>
           <h1 className="mt-1 font-display text-display font-bold text-ink">{exercise.name}</h1>
+          {selfCheck && <p className="mx-auto mt-2 max-w-sm text-footnote leading-relaxed text-ink2">
+            Form check · {selfCheck.formChecks[0]}. After the hold, rate the shape you kept. Your self-rated practice appears on Path.
+          </p>}
           {perSide ? (
             <div className="mt-1.5 inline-flex items-center gap-2 rounded-full bg-accent-soft px-3.5 py-1 text-body font-semibold text-accent-text">
               {side === 'left' ? 'Left side' : 'Right side'}
@@ -2198,7 +2224,7 @@ export function SessionPlayer({
                   ? workout.continuation
                     ? 'next side in your saved set'
                     : sidePractice?.firstSide === side
-                      ? sidePractice.reason === 'unpaired' ? 'this side was missing last visit' : 'shorter holds on this side'
+                      ? sidePractice.reason === 'unpaired' ? 'this side was missing last visit' : sidePractice.reason === 'rounds' ? 'fewer recent rounds on this side' : 'shorter holds on this side'
                       : `then you’ll do the ${side === 'left' ? 'right' : 'left'}`
                   : 'second half of this set'}
               </span>
@@ -2251,7 +2277,7 @@ export function SessionPlayer({
           ) : (
             <div className="mt-6" />
           )}
-          {interruptedAt.current?.bi === bi && interruptedAt.current?.si === si ? interruptedCard('ready') : null}
+          {pendingHere ? interruptedCard('ready') : null}
           <div className="mx-auto mt-2 max-w-sm divide-y divide-line overflow-hidden rounded-card border border-line bg-surface text-left empty:hidden">
             {exercise.cues.slice(0, 3).map((c) => (
               <div key={c} className="px-4 py-3 text-footnote text-ink2">
@@ -2391,10 +2417,10 @@ export function SessionPlayer({
             <button onClick={() => setShowDemo(true)} className="inline-flex min-h-11 items-center px-2 text-accent-text underline-offset-2 hover:underline">
               How do I do this?
             </button>
-            <button onClick={skipSet} className="inline-flex min-h-11 items-center px-2 text-ink3 underline-offset-2 hover:text-ink hover:underline">
+            <button onClick={skipSet} disabled={pendingHere} className="inline-flex min-h-11 items-center px-2 text-ink3 underline-offset-2 hover:text-ink hover:underline disabled:opacity-50">
               {perSide && si % 2 === 0 ? 'Skip this pair' : 'Skip set'}
             </button>
-            <button onClick={skipBlock} className="inline-flex min-h-11 items-center px-2 text-ink3 underline-offset-2 hover:text-ink hover:underline">
+            <button onClick={skipBlock} disabled={pendingHere} className="inline-flex min-h-11 items-center px-2 text-ink3 underline-offset-2 hover:text-ink hover:underline disabled:opacity-50">
               Skip exercise
             </button>
           </div>
@@ -2403,7 +2429,7 @@ export function SessionPlayer({
           <div className="sticky bottom-0 z-10 mx-auto mt-3 w-full max-w-sm bg-bg/85 pb-[max(env(safe-area-inset-bottom),14px)] pt-3 backdrop-blur-sm">
             <Button size="lg"
               onClick={() => beginSet(filmingThis)}
-              disabled={startWaitsForCamera}
+              disabled={startWaitsForCamera || pendingHere}
               className="inline-flex w-full items-center justify-center gap-2 disabled:cursor-wait disabled:opacity-60"
             >
               <Icon name="play" size={18} />
@@ -2611,7 +2637,7 @@ export function SessionPlayer({
       return (
         <div className="relative mx-auto flex w-full max-w-lg flex-col items-center px-5 pb-10 text-center">
           <div className="mt-4 text-body font-medium uppercase tracking-wide text-ink3">
-            {restRemaining <= 0 && (reviewOpen || problemReportOpen || editingSymptom) ? 'Rest over — finish reviewing to continue' : 'Rest'}
+            {restRemaining <= 0 && (reviewOpen || selfCheckOpen || problemReportOpen || editingSymptom) ? 'Rest over — finish reviewing to continue' : 'Rest'}
           </div>
           <ProgressRing value={restRemaining / Math.max(1, total)} size={Math.min(210, ringSize)} stroke={10} className="mt-4">
             <div>
@@ -2943,12 +2969,12 @@ export function SessionPlayer({
           ) : null}
           <Button size="lg"
             onClick={!logs.length && !revisingOnly ? discard : save}
-            disabled={waiting}
+            disabled={waiting || interrupted !== null}
             className="w-full disabled:cursor-not-allowed disabled:opacity-40"
           >
             {revisingOnly ? (attemptReport ? 'Close saved workout' : 'Save skipped rounds') : !logs.length ? 'Close session' : 'Save session'}
           </Button>
-          {waiting && logs.length > 0 ? (
+          {waiting && logs.length > 0 && interrupted === null ? (
             <button
               onClick={save}
               className="mt-2 min-h-11 w-full rounded-control border border-line-strong bg-raised py-3 text-body font-medium text-ink"
@@ -2963,7 +2989,7 @@ export function SessionPlayer({
             your gallery to check later.
           </p>
         ) : null}
-        {logs.length === 0 ? (
+        {logs.length === 0 && interrupted === null ? (
           <p className="mt-2 text-center text-footnote text-ink3">Nothing was logged, so there is nothing to save.</p>
         ) : null}
         <button
@@ -2978,6 +3004,8 @@ export function SessionPlayer({
 
   function celebrate() {
     if (!events || !savedSession) return null
+    const practiced = savedSession.workoutKind !== 'micro' && savedSession.sets.filter((set) => isCameraFreePracticeSet(set, Date.now()))
+      .map((set) => currentStepForExercise(state, set.exerciseId)).find((step) => step !== undefined)
     const { records, firsts } = splitRecords(events.prs)
     // Every step this session opened, on whichever road. One session can open
     // a step on two skills; the first is the hero and the rest follow it.
@@ -3137,6 +3165,9 @@ export function SessionPlayer({
         >
           Done
         </Button>
+        {practiced && onViewPractice && <Button variant="secondary" full className="mt-2" onClick={() => onViewPractice(practiced.skill)}>
+          View {SKILLS[practiced.skill].short} practice on Path
+        </Button>}
         {onViewSession ? (
           <button
             onClick={() => onViewSession(savedSession.id)}
@@ -3150,7 +3181,7 @@ export function SessionPlayer({
   }
 
   const holdRunning = phase === 'hold' && holdElapsed > 1
-  const canFinishEarly = phase !== 'summary' && (logs.length > 0 || holdRunning)
+  const canFinishEarly = phase !== 'summary' && (logs.length > 0 || holdRunning || interrupted !== null)
 
   return createPortal(
     <div

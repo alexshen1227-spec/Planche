@@ -64,10 +64,14 @@ import { usePlanClock } from '../lib/plan/usePlanClock'
 import { ladderStatus } from '../lib/repLadder'
 import { WeekPreview } from '../components/plan/WeekPreview'
 import { TodayPlanCard, type GymEntry, type GymPreset } from '../components/plan/TodayPlanCard'
-import { latestPartialToday, loadDraft as loadGymDraft, type GymDraft } from '../lib/gym/draft'
+import { loadDraft as loadGymDraft, type GymDraft } from '../lib/gym/draft'
 import { OpenGymWorkout, PartialWorkout } from '../components/gym/PartialWorkout'
 import { PartialSkillWorkout } from '../components/plan/PartialSkillWorkout'
-import { latestSkillPartial } from '../lib/skillSession'
+import { OvernightWorkout } from '../components/plan/OvernightWorkout'
+import { savedWorkout } from '../lib/plan/savedWorkout'
+import { skillVisitsBetween } from '../lib/skillSession'
+import { gymVisitsBetween } from '../lib/gym/performedVisits'
+import { startOfDay } from '../lib/plan/restWindow'
 import { GymHistory } from '../components/gym/GymHistory'
 import { FOCUS_LABEL } from '../lib/gym/builder'
 
@@ -280,11 +284,12 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
   const marks = useDayMarks(today)
   const endedAtRest = marks.ended && !hasTrainingToday(whole)
   const remainingGym = remainingLifts(dayPlan, useNextBlock<GymPreset>(today), choice.placeId)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const stage = useMemo(() => dayStage(whole, dayPlan, Date.now(), marks), [whole, dayPlan, today, clock, marks])
+  const now = Date.now()
+  const saved = savedWorkout(whole.gym?.sessions, whole.sessions, now)
+  const stage = dayStage(whole, dayPlan, now, marks, saved)
   const finished = stage === 'done' || stage === 'skill-partial'
-  const partial = stage === 'done' ? latestPartialToday(whole.gym?.sessions) : undefined
-  const skillPartial = stage === 'skill-partial' ? latestSkillPartial(whole.sessions) : undefined
+  const partial = stage === 'done' && saved?.kind === 'gym' && !saved.overnight ? saved.session : undefined
+  const skillPartial = stage === 'skill-partial' && saved?.kind === 'skill' ? saved.session : undefined
   // A gym day's opener is saved: the lifts are what is left, and nothing here recommends the opener's skill again.
   const liftsNext = stage === 'lifts-next'
   // "Short on time?" goes through the coach (`shortVersion`): never a hard session inside the rest rule, unsaid.
@@ -314,13 +319,10 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
   const streak = weekStreak(state)
   const streakWords = streakText(streak, state.settings.weeklyGoal)
   const tut = totalHoldSec(state)
-  const todaysLatest = useMemo(
-    () =>
-      state.sessions
-        .filter((s) => dayKey(s.startedAt) === today)
-        .sort((a, b) => b.startedAt - a.startedAt)[0] ?? null,
-    [state.sessions, today],
-  )
+  const todaysLatest = useMemo(() => {
+    const at = Date.now()
+    return skillVisitsBetween(state.sessions, startOfDay(at), at + 1).sort((a, b) => b.at - a.at)[0]?.session ?? null
+  }, [state.sessions, today, clock])
   const trainedToday = todaysLatest !== null
   const tip = tipOfTheDay(Date.now(), skills)
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -424,10 +426,11 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
   }, [plan])
 
   const recent = useMemo(() => [...state.sessions].sort((a, b) => b.startedAt - a.startedAt).slice(0, 3), [state.sessions])
-  const trainedDays = useMemo(
-    () => new Set([...state.sessions.map((s) => dayKey(s.startedAt)), ...(whole.gym?.sessions ?? []).map((s) => dayKey(s.startedAt))]),
-    [state.sessions, whole.gym],
-  )
+  const trainedDays = useMemo(() => {
+    const at = Date.now(), from = weekStart(at)
+    const visits = [...skillVisitsBetween(state.sessions, from, at + 1), ...gymVisitsBetween(whole.gym?.sessions ?? [], from, at + 1)]
+    return new Set(visits.map((v) => dayKey(v.at)))
+  }, [state.sessions, whole.gym, today, clock])
   /** A gym day starts its opener here (the lifts follow when it is saved), or opens the plan on Train. */
   const gymWhere = useMemo(
     () => (dayPlan.kind === 'gym' && dayPlan.gym ? resolveGymPlace(whole, Date.now(), { plannedId: choice.placeId ? undefined : dayPlan.gym.placeId, pickedId: choice.placeId }) : undefined),
@@ -437,7 +440,8 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
   const startGymDay = () => {
     const g = dayPlan.gym
     const opener = dayPlan.skill?.opener ? dayPlan.skill : undefined
-    const doneToday = whole.sessions.some((s) => dayKey(s.startedAt) === today) || (whole.gym?.sessions ?? []).some((s) => dayKey(s.startedAt) === today)
+    const at = Date.now(), from = startOfDay(at)
+    const doneToday = skillVisitsBetween(whole.sessions, from, at + 1).length > 0 || gymVisitsBetween(whole.gym?.sessions ?? [], from, at + 1).length > 0
     if (g && opener && !doneToday) {
       startWorkout({
         ...calisthenicsRequest(whole, opener, choice.placeId),
@@ -523,6 +527,7 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
           </div>
         </div>
         {/* The coach picks one main session a day, and Home says the same as Train: a rest day is a rest day. */}
+        {!openGym && saved?.overnight && <OvernightWorkout saved={saved} startWorkout={startWorkout} onStartGym={startGym ?? (() => go('train'))} />}
         {openGym && <div className="mt-4 rounded-inner border border-line bg-raised p-3">
           <OpenGymWorkout draft={openGym} onContinue={() => startGym ? startGym({ openDraftId: openGym.id }) : go('train')} />
         </div>}

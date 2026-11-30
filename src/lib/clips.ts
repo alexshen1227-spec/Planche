@@ -58,6 +58,10 @@ export interface ClipMeta {
   pinSource?: 'manual' | 'auto'
 }
 
+// A portable key can be reused after deletion. This identity changes when bytes are inserted on this device.
+type StoredClipMeta = ClipMeta & { localMediaId?: string }
+const newMediaId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
+
 // Older installations kept ownership in separate browser keys. Resolve those
 // once per library read so an existing choice is portable on the next export.
 function legacyPins() {
@@ -75,6 +79,10 @@ function resolvePin(meta: ClipMeta, legacy: ReturnType<typeof legacyPins>): Clip
   if (legacy.manual.has(meta.key)) return { ...meta, pinSource: 'manual' }
   if (legacy.auto.has(meta.key)) return { ...meta, pinSource: 'auto' }
   return meta.pinned ? { ...meta, pinSource: 'manual' } : meta
+}
+
+function portableMeta({ localMediaId: _local, ...meta }: StoredClipMeta, legacy: ReturnType<typeof legacyPins>) {
+  return resolvePin(meta, legacy)
 }
 
 /** On a duplicate recording, the athlete's choice on this device comes first. */
@@ -182,10 +190,10 @@ function reqAsPromise<T>(req: IDBRequest<T>): Promise<T> {
 export async function listClips(exerciseId?: string): Promise<ClipMeta[]> {
   try {
     const all = await withTx([META], 'readonly', (tx) =>
-      reqAsPromise(tx.objectStore(META).getAll() as IDBRequest<ClipMeta[]>),
+      reqAsPromise(tx.objectStore(META).getAll() as IDBRequest<StoredClipMeta[]>),
     )
     const legacy = legacyPins()
-    return all.filter((c) => !exerciseId || c.exerciseId === exerciseId).map((c) => resolvePin(c, legacy)).sort((a, b) => b.at - a.at)
+    return all.filter((c) => !exerciseId || c.exerciseId === exerciseId).map((c) => portableMeta(c, legacy)).sort((a, b) => b.at - a.at)
   } catch {
     return []
   }
@@ -205,26 +213,38 @@ export async function getClipBlob(key: string): Promise<Blob | null> {
 }
 
 export interface BackupClip { meta: ClipMeta; blob: Blob }
+type LocalBackupClip = BackupClip & { localMediaId?: string }
 
 /** Read a consistent library, including pins and clips without a surviving set. */
-export function readClipBackup(): Promise<BackupClip[]> {
+export function readClipBackup(): Promise<LocalBackupClip[]> {
   const legacy = legacyPins()
   return withTx([META, BLOBS], 'readonly', async (tx) => {
     const blobStore = tx.objectStore(BLOBS)
     const [metas, size] = await Promise.all([
-      reqAsPromise<ClipMeta[]>(tx.objectStore(META).getAll()), reqAsPromise(blobStore.count()),
+      reqAsPromise<StoredClipMeta[]>(tx.objectStore(META).getAll()), reqAsPromise(blobStore.count()),
     ])
     if (size !== metas.length) throw new Error('The saved video library could not be read in full.')
     return Promise.all(metas.map(async (meta) => {
       const blob: Blob | undefined = await reqAsPromise(blobStore.get(meta.key))
       if (!blob || !blob.size || blob.size !== meta.bytes) throw new Error('A saved video could not be read.')
-      return { meta: resolvePin(meta, legacy), blob }
+      return { meta: portableMeta(meta, legacy), blob, localMediaId: meta.localMediaId }
     }))
   })
 }
 
 function sameRecording(a: ClipMeta | undefined, b: ClipMeta) {
   return a && a.exerciseId === b.exerciseId && a.at === b.at && a.seconds === b.seconds && a.reps === b.reps && a.bytes === b.bytes
+}
+
+/** IDB returns both lists in primary-key order. The final check reads metadata only, even for large videos. */
+export async function clipBackupMatches(snapshot: readonly LocalBackupClip[]): Promise<boolean> {
+  const records = await withTx([META], 'readonly', (tx) => reqAsPromise<StoredClipMeta[]>(tx.objectStore(META).getAll()))
+  const legacy = legacyPins()
+  return records.length === snapshot.length && records.every((record, i) => {
+    const saved = snapshot[i]
+    return record.key === saved.meta.key && record.localMediaId === saved.localMediaId &&
+      sameRecording(record, saved.meta) && samePin(resolvePin(record, legacy), saved.meta)
+  })
 }
 
 async function sameBytes(a: Blob, b: Blob) {
@@ -247,22 +267,22 @@ export async function restoreClipBackup(
   const restore = async () => {
     const legacy = legacyPins()
     const reserved = new Set(clips.map(({ meta }) => meta.key))
-    const additions: BackupClip[] = []
-    const matches: ClipMeta[] = []
+    const additions: (BackupClip & { localMediaId: string })[] = []
+    const matches: StoredClipMeta[] = []
     for (const { meta, blob } of clips) {
       let key = meta.key
       let suffix = 1
       for (;;) {
         const [local, stored] = await withTx([META, BLOBS], 'readonly', (tx) => Promise.all([
-          reqAsPromise<ClipMeta | undefined>(tx.objectStore(META).get(key)),
+          reqAsPromise<StoredClipMeta | undefined>(tx.objectStore(META).get(key)),
           reqAsPromise<Blob | undefined>(tx.objectStore(BLOBS).get(key)),
         ]))
         if (!local && !stored) {
-          additions.push({ meta: { ...meta, key }, blob })
+          additions.push({ meta: { ...meta, key }, blob, localMediaId: newMediaId() })
           break
         }
         if (sameRecording(local, meta) && stored && await sameBytes(stored, blob)) {
-          matches.push({ ...meta, key })
+          matches.push({ ...meta, key, localMediaId: local?.localMediaId })
           break
         }
         do { key = `${meta.key}:backup:${++suffix}` } while (reserved.has(key))
@@ -270,16 +290,16 @@ export async function restoreClipBackup(
       reserved.add(key)
       if (key !== meta.key) keys.set(meta.key, key)
     }
-    const changedPins: { before: ClipMeta; after: ClipMeta }[] = []
+    const changedPins: { before: StoredClipMeta; after: ClipMeta }[] = []
     await withTx([META, BLOBS], 'readwrite', async (tx) => {
       const metas = tx.objectStore(META)
-      for (const { meta, blob } of additions) {
-        metas.add(meta)
+      for (const { meta, blob, localMediaId } of additions) {
+        metas.add({ ...meta, localMediaId })
         tx.objectStore(BLOBS).add(blob, meta.key)
       }
       for (const meta of matches) {
-        const local: ClipMeta | undefined = await reqAsPromise(metas.get(meta.key))
-        if (!local || !sameRecording(local, meta)) throw new Error('A video changed during restore. Pick the file again.')
+        const local: StoredClipMeta | undefined = await reqAsPromise(metas.get(meta.key))
+        if (!local || local.localMediaId !== meta.localMediaId || !sameRecording(local, meta)) throw new Error('A video changed during restore. Pick the file again.')
         const next = mergeClipPin(resolvePin(local, legacy), meta)
         if (!samePin(local, next)) {
           changedPins.push({ before: local, after: next })
@@ -295,15 +315,15 @@ export async function restoreClipBackup(
     } finally {
       if (!committed) await withTx([META, BLOBS], 'readwrite', async (tx) => {
         const metas = tx.objectStore(META)
-        for (const { meta } of additions) {
-          const local: ClipMeta | undefined = await reqAsPromise(metas.get(meta.key))
-          if (!local || !sameRecording(local, meta) || !samePin(local, meta)) continue
+        for (const { meta, localMediaId } of additions) {
+          const local: StoredClipMeta | undefined = await reqAsPromise(metas.get(meta.key))
+          if (!local || local.localMediaId !== localMediaId || !sameRecording(local, meta) || !samePin(local, meta)) continue
           metas.delete(meta.key)
           tx.objectStore(BLOBS).delete(meta.key)
         }
         for (const { before, after } of changedPins) {
-          const local: ClipMeta | undefined = await reqAsPromise(metas.get(before.key))
-          if (local && sameRecording(local, after) && samePin(local, after)) metas.put(before)
+          const local: StoredClipMeta | undefined = await reqAsPromise(metas.get(before.key))
+          if (local && local.localMediaId === before.localMediaId && sameRecording(local, after) && samePin(local, after)) metas.put(before)
         }
       })
     }
@@ -369,19 +389,21 @@ export async function saveClip(exerciseId: string, blob: Blob, seconds: number, 
   if (!exerciseId || !blob.size || !Number.isFinite(seconds) || seconds < 0 ||
       (reps !== undefined && (!Number.isSafeInteger(reps) || reps < 0))) return null
   const at = Date.now()
-  const key = `${exerciseId}:${at}:${globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)}`
+  const localMediaId = newMediaId()
+  const key = `${exerciseId}:${at}:${localMediaId}`
   try {
     await withTx([BLOBS, META], 'readwrite', async (tx) => {
       await evictOldClips(tx, at, exerciseId, true)
       tx.objectStore(BLOBS).add(blob, key)
       tx.objectStore(META).add({
         key,
+        localMediaId,
         exerciseId,
         at,
         seconds,
         ...(reps !== undefined ? { reps } : {}),
         bytes: blob.size,
-      } satisfies ClipMeta)
+      } satisfies StoredClipMeta)
     })
   } catch {
     return null // quota or storage failure: no dangling reference is handed back

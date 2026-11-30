@@ -97,10 +97,13 @@ it.each(['Settings', 'Onboarding'])('%s explicitly reviews both open workouts on
   expect(openBackupWorkouts(state)).toEqual([])
 })
 
-it('offers the first interrupted hold until the athlete decides whether to log it', () => {
+it.each([[6.4, 7.1], [0, 1.8]])('offers a first hold credited at %s seconds until the athlete resolves it', (interrupted, interruptedRaw) => {
   const state = athlete(), now = Date.now()
   localStorage.setItem(SKILL_DRAFT_KEY, JSON.stringify({ epoch: state.epoch, v: 2, sessionId: 'first-set', savedAt: now, startedAt: now - 10000,
-    workout: { name: 'Balance' }, logs: [], phase: 'ready', wasHolding: false, interrupted: 6.4, interruptedRaw: 7.1 }))
+    workout: { name: 'Balance' }, logs: [], phase: 'ready', wasHolding: false, interrupted, interruptedRaw }))
   expect(openBackupWorkouts(state)).toEqual([expect.objectContaining({ sets: 0, pendingHold: true, resumable: true })])
-  expect(skillDraft(now, state.epoch)?.interrupted).toBe(6.4)
+  expect(skillDraft(now, state.epoch)?.interrupted).toBe(interrupted)
+  const twoDaysLater = now + 48 * 3_600_000
+  expect(openBackupWorkouts(state, twoDaysLater)).toEqual([expect.objectContaining({ sets: 0, pendingHold: true, resumable: true })])
+  expect(skillDraft(twoDaysLater, state.epoch)?.interruptedRaw).toBe(interruptedRaw)
 })

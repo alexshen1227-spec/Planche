@@ -19,6 +19,23 @@ export interface ChangeEntry {
 export const CHANGELOG: ChangeEntry[] = [
   {
     date: '2026-11-29',
+    title: 'Pick up an interrupted hold and track lifts on the day you did them',
+    area: 'training',
+    notes: [
+      'If your phone goes to sleep mid-hold, the player shows the exercise, side and stopwatch reading when you return. Choose whether to log or redo it. Even a first hold that rounds down to zero stays available after a reload.',
+      'If midnight passes after you save a workout partway, Home and Train keep the remaining sets available for up to eight hours after you stopped. You can also leave that workout behind and follow today’s plan.',
+      'If you often stop a flag or one-leg lever workout after an odd number of holds, the next session remembers which side got less work. Path also shows unfilmed practice and how to review your next step.',
+      'If you finish a gym workout on another day, Lift history lists each date separately. Tap a date to correct just those sets. The coach uses your latest comparable working sets when choosing your next load.',
+      'Capped Pull days make room for rows, vertical pulls and curls. Push days make room for triceps work. When the day allows it, one overdue muscle can still get a catch-up set.',
+      'Gym workouts now walk you through the warm-up already in your time budget. You can resume at the light practice set, and warm-up work stays out of your lift records.',
+      'Home, your weekly totals and the activity calendar count gym sets and skill holds in the week you performed them. A workout that spans Sunday and Monday still has one entry in your training history.',
+      'Band rows and other band exercises progress by reps. You can correct an old weight entry from Lift history and compare reps at the place where you use that band.',
+      'When you restore a backup on a new phone, you can review any sets that need repairs or would be left out before deciding whether to restore it.',
+      'If you change a clip or pin in another tab while preparing a full backup, the app asks you to download again so the file includes the change.',
+    ],
+  },
+  {
+    date: '2026-11-29',
     title: 'Correct a lift from its chart and coach each side of a skill',
     area: 'training',
     notes: [

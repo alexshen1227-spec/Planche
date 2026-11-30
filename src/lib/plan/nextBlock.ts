@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react'
 import { dayKey } from '../time'
 import type { GymPreset } from './screens'
 import { planClockTick } from './usePlanClock'
+import { inWorkoutWindow } from './savedWorkout'
+
+export { NEXT_BLOCK_HOURS } from './savedWorkout'
 
 /**
  * A saved skill opener hands its lifts to Home and Train. Older builds kept
@@ -17,9 +20,6 @@ export interface NextBlock<P> {
   sessionId?: string
   preset: P
 }
-
-/** How long a remembered block waits: a session's length and more, so a late opener's lifts are not lost at midnight. */
-export const NEXT_BLOCK_HOURS = 8
 
 export function rememberNextBlock<P>(preset: P | null, now = Date.now(), sessionId?: string): void {
   const record = preset ? JSON.stringify({ day: dayKey(now), at: now, preset, sessionId } satisfies NextBlock<P>) : null
@@ -47,10 +47,7 @@ function readBlock<P>(store: 'localStorage' | 'sessionStorage', now: number): Ne
     if (!raw) return null
     const next = JSON.parse(raw) as NextBlock<P>
     if (!next) return null
-    // The same calendar day, or within a few hours of being remembered (an opener that ran past midnight).
-    const recent = typeof next.at === 'number' && now >= next.at && now - next.at < NEXT_BLOCK_HOURS * 3_600_000
-    const sameDay = next.day === dayKey(now) && (next.at === undefined || now >= next.at)
-    return (recent || sameDay) && next.preset ? next : null
+    return inWorkoutWindow(next.day, next.at, now) && next.preset ? next : null
   } catch {
     return null
   }

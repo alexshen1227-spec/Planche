@@ -1,6 +1,6 @@
 import { CURRENT_STATE_VERSION, type AppState } from '../types'
 import { dayKey } from './time'
-import { readClipBackup, restoreClipBackup, type BackupClip } from './clips'
+import { clipBackupMatches, readClipBackup, restoreClipBackup, type BackupClip } from './clips'
 import { GYM_EXERCISE_BY_ID } from '../data/gym/exercises'
 import { countUnit } from './gym/progression'
 import { openBackupWorkouts, sameOpenWorkouts, type OpenBackupWorkout } from './backupWorkouts'
@@ -49,6 +49,8 @@ export async function exportData(state: AppState, logsOnly = false, reviewed: Op
   const filename = `${prefix}-${dayKey(Date.now())}`
   const blob = clips.length ? await (await import('./mediaArchive')).makeMediaArchive(state, clips)
     : new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' })
+  if (!logsOnly && !await clipBackupMatches(clips))
+    throw new BackupChanged('Your recordings or pin choices changed while the backup was being prepared. Download again to include the latest changes.')
   const omitted = check()
   download(blob, filename + (clips.length ? '.zip' : '.json'))
   return omitted

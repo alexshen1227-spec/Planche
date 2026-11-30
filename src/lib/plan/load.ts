@@ -406,8 +406,9 @@ export function familyWorkingSets(exercises: readonly { exerciseId: string; sets
 const CHEST_PRESS_PATTERNS: ReadonlySet<Pattern> = new Set<Pattern>(['horizontal-press', 'incline-press'])
 
 /** Whether a logged gym session pressed: a working set of a bench or incline press. */
-export function pressedIn(session: Pick<GymSession, 'exercises'>): boolean {
-  return session.exercises.some((log) => CHEST_PRESS_PATTERNS.has(GYM_EXERCISE_BY_ID[log.exerciseId]?.pattern as Pattern) && log.sets.some((x) => !x.warmup && x.reps > 0))
+export function pressedIn(session: Pick<GymSession, 'exercises'>, keep?: (set: GymSet) => boolean): boolean {
+  return session.exercises.some((log) => CHEST_PRESS_PATTERNS.has(GYM_EXERCISE_BY_ID[log.exerciseId]?.pattern as Pattern) &&
+    log.sets.some((set) => !set.warmup && set.reps > 0 && (!keep || keep(set))))
 }
 
 /** A hard session of a straight-arm family, logged: skill work or the gym. */

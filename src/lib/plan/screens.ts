@@ -3,13 +3,14 @@ import type { Joint, Muscle } from '../../data/gym/catalog'
 import type { GymFocus } from '../gym/builder'
 import type { CatchUpContext } from '../gym/catchUp'
 import type { GymLocation, GymRoutine } from '../gym/types'
-import { latestPartialToday } from '../gym/draft'
+import { gymVisitsBetween } from '../gym/performedVisits'
 import { addDays, weekStart } from '../time'
 import { goalDaysInWeekOf } from '../stats'
-import { countsSkillDay, latestSkillPartial } from '../skillSession'
+import { countsSkillDay, skillVisitsBetween } from '../skillSession'
 import { atPlanPlace, hereKit } from './trainingPlace'
 import { missingSkillKit } from '../skills'
 import { readDayMarks, type DayMarks } from './nextBlock'
+import { savedWorkout } from './savedWorkout'
 import { gymPlaceOf, insideRestRule, MIN_SKILL_MINUTES, placeKit, planToday, skillRequest, type SkillBlock, type TodayPlan } from './planner'
 
 /**
@@ -35,19 +36,18 @@ export interface TrainingWeek {
 export function trainingWeek(state: AppState, now = Date.now()): TrainingWeek {
   const from = weekStart(now)
   const to = Math.min(addDays(from, 7), now + 1)
-  const inWeek = (t: number) => t >= from && t < to
   // The days the weekly goal is judged by, counted the one way the streak and
   // the badges count them (`goalDaysInWeekOf`).
   const kinds = goalDaysInWeekOf(state, now, now)
-  const gym = (state.gym?.sessions ?? []).filter((s) => inWeek(s.startedAt))
+  const gym = gymVisitsBetween(state.gym?.sessions ?? [], from, to)
   const values = [...kinds.values()]
   return {
     days: kinds.size,
     cal: values.filter((k) => k === 'calisthenics').length,
     gym: values.filter((k) => k === 'gym').length,
     kinds,
-    gymSessions: gym.length,
-    gymSets: gym.reduce((n, s) => n + s.exercises.reduce((m, e) => m + e.sets.filter((x) => !x.warmup && x.reps > 0).length, 0), 0),
+    gymSessions: new Set(gym.map((visit) => visit.session.id)).size,
+    gymSets: gym.reduce((n, visit) => n + visit.workingSets, 0),
   }
 }
 
@@ -69,8 +69,8 @@ export function maxTestOffered(state: AppState, blockedReason: string | null | u
 /** Whether a session (skill or gym, a minimum dose aside) was logged today, by the athlete's calendar day. */
 export function trainedToday(state: AppState, now = Date.now()): { skill: boolean; gym: boolean } | false {
   const from = startOfDay(now)
-  const skill = state.sessions.some((s) => s.startedAt >= from && s.startedAt <= now && countsSkillDay(s))
-  const gym = (state.gym?.sessions ?? []).some((s) => s.startedAt >= from && s.startedAt <= now)
+  const skill = skillVisitsBetween(state.sessions, from, now + 1).some((v) => v.countsDay)
+  const gym = gymVisitsBetween(state.gym?.sessions ?? [], from, now + 1).length > 0
   return skill || gym ? { skill, gym } : false
 }
 
@@ -86,15 +86,16 @@ export type DayStage = 'open' | 'skill-partial' | 'lifts-next' | 'done'
  * Another day is done with any session. An ended day is done whatever was
  * logged. "Today: done" once sat over a gym player that had just opened.
  */
-export function dayStage(state: AppState, plan: Pick<TodayPlan, 'kind'> & { skill?: { opener?: boolean } }, now = Date.now(), marks: DayMarks = readDayMarks(now)): DayStage {
+export function dayStage(state: AppState, plan: Pick<TodayPlan, 'kind'> & { skill?: { opener?: boolean } }, now = Date.now(), marks: DayMarks = readDayMarks(now),
+  saved = savedWorkout(state.gym?.sessions, state.sessions, now)): DayStage {
   if (marks.ended) return 'done'
   const done = trainedToday(state, now)
-  if (latestPartialToday(state.gym?.sessions, now)?.remaining) return 'done'
-  if (!(done && done.gym) && latestSkillPartial(state.sessions, now)) return 'skill-partial'
+  // Last night's remainder has its own offer beside the new day's plan.
+  if (saved && !saved.overnight && saved.session.remaining) return saved.kind === 'gym' ? 'done' : 'skill-partial'
   if (marks.openerSessionId) {
     const opener = state.sessions.find((s) => s.id === marks.openerSessionId)
     if (opener && countsSkillDay(opener)) {
-      const lifted = state.gym?.sessions.some((s) => s.startedAt >= opener.startedAt && s.startedAt <= now)
+      const lifted = gymVisitsBetween(state.gym?.sessions ?? [], opener.startedAt, now + 1).length > 0
       // Once yesterday's lifts were saved, today's plan starts normally.
       if (!lifted) return 'lifts-next'
       if (done && done.gym) return 'done'

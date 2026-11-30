@@ -5,10 +5,12 @@ import { doubtedLoad, maxCountFor } from '../../lib/gym/state'
 import { conservative } from '../../lib/gym/draft'
 import { effortLabel, exerciseTitle, nextTimeLines } from '../../lib/gym/sessionLines'
 import type { GymSession, GymSet, GymSetCorrection } from '../../lib/gym/types'
-import { entryLoad, formatLoad, recordsZeroLoad, toKg, unitFor } from '../../lib/gym/units'
+import { canEnterLoad, entryLoad, formatLoad, recordsZeroLoad, toKg, unitFor, usesBandResistance } from '../../lib/gym/units'
 import { useStore } from '../../lib/store'
 import { pushToast } from '../../lib/toast'
 import { Button } from '../ds'
+import { dayKey } from '../../lib/time'
+import { performedAt } from '../../lib/gym/performedVisits'
 
 function when(at: number): string {
   return new Date(at).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
@@ -19,22 +21,23 @@ function when(at: number): string {
  * Delete behind a confirmation. Records, estimated maxes and the next suggested
  * loads are derived from the sessions, so both change them at once.
  */
-export function SessionDetail({ session, onClose, exerciseId }: { session: GymSession; onClose: () => void; exerciseId?: string }) {
+export function SessionDetail({ session, onClose, exerciseId, reviewedAt }: { session: GymSession; onClose: () => void; exerciseId?: string; reviewedAt?: number }) {
   const { state, dispatch } = useStore()
   const gym = state.gym
   const [confirming, setConfirming] = useState(false)
   const [editing, setEditing] = useState<{ ei: number; si: number } | null>(null)
   const place = gym?.locations.find((l) => l.id === session.locationId)
-  const remaining = session.remaining?.items.filter((item) => !exerciseId || item.exerciseId === exerciseId)
+  const date = reviewedAt === undefined ? undefined : dayKey(reviewedAt)
+  const remaining = date === undefined || date === dayKey(session.endedAt) ? session.remaining?.items.filter((item) => !exerciseId || item.exerciseId === exerciseId) : undefined
   // Next time for each lift, from the rule the builder uses on the history as it stands now.
-  const next = nextTimeLines(session, gym?.sessions ?? [], place, conservative(state.profile), Date.now(), { state })
+  const next = nextTimeLines(session, gym?.sessions ?? [], place, conservative(state.profile), Date.now(), { state, reviewedAt })
   const nextOf = (id: string) => next.find((n) => n.exerciseId === id)
 
   return (
     <div className="space-y-4">
       <div>
         <h2 className="font-display text-title2 font-semibold">{session.name}</h2>
-        <p className="text-footnote text-ink3">{when(session.startedAt)}</p>
+        <p className="text-footnote text-ink3">{when(reviewedAt ?? session.startedAt)}</p>
         {session.notes ? (
           <p className="mt-2 rounded-control bg-raised p-3 text-footnote text-ink2">
             <span className="font-semibold text-ink">Your note: </span>
@@ -44,6 +47,8 @@ export function SessionDetail({ session, onClose, exerciseId }: { session: GymSe
       </div>
       {session.exercises.map((log, ei) => {
         if (exerciseId && log.exerciseId !== exerciseId) return null
+        const datedSets = log.sets.map((set, si) => ({ set, si })).filter(({ set }) => date === undefined || dayKey(performedAt(session, set)) === date)
+        if (!datedSets.length) return null
         const ex = GYM_EXERCISE_BY_ID[log.exerciseId]
         const unit = ex ? unitFor(ex, place) : place?.unit ?? 'kg'
         return (
@@ -51,7 +56,7 @@ export function SessionDetail({ session, onClose, exerciseId }: { session: GymSe
             <h3 className="text-body font-semibold">{exerciseTitle(log.exerciseId)}</h3>
             {log.note ? <p className="text-footnote text-ink2">Note: {log.note}</p> : null}
             <ul className="mt-1 divide-y divide-line">
-              {log.sets.map((set, si) => (
+              {datedSets.map(({ set, si }) => (
                 <li key={`${set.at}-${si}`} className="py-1">
                   {editing && editing.ei === ei && editing.si === si ? (
                     <SetEditor
@@ -74,7 +79,7 @@ export function SessionDetail({ session, onClose, exerciseId }: { session: GymSe
                       <span className="text-footnote tnum text-ink2">
                         {set.warmup ? 'Warm-up · ' : ''}
                         {countWord(ex, set.reps, set)}
-                        {set.kg !== undefined || recordsZeroLoad(ex) || !allowsUnloaded(ex)
+                        {usesBandResistance(ex) ? ' · Band' : set.kg !== undefined || recordsZeroLoad(ex) || !allowsUnloaded(ex)
                           ? ` · ${!allowsUnloaded(ex) && !set.kg ? 'Load unrecorded' : formatLoad(set.kg, set.unit ?? unit, ex)}${ex?.assisted && set.kg ? ' assistance' : ''}` : ''}
                         {effortLabel(set.rpe) ? ` · ${effortLabel(set.rpe)}` : ''}
                       </span>
@@ -93,7 +98,7 @@ export function SessionDetail({ session, onClose, exerciseId }: { session: GymSe
             {nextOf(log.exerciseId) ? (
               <div className="mt-1 rounded-control bg-raised p-3">
                 {nextOf(log.exerciseId)!.superseded ? (
-                  <p className="text-footnote text-ink2">A later session trained this lift, so its own “next time” is the one to follow. As of now:</p>
+                  <p className="text-footnote text-ink2">You trained this lift again after these sets. Your current target uses that later work.</p>
                 ) : null}
                 <p className="text-footnote font-semibold text-ink">{nextOf(log.exerciseId)!.text}</p>
                 <p className="text-caption text-ink3">{nextOf(log.exerciseId)!.why}</p>
@@ -181,6 +186,9 @@ function SetEditor({
   const typed = entered === '' ? null : /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(entered) ? toKg(Number(entered), unit) : NaN
   const loadChanged = loadEdit !== undefined && (entered === '' || recordedLoad === '' ? entered !== recordedLoad : Number(entered) !== Number(recordedLoad))
   const exercise = GYM_EXERCISE_BY_ID[exerciseId]
+  const location = state.gym?.locations.find((place) => place.id === session.locationId)
+  const showLoad = canEnterLoad(exercise, location, set.kg)
+  const oldBandLoad = usesBandResistance(exercise) && set.kg !== undefined
   // A loaded lift cannot be corrected to no weight: that would read as a 0 kg set.
   const loadOk = !loadChanged || (typed === null ? allowsUnloaded(exercise)
     : Number.isFinite(typed) && (typed > 0 || (typed === 0 && recordsZeroLoad(exercise))) && typed < 1000)
@@ -213,10 +221,14 @@ function SetEditor({
 
   return (
     <div className="flex flex-wrap items-end gap-2 py-1">
-      <label className="text-caption text-ink3">
+      {showLoad && <label className="text-caption text-ink3">
         {exercise?.assisted ? 'Assistance' : 'Load'} ({unit})
         <input className={`${field} mt-0.5 block`} inputMode="decimal" value={load} aria-invalid={!loadOk} onChange={(e) => setLoad(e.target.value)} placeholder={recordsZeroLoad(exercise) ? 'Unknown' : allowsUnloaded(exercise) ? 'Bodyweight' : 'Weight'} />
-      </label>
+      </label>}
+      {oldBandLoad && <label className="flex w-full items-center gap-2 text-caption text-ink2">
+        <input type="checkbox" checked={loadEdit === ''} onChange={(event) => setLoad(event.target.checked ? '' : undefined)} />
+        Remove the old weight entry ({formatLoad(set.kg, unit)}). Your band target uses reps.
+      </label>}
       <label className="text-caption text-ink3">
         <span className="capitalize">{countUnit(exercise, set)}</span>{countUnit(exercise, set) === 'trips' ? ` of ${exercise!.distanceM} m` : ''}
         <input className={`${field} mt-0.5 block`} inputMode="numeric" value={reps} aria-invalid={!valid} onChange={(e) => setReps(e.target.value)} />

@@ -34,8 +34,8 @@ export function isLongHeadExtension(ex: Pick<GymExercise, 'pattern' | 'primary' 
   return ex.pattern === 'triceps' && !ex.compound && ex.primary.includes('triceps-long')
 }
 
-function directWorkDue(sessions: readonly GymSession[], now: number, matches: (ex: GymExercise) => boolean): boolean {
-  const since = addDays(new Date(now).setHours(0, 0, 0, 0), -6)
+function directWorkDue(sessions: readonly GymSession[], now: number, matches: (ex: GymExercise) => boolean, days = 7): boolean {
+  const since = addDays(new Date(now).setHours(0, 0, 0, 0), 1 - days)
   return !sessions.some((session) => session.startedAt <= now && session.endedAt >= since && session.exercises.some((row) => {
     const ex = GYM_EXERCISE_BY_ID[row.exerciseId]
     return ex && matches(ex) && row.sets.some((set) => !set.warmup && set.reps > 0 &&
@@ -45,6 +45,10 @@ function directWorkDue(sessions: readonly GymSession[], now: number, matches: (e
 
 export const longHeadWorkDue = (sessions: readonly GymSession[], now: number) => directWorkDue(sessions, now, isLongHeadExtension)
 export const curlWorkDue = (sessions: readonly GymSession[], now: number) => directWorkDue(sessions, now, (ex) => ex.pattern === 'biceps')
+
+/** A capped split can repeat direct arm work after the two protected calendar days used for recovery. */
+export const directArmRested = (sessions: readonly GymSession[], now: number, muscle: 'biceps' | 'triceps') =>
+  directWorkDue(sessions, now, (ex) => !ex.compound && ex.pattern === muscle, 2)
 
 const core = ['abs', 'obliques', 'hip-flexors'] as const
 const splitMuscles = {

@@ -1288,7 +1288,13 @@ export function buildPlan(state: AppState, now = Date.now(), freshCheckIn?: Chec
   }
 
   // ——— Left/right balance on unilateral work ———
-  if (sig.sideGap) {
+  if (sig.owedSide) {
+    const hold = EXERCISE_BY_ID_COACH[step.keyExerciseId].name.toLowerCase()
+    decisions.push({
+      text: `Start on the ${sig.owedSide} for the ${hold} to carry the alternation across visits. Use the same controlled target on both sides.`,
+      kind: 'info', source: 'loaded-session',
+    })
+  } else if (sig.sideGap) {
     const g = sig.sideGap
     const hold = EXERCISE_BY_ID_COACH[g.exerciseId].name.toLowerCase()
     if (!limiter) {
@@ -1300,7 +1306,7 @@ export function buildPlan(state: AppState, now = Date.now(), freshCheckIn?: Chec
     }
     decisions.push({
       text: `On the ${hold}, your recent ${g.weakSide} holds were shorter (${Math.round(g.weakMean)}s vs ${Math.round(g.strongMean)}s). Start on the ${g.weakSide} and aim for the same controlled time on both sides.`,
-      kind: 'info',
+      kind: 'info', source: 'loaded-session',
     })
   }
 

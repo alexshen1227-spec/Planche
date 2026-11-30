@@ -9,6 +9,7 @@ import { bodyweightCapacity } from './bodyweight'
 import { LEG_VARIATIONS, preparesFor } from './bodyweightSteps'
 import { addDays, dayKey } from '../time'
 import type { AppState } from '../../types'
+import { performedAt, performedSetVisits } from './performedVisits'
 
 /* Pure lines the gym screens print, so each decision can be pinned without a DOM. */
 
@@ -151,16 +152,22 @@ export function nextTimeLines(
   location: GymLocation | undefined,
   youth: boolean,
   now: number = session.endedAt + 60_000,
-  context?: { state: AppState; avoidJoints?: Joint[]; volumeFactor?: number },
+  context?: { state: AppState; avoidJoints?: Joint[]; volumeFactor?: number; reviewedAt?: number },
 ): NextTimeLine[] {
   const all = [...sessions.filter((s) => s.id !== session.id && s.startedAt <= now), session].sort((a, b) => a.startedAt - b.startedAt)
-  const items = session.exercises.filter((log) => log.sets.some((s) => !s.warmup)).map((log) => {
+  const date = context?.reviewedAt === undefined ? undefined : dayKey(context.reviewedAt)
+  const logs = date === undefined ? session.exercises : session.exercises.map((log) => ({
+    ...log, sets: log.sets.filter((set) => dayKey(performedAt(session, set)) === date),
+  }))
+  const items = logs.filter((log) => log.sets.some((s) => !s.warmup)).map((log) => {
     const ex = GYM_EXERCISE_BY_ID[log.exerciseId]
     const usual = ex ? repPlanFor(ex, 'muscle', youth) : { range: [8, 12] as [number, number], targetRpe: 7 }
     const plan = { ...usual, range: ex?.dose ? usual.range : log.repRange ?? usual.range, targetRpe: log.targetRpe ?? usual.targetRpe }
     const suggestion = suggestLoad({ exerciseId: log.exerciseId, location, sessions: all, plan, youth, now })
+    const viewedAt = context?.reviewedAt ?? performedSetVisits(session, log.exerciseId)
+      .filter((visit) => visit.at <= now && visit.sets.some((set) => !set.warmup && performedAt(session, set) <= now)).at(-1)?.at ?? session.startedAt
     return { log, exerciseId: log.exerciseId, sets: log.sets.filter((s) => !s.warmup && s.reps > 0).length, plan, suggestion,
-      superseded: all.some((s) => s.id === suggestion.basedOnSessionId && s.startedAt > session.startedAt) }
+      superseded: suggestion.basedOnAt !== undefined && suggestion.basedOnAt > viewedAt }
   })
   if (context?.state.gym && location && items.some((it) => it.sets >= 2 && (preparesFor(it.exerciseId) || LEG_VARIATIONS[it.exerciseId]))) {
     // A finish screen is about the next visit. A harder variation cannot be earned and tested on the same day.

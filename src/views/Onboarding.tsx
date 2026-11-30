@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom'
 import type { AppState, AssessmentRecord, Profile, EquipmentId, SkillId, StepId } from '../types'
 import { normalizeStateWithReport, rebuildDerivedState, reportHasLosses, useStore, type NormalizeReport } from '../lib/store'
 import { BACKUP_ACCEPT, readImportFile, restoreTrainingBackup, validateImport } from '../lib/exportImport'
+import { BackupImportChanges } from '../components/BackupImportChanges'
 import { ReplaceOpenWorkouts } from '../components/BackupWorkouts'
 import { openBackupWorkouts, type OpenBackupWorkout } from '../lib/backupWorkouts'
 import type { BackupClip } from '../lib/clips'
@@ -159,8 +160,10 @@ export function Onboarding() {
   const restoreRef = useRef<HTMLInputElement | null>(null)
   const [restoring, setRestoring] = useState(false)
   const [pendingRestore, setPendingRestore] = useState<FirstRestore | null>(null)
+  const [acceptLosses, setAcceptLosses] = useState(false)
   const [replaceOpen, setReplaceOpen] = useState(false)
-  const applyRestore = async (staged: FirstRestore) => {
+  const applyRestore = async (staged: FirstRestore, reviewedLosses = false, reviewedOpen = false) => {
+    if ((reportHasLosses(staged.report) && !reviewedLosses) || (staged.openWorkouts.length && !reviewedOpen)) return
     setRestoring(true)
     try {
       const { report, clips } = staged
@@ -176,9 +179,7 @@ export function Onboarding() {
       }
       const count = report.sessionsKept + (staged.state.gym?.sessions.length ?? 0)
       pushToast(
-        `Backup restored — ${count} session${count === 1 ? '' : 's'}${clips.length ? ` and ${clips.length} saved video${clips.length === 1 ? '' : 's'}` : ''}.${
-          reportHasLosses(report) ? ' Some entries in the file could not be read and were left out.' : ''
-        }`,
+        `Backup restored — ${count} session${count === 1 ? '' : 's'}${clips.length ? ` and ${clips.length} saved video${clips.length === 1 ? '' : 's'}` : ''}.`,
         'success',
         7000,
       )
@@ -188,9 +189,12 @@ export function Onboarding() {
       setRestoring(false)
     }
   }
-  /** A fresh installation restores immediately. Existing sessions and open workouts get an explicit replacement decision. */
+  /** Restore a clean file immediately on a fresh device. Review any repairs, losses or workouts it would replace. */
   const restore = async (file: File) => {
     setRestoring(true)
+    setAcceptLosses(false)
+    setReplaceOpen(false)
+    setPendingRestore(null)
     try {
       const { raw, clips } = await readImportFile(file)
       validateImport(raw)
@@ -198,8 +202,7 @@ export function Onboarding() {
       const here = getState()
       const staged: FirstRestore = { state: rebuildDerivedState(state), report, clips, epoch: here.epoch, rev: here.rev ?? 0,
         existingSessions: here.sessions.length + (here.gym?.sessions.length ?? 0), openWorkouts: openBackupWorkouts(here) }
-      if (staged.existingSessions || staged.openWorkouts.length) {
-        setReplaceOpen(false)
+      if (staged.existingSessions || staged.openWorkouts.length || reportHasLosses(report)) {
         setPendingRestore(staged)
       } else await applyRestore(staged)
     } catch (err) {
@@ -444,16 +447,23 @@ export function Onboarding() {
     'ds-press min-h-[52px] rounded-control px-5 text-body font-medium text-ink2 hover:text-ink'
   const actionRow =
     'sticky bottom-0 z-10 -mx-5 mt-6 flex gap-2 border-t border-line bg-bg px-5 pb-[max(16px,env(safe-area-inset-bottom))] pt-3'
+  const replacing = Boolean(pendingRestore && (pendingRestore.existingSessions || pendingRestore.openWorkouts.length))
+  const restoredGymCount = pendingRestore?.state.gym?.sessions.length ?? 0
 
   return (
     <div className="app-ambient grain fixed inset-0 z-50 overflow-y-auto bg-bg">
-      <Sheet open={Boolean(pendingRestore)} onClose={() => { if (!restoring) setPendingRestore(null) }} title="Replace training on this device?">
+      <Sheet open={Boolean(pendingRestore)} onClose={() => { if (!restoring) setPendingRestore(null) }} title={replacing ? 'Replace training on this device?' : 'Review backup'}>
         {pendingRestore && <div>
-          <p className="text-body text-ink2">Restoring this backup replaces the {pendingRestore.existingSessions} saved {pendingRestore.existingSessions === 1 ? 'session' : 'sessions'} on this device and its training settings.</p>
+          {replacing && <p className="text-body text-ink2">Restoring this backup replaces the {pendingRestore.existingSessions} saved {pendingRestore.existingSessions === 1 ? 'session' : 'sessions'} on this device and its training settings.</p>}
+          <p className="mt-1 text-body text-ink2">
+            Ready to restore {pendingRestore.report.sessionsKept} skill {pendingRestore.report.sessionsKept === 1 ? 'session' : 'sessions'}, {restoredGymCount} gym {restoredGymCount === 1 ? 'session' : 'sessions'} and {pendingRestore.clips.length} saved {pendingRestore.clips.length === 1 ? 'video' : 'videos'}.
+          </p>
           <ReplaceOpenWorkouts workouts={pendingRestore.openWorkouts} accepted={replaceOpen} onChange={setReplaceOpen} />
+          <BackupImportChanges report={pendingRestore.report} accepted={acceptLosses} onChange={setAcceptLosses} />
           <div className="mt-4 flex flex-wrap gap-2">
             <Button variant="secondary" disabled={restoring} onClick={() => setPendingRestore(null)}>Cancel</Button>
-            <Button variant="danger" disabled={restoring || (pendingRestore.openWorkouts.length > 0 && !replaceOpen)} onClick={() => void applyRestore(pendingRestore)}>Replace my data</Button>
+            <Button variant={replacing ? 'danger' : 'primary'} disabled={restoring || (pendingRestore.openWorkouts.length > 0 && !replaceOpen) || (reportHasLosses(pendingRestore.report) && !acceptLosses)}
+              onClick={() => void applyRestore(pendingRestore, acceptLosses, replaceOpen)}>{replacing ? 'Replace my data' : 'Restore backup'}</Button>
           </div>
         </div>}
       </Sheet>

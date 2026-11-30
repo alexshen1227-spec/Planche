@@ -2,6 +2,7 @@ import { remainingSetCount, resumePartial, type GymDraft } from '../../lib/gym/d
 import { soreJoints } from '../../lib/plan/planner'
 import { useStore } from '../../lib/store'
 import type { GymSession } from '../../lib/gym/types'
+import { dayKey } from '../../lib/time'
 import { Button } from '../ds'
 
 export function OpenGymWorkout({ draft, onContinue }: { draft: GymDraft; onContinue: () => void }) {
@@ -14,7 +15,7 @@ export function OpenGymWorkout({ draft, onContinue }: { draft: GymDraft; onConti
 }
 
 export function PartialWorkout({ session, onContinue }: { session: GymSession; onContinue: () => void }) {
-  const { state } = useStore()
+  const { state, dispatch } = useStore()
   const saved = session.exercises.reduce((n, e) => n + e.sets.length, 0)
   const left = remainingSetCount(session.remaining)
   const place = state.gym?.locations.find((l) => l.id === session.locationId)
@@ -31,6 +32,10 @@ export function PartialWorkout({ session, onContinue }: { session: GymSession; o
       </p>}
       {available > 0 ? <Button className="mt-3" onClick={onContinue}>Continue {available} remaining {available === 1 ? 'set' : 'sets'}</Button>
         : current && <Button className="mt-3" onClick={onContinue}>Update equipment for this workout</Button>}
+      {left > 0 && <button className="mt-2 block min-h-11 px-1 text-footnote font-medium text-accent-text"
+        onClick={() => dispatch({ type: 'GYM', expectedEpoch: state.epoch, op: { op: 'endPartial', id: session.id, resumeFrom: session.endedAt } })}>
+        {dayKey(session.endedAt) === dayKey(Date.now()) ? 'End this workout here' : 'End last night’s workout here'}
+      </button>}
     </div>
   )
 }

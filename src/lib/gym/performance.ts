@@ -1,7 +1,8 @@
 import { GYM_EXERCISE_BY_ID, type GymExercise } from '../../data/gym/exercises'
 import { countUnit, estimateOneRepMax, isUnloadedSet } from './progression'
 import type { GymSession, GymSet } from './types'
-import { recordsZeroLoad } from './units'
+import { comparableLoadKg, recordsZeroLoad, usesBandResistance } from './units'
+import { performedSetVisits } from './performedVisits'
 
 export interface LiftSeries {
   key: string
@@ -20,34 +21,36 @@ interface LiftGroup {
   rows: { at: number; sets: GymSet[] }[]
 }
 
-/** One point per workout. Machines stay at their own gym and rep or hold records use the same load. */
+/** Each workout contributes one point per date trained. Machines and loads stay comparable. */
 export function liftSeries(sessions: GymSession[], exerciseId?: string): LiftSeries[] {
   const groups = new Map<string, LiftGroup>()
-  for (const s of [...sessions].sort((a, b) => a.startedAt - b.startedAt)) {
-    const working = new Map<string, { ex: GymExercise; unit: ReturnType<typeof countUnit>; sets: GymSet[] }>()
-    for (const log of s.exercises) {
-      if (exerciseId && log.exerciseId !== exerciseId) continue
-      const ex = GYM_EXERCISE_BY_ID[log.exerciseId]
+  for (const s of sessions) {
+    const ids = exerciseId ? [exerciseId] : new Set(s.exercises.map((log) => log.exerciseId))
+    for (const id of ids) {
+      const ex = GYM_EXERCISE_BY_ID[id]
       if (!ex) continue
-      const sets = log.sets.filter((x) => !x.warmup && x.reps > 0 && !isUnloadedSet(ex, x) && (!recordsZeroLoad(ex) || x.kg !== undefined))
-      for (const set of sets) {
-        const unit = countUnit(ex, set)
-        const key = `${ex.id}/${unit}`
-        const entry = working.get(key) ?? { ex, unit, sets: [] }
-        entry.sets.push(set)
-        working.set(key, entry)
+      const placeId = ex.load === 'machine' || ex.load === 'cable' || usesBandResistance(ex) ? s.locationId : undefined
+      for (const visit of performedSetVisits(s, id)) {
+        const byUnit = new Map<ReturnType<typeof countUnit>, GymSet[]>()
+        for (const set of visit.sets) {
+          if (set.warmup || !(set.reps > 0) || isUnloadedSet(ex, set) || (recordsZeroLoad(ex) && set.kg === undefined)) continue
+          const unit = countUnit(ex, set)
+          const sets = byUnit.get(unit) ?? []
+          sets.push(set)
+          byUnit.set(unit, sets)
+        }
+        for (const [unit, sets] of byUnit) {
+          const key = JSON.stringify(ex.pattern === 'carry' ? [id, placeId, unit] : [id, placeId])
+          const group: LiftGroup = groups.get(key) ?? { ex, unit, placeId, rows: [] }
+          group.rows.push({ at: visit.at, sets })
+          groups.set(key, group)
+        }
       }
-    }
-    for (const { ex, unit, sets } of working.values()) {
-      const placeId = ex.load === 'machine' || ex.load === 'cable' ? s.locationId : undefined
-      const key = JSON.stringify(ex.pattern === 'carry' ? [ex.id, placeId, unit] : [ex.id, placeId])
-      const group: LiftGroup = groups.get(key) ?? { ex, unit, placeId, rows: [] }
-      group.rows.push({ at: s.startedAt, sets })
-      groups.set(key, group)
     }
   }
   const out: LiftSeries[] = []
   for (const [key, { ex, unit, placeId, rows }] of groups) {
+    rows.sort((a, b) => a.at - b.at)
     const base = { id: ex.id, placeId }
     if (ex.assisted) {
       // Compare help at a rep count this athlete has actually reached in every session.
@@ -69,7 +72,7 @@ export function liftSeries(sessions: GymSession[], exerciseId?: string): LiftSer
       const byLoad = new Map<number, number>()
       for (const set of sets) {
         // Match stored kg across kg/lb entry to within a gram, preserving fractional plates.
-        const kg = Math.round((set.kg ?? 0) * 1000) / 1000
+        const kg = Math.round((comparableLoadKg(ex, set) ?? 0) * 1000) / 1000
         const prev = byLoad.get(kg) ?? 0
         const value = kind === 'distance' ? prev + set.reps * ex.distanceM! : kind === 'contacts' ? prev + set.reps : Math.max(prev, set.reps)
         byLoad.set(kg, value)
