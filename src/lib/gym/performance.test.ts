@@ -34,3 +34,16 @@ it('compares assistance for a repeatable rep count at the same machine, includin
   expect(away.placeId).toBe('b')
   expect(estimateOneRepMax({ reps: 10, kg: 5 }, 'copenhagen-plank')).toBeNull()
 })
+
+it('compares empty-sled trips separately from missing or loaded plate settings', () => {
+  const logs = [
+    session('empty', 1, 'sled-push', [{ reps: 1, kg: 0 }, { reps: 2, kg: 0 }]),
+    session('unknown', 2, 'sled-push', [{ reps: 6 }]),
+    session('weighted', 3, 'sled-push', [{ reps: 2, kg: 10 }]),
+    session('empty again', 4, 'sled-push', [{ reps: 4, kg: 0 }]),
+  ]
+  expect(liftSeries(logs)).toMatchObject([
+    { kind: 'distance', loadKg: 0, points: [{ at: 1, value: 45 }, { at: 4, value: 60 }] },
+    { kind: 'distance', loadKg: 10, points: [{ at: 3, value: 30 }] },
+  ])
+})

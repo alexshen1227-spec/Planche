@@ -3,12 +3,12 @@ import { GYM_EXERCISE_BY_ID, jointsToRest, type LocationEquipment } from '../../
 import type { Joint, Muscle } from '../../data/gym/catalog'
 import { comparablePerformance, countUnit, repPlanFor, type LoadSuggestion, type RepPlan } from './progression'
 import type { GoalWeights, GymLocation, GymRemainder, GymSession, GymSetEntry, GymState, OriginalSetTarget, RemainingLift } from './types'
-import { canDoHere, visitLocation } from './availability'
+import { canDoHere, needsUnavailableGear, visitLocation } from './availability'
 import { preparesFor } from './bodyweightSteps'
 import type { OverdueMuscle } from './catchUp'
 import { readRoutine } from './routines'
 import type { GymRoutine } from './types'
-import { useStraightSets } from './pairedSets'
+import { partnerIndex, useStraightSets } from './pairedSets'
 import { dayKey } from '../time'
 import { entryLoad, recordsZeroLoad, toKg, unitFor } from './units'
 import type { Unit } from '../../data/gym/catalog'
@@ -88,7 +88,7 @@ export interface GymDraft {
   /** Previously prescribed lifts that the current joint check keeps out. */
   deferred?: RemainingLift[]
   /** Absolute end time so the timer keeps time while the phone sleeps. */
-  rest?: { until: number; total: number; nextExerciseId?: string }
+  rest?: GymRemainder['rest']
   effortFor?: { item: number; set: number }
   notes?: string
   stopReport?: AttemptSymptom & { at: number }
@@ -223,12 +223,13 @@ export function loadDraft(epoch?: string): GymDraft | null {
   }
 }
 
-function remainingLift(item: DraftItem, sets: DraftSet[]): RemainingLift {
+export function remainingLift(item: DraftItem, sets: DraftSet[]): RemainingLift {
   const trial = item.suggestion?.floorPushupTrial ?? item.suggestion?.pullupTrial
   const s = item.suggestion
   const count = s?.repsToMoveUp ?? s?.targetReps
   return {
     exerciseId: item.exerciseId, repRange: item.plan.range, targetRpe: item.plan.targetRpe,
+    ...(item.finisherOf ? { finisherOf: item.finisherOf } : {}),
     ...(item.catchUp ? { catchUp: item.catchUp } : {}),
     ...(item.plan.measure ? { measure: item.plan.measure } : {}),
     restSec: item.restSec, unit: item.unit, swappedFrom: item.swappedFrom,
@@ -326,6 +327,7 @@ export function sessionFromDraft(draft: GymDraft, endedAt: number): GymSession {
     exercises,
     completion: remainingItems.length ? 'partial' : 'full',
     ...(remainingItems.length && !draft.stopReport ? { remaining: { items: remainingItems, avoidJoints: draft.originalAvoidJoints ?? draft.avoidJoints, musclesOff: draft.musclesOff, volumeFactor: draft.volumeFactor, goals: draft.goals,
+      ...(draft.rest && draft.rest.until > endedAt ? { rest: { ...draft.rest } } : {}),
       ...(draft.unavailableEquipment?.length ? { unavailableEquipment: draft.unavailableEquipment } : {}) } } : {}),
   }
 }
@@ -356,31 +358,52 @@ export function resumePartial(session: GymSession, avoid: Joint[] = [], location
       deferred.push(it)
       continue
     }
-    items.push({
-      exerciseId: it.exerciseId, plan: { range: it.repRange, targetRpe: it.targetRpe, ...(it.measure ? { measure: it.measure } : {}) }, restSec: it.restSec, unit: it.unit,
-      ...(it.catchUp ? { catchUp: it.catchUp } : {}),
-      ...(it.pairedWith && !avoidJoints.length && (plan.volumeFactor ?? 1) >= 1 ? { pairedWith: it.pairedWith } : {}),
-      sets: it.sets.map((s) => ({ ...s, done: false })), swappedFrom: it.swappedFrom,
-      ...(it.swapReason ? { swapReason: it.swapReason } : {}),
-      ...(it.rackTarget ? { suggestion: {
-        kind: it.rackTarget.kind, reps: it.repRange, targetRpe: it.targetRpe, why: it.rackTarget.why,
-        targetReps: it.rackTarget.reps, chooseAlternative: it.rackTarget.chooseAlternative, easierId: it.easierId,
-      } } : it.trialReps || it.easierId || it.variationTrial || it.countTarget ? { suggestion: {
-        kind: GYM_EXERCISE_BY_ID[it.exerciseId].load === 'bodyweight' ? 'bodyweight' : 'repeat',
-        reps: it.repRange, targetRpe: it.targetRpe, why: it.countTarget?.why ?? '', easierId: it.easierId,
-        ...(it.countTarget && (it.countTarget.toMoveUp ? { repsToMoveUp: it.countTarget.count } : { targetReps: it.countTarget.count })),
-        ...(it.variationTrial ? { variationTrial: it.variationTrial } : {}),
-        ...(it.trialReps && (preparesFor(it.exerciseId) === 'push-up' ? { floorPushupTrial: it.trialReps } : { pullupTrial: it.trialReps })),
-      } } : {}),
-    })
+    items.push(draftItemFromRemaining(it, !avoidJoints.length && (plan.volumeFactor ?? 1) >= 1))
   }
-  if (!items.length) return null
+  // An athlete can reopen a visit with all its remaining equipment marked busy and release the station in the player.
+  if (!items.length && !deferred.some((it) => location && canDoHere(it.exerciseId, location) &&
+    needsUnavailableGear(GYM_EXERCISE_BY_ID[it.exerciseId], location, plan.unavailableEquipment) &&
+    !jointsToRest(it.exerciseId).some((j) => avoidJoints.includes(j)))) return null
+  let rest = plan.rest && plan.rest.until > now ? { ...plan.rest } : undefined
+  if (rest?.nextExerciseId && !items.some((it, i) => it.exerciseId === rest?.nextExerciseId && partnerIndex(items, i) >= 0)) {
+    // A check-in, a busy station, or a finished partner may dissolve a pair. Recover from the actual last working set.
+    const nextId = rest.nextExerciseId
+    const pair = plan.items.find((it) => it.exerciseId === nextId)?.pairedWith
+    const last = session.exercises.filter((p) => p.exerciseId === pair || p.exerciseId === nextId)
+      .flatMap((p) => p.sets.filter((s) => !s.warmup && s.reps > 0).map((s) => ({ at: s.at, id: p.exerciseId })))
+      .sort((a, b) => b.at - a.at)[0]
+    const full = last && plan.items.find((it) => it.exerciseId === last.id)?.restSec
+    const until = last && full ? Math.max(rest.until, last.at + full * 1000) : rest.until
+    rest = { until, total: Math.max(rest.total, full ?? 0) }
+  }
   return {
     id: session.id, name: session.name, startedAt: session.startedAt, locationId: session.locationId,
     ...(plan.unavailableEquipment?.length ? { unavailableEquipment: plan.unavailableEquipment } : {}),
     ...(session.routine ? { routine: session.routine } : {}),
+    ...(rest ? { rest } : {}),
     resumeFrom: session.endedAt, resumedAt: now, originalAvoidJoints: plan.avoidJoints ?? [],
     items, deferred, avoidJoints, musclesOff: plan.musclesOff, volumeFactor: plan.volumeFactor, goals: plan.goals, notes: session.notes,
+  }
+}
+
+export function draftItemFromRemaining(it: RemainingLift, allowPair: boolean): DraftItem {
+  return {
+    exerciseId: it.exerciseId, plan: { range: it.repRange, targetRpe: it.targetRpe, ...(it.measure ? { measure: it.measure } : {}) }, restSec: it.restSec, unit: it.unit,
+    ...(it.finisherOf ? { finisherOf: it.finisherOf } : {}),
+    ...(it.catchUp ? { catchUp: it.catchUp } : {}),
+    ...(it.pairedWith && allowPair ? { pairedWith: it.pairedWith } : {}),
+    sets: it.sets.map((s) => ({ ...s, done: false })), swappedFrom: it.swappedFrom,
+    ...(it.swapReason ? { swapReason: it.swapReason } : {}),
+    ...(it.rackTarget ? { suggestion: {
+      kind: it.rackTarget.kind, reps: it.repRange, targetRpe: it.targetRpe, why: it.rackTarget.why,
+      targetReps: it.rackTarget.reps, chooseAlternative: it.rackTarget.chooseAlternative, easierId: it.easierId,
+    } } : it.trialReps || it.easierId || it.variationTrial || it.countTarget ? { suggestion: {
+      kind: GYM_EXERCISE_BY_ID[it.exerciseId].load === 'bodyweight' ? 'bodyweight' : 'repeat',
+      reps: it.repRange, targetRpe: it.targetRpe, why: it.countTarget?.why ?? '', easierId: it.easierId,
+      ...(it.countTarget && (it.countTarget.toMoveUp ? { repsToMoveUp: it.countTarget.count } : { targetReps: it.countTarget.count })),
+      ...(it.variationTrial ? { variationTrial: it.variationTrial } : {}),
+      ...(it.trialReps && (preparesFor(it.exerciseId) === 'push-up' ? { floorPushupTrial: it.trialReps } : { pullupTrial: it.trialReps })),
+    } } : {}),
   }
 }
 

@@ -80,8 +80,11 @@ export function GymPlayer({
   const rest = draft.stopReport ? undefined : draft.rest
   const askRpe = draft.stopReport ? undefined : draft.effortFor
   // A quick log starts empty: the exercise list opens straight away, and each pick is logged like any planned lift.
-  const [sheet, setSheet] = useState<{ kind: SheetKind; item?: number } | null>(() =>
-    !initial.items.length && !initial.stopReport && initial.resumeFrom === undefined ? { kind: 'add' } : null)
+  const [sheet, setSheet] = useState<{ kind: SheetKind; item?: number } | null>(() => {
+    if (initial.items.length || initial.stopReport) return null
+    if (initial.resumeFrom === undefined) return { kind: 'add' }
+    return initial.unavailableEquipment?.length && initial.deferred?.length ? { kind: 'adjust' } : null
+  })
   const [finishOpen, setFinishing] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
   const [trialFor, setTrialFor] = useState<number | null>(null)
@@ -572,8 +575,9 @@ export function GymPlayer({
               `${earlierSets} ${earlierSets === 1 ? 'set was' : 'sets were'} already saved. Continue with the remaining sets below.`}
           </p>}
           {!!draft.deferred?.length && <p className="rounded-control bg-raised p-3 text-footnote text-ink2" role="status">
-            Held for this check-in: {[...new Set(draft.deferred.map((it) => GYM_EXERCISE_BY_ID[it.exerciseId]?.name ?? it.exerciseId))].join(', ')}.
-            {' '}{doneSets === plannedSets ? 'There are no remaining sets in today’s adjusted plan.' : 'Continue with the remaining movements below.'}
+            Held for this visit · {[...new Set(draft.deferred.map((it) => GYM_EXERCISE_BY_ID[it.exerciseId]?.name ?? it.exerciseId))].join(', ')}.
+            {' '}{blockedGear?.length ? 'Use Adjust remaining workout when equipment becomes available.' :
+              doneSets === plannedSets ? 'There are no remaining sets in today’s adjusted plan.' : 'Continue with the remaining movements below.'}
             {doneSets > 0 ? ' You can finish and save the work you already did.' : ''}
           </p>}
           {(draft.volumeFactor ?? 1) <= 0.6 && <p className="text-footnote text-ink2">Light session. Use a comfortable weight and keep several reps in reserve.</p>}

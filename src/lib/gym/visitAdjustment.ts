@@ -1,13 +1,13 @@
-import { GYM_EXERCISE_BY_ID, jointsToRest, type LocationEquipment } from '../../data/gym/exercises'
+import { GYM_EXERCISE_BY_ID, jointsToRest, type GymExercise, type LocationEquipment } from '../../data/gym/exercises'
 import type { Muscle } from '../../data/gym/catalog'
-import { alternativesFor, needsUnavailableGear, visitLocation } from './availability'
-import type { BodyweightCapacity } from './bodyweight'
+import { alternativesFor, canDoHere, needsUnavailableGear, visitLocation } from './availability'
+import { readyForBodyweight, type BodyweightCapacity } from './bodyweight'
 import { catchUpMuscles } from './catchUp'
-import type { DraftItem, DraftSet, GymDraft } from './draft'
+import { draftItemFromRemaining, remainingLift, type DraftItem, type DraftSet, type GymDraft } from './draft'
 import { replacementItem } from './draftItem'
 import { splitCoverage, type GymFocus } from './focus'
-import { useStraightSets } from './pairedSets'
-import { countUnit } from './progression'
+import { lastWorkingSet, nextPairAt, partnerIndex, useStraightSets } from './pairedSets'
+import { countUnit, plyoGate } from './progression'
 import type { GoalWeights, GymLocation, GymSession, Rating } from './types'
 
 export interface VisitOptions {
@@ -22,29 +22,50 @@ export interface VisitOptions {
   goals?: GoalWeights
 }
 
-export type VisitChange = { from: string; to?: string; sets: number }
+export type VisitChange = { from: string; to?: string; sets: number; held?: true; restored?: true }
 const pending = (item: DraftItem) => item.sets.filter((s) => !s.done && !s.warmup)
+
+function workSeconds(item: DraftItem, set: DraftSet): number {
+  const ex = GYM_EXERCISE_BY_ID[item.exerciseId]
+  if (countUnit(ex, item.plan) === 'seconds') return Math.max(1, set.reps) * (ex.unilateral ? 2 : 1)
+  return ex.dose?.workSec ?? Math.max(40, set.reps * (ex.unilateral ? 6 : 3))
+}
 
 /** Estimate working time, changes of station and prescribed rests. The last set needs no post-workout rest. */
 export function remainingSeconds(draft: GymDraft, now: number, previous?: GymSession): number {
-  let work = 0, lastRest = 0, stations = 0
-  for (const item of draft.items) {
-    const sets = item.sets.filter((s) => !s.done)
-    if (item.held || !sets.length) continue
-    const ex = GYM_EXERCISE_BY_ID[item.exerciseId]
-    for (const set of sets) {
-      const timed = countUnit(ex, item.plan) === 'seconds'
-      const seconds = timed ? Math.max(1, set.reps) * (ex.unilateral ? 2 : 1)
-        : ex.dose?.workSec ?? Math.max(40, set.reps * (ex.unilateral ? 6 : 3))
-      work += seconds + item.restSec
-    }
-    lastRest = item.restSec
-    stations++
-  }
-  if (!stations) return 0
   const started = previous?.exercises.some((e) => e.sets.length) || draft.items.some((it) => it.sets.some((set) => set.done))
   const warmUp = started ? 0 : (draft.warmUpMin ?? 6) * 60
-  return work - lastRest + (stations - 1) * 20 + warmUp + Math.max(0, ((draft.rest?.until ?? now) - now) / 1000)
+  let clock = Math.max(now, draft.rest?.until ?? 0) + warmUp * 1000, lastRest = 0, stations = 0
+  const taken = new Set<number>()
+  for (const [i, item] of draft.items.entries()) {
+    if (taken.has(i) || item.held || !item.sets.some((s) => !s.done)) continue
+    if (stations > 0) clock += 20_000
+    stations++
+    const partner = partnerIndex(draft.items, i)
+    const pair = draft.items[partner]
+    const rows = pair && pair.sets.some((s) => !s.done) ? [item, pair] : [item]
+    if (rows.length === 2) taken.add(partner)
+    const sets = rows.map((it) => it.sets.filter((s) => !s.done))
+    const finished = rows.map((it) => lastWorkingSet(it, previous))
+    let side = rows.length === 2 && draft.rest?.nextExerciseId === pair.exerciseId ? 1 : 0
+    while (sets[side].length) {
+      const it = rows[side], set = sets[side].shift()!
+      clock += workSeconds(it, set) * 1000
+      if (!set.warmup) finished[side] = clock
+      const other = 1 - side
+      if (!set.warmup && sets[other]?.length && !sets[other].some((s) => s.warmup)) {
+        const until = nextPairAt(clock, finished[other], rows[other].restSec)
+        lastRest = until - clock
+        clock = until
+        side = other
+      } else {
+        lastRest = it.restSec * 1000
+        clock += lastRest
+        if (!sets[side].length && sets[other]?.length) side = other
+      }
+    }
+  }
+  return stations ? (clock - now - lastRest) / 1000 : 0
 }
 
 /** Each working set takes its still-outstanding warm-ups with it. */
@@ -117,39 +138,70 @@ export function adjustVisit(source: GymDraft, options: VisitOptions, unavailable
   const previous = source.resumeFrom !== undefined ? options.sessions.find((s) => s.id === source.id) : undefined
   const effortSet = draft.effortFor && draft.items[draft.effortFor.item]?.sets[draft.effortFor.set]
   const changes: VisitChange[] = []
-  const originals = draft.items.map((item) => ({ item, count: pending(item).length, replacement: undefined as DraftItem | undefined }))
+  const newlyAccessible = (ex?: GymExercise) => ex && needsUnavailableGear(ex, options.location, source.unavailableEquipment) &&
+    canDoHere(ex.id, here) && options.ratings[ex.id] !== 'avoid' && readyForBodyweight(ex.id, options.capacity) &&
+    !jointsToRest(ex.id).some((j) => draft.avoidJoints?.includes(j)) && !ex.primary.some((m) => draft.musclesOff?.includes(m)) &&
+    (!ex.technical || (!options.youth && !options.capacity?.introductory)) && plyoGate(ex, options.sessions, options.youth, now).allowed
+  const returned: DraftItem[] = []
+  draft.deferred = (draft.deferred ?? []).filter((it) => {
+    if (!newlyAccessible(GYM_EXERCISE_BY_ID[it.exerciseId])) return true
+    const restored = draftItemFromRemaining(it, false)
+    returned.push(restored)
+    draft.items.push(restored)
+    return false
+  })
+  const originals = draft.items.map((item) => ({ item, count: pending(item).length, replacement: undefined as DraftItem | undefined, held: false, restored: false }))
   const used = new Set(draft.items.map((it) => it.exerciseId))
   const items: DraftItem[] = []
   for (const [i, row] of originals.entries()) {
     const item = row.item, ex = GYM_EXERCISE_BY_ID[item.exerciseId]
-    if (item.held || !needsUnavailableGear(ex, options.location, blocked)) {
+    const original = item.swapReason === 'equipment' && item.swappedFrom ? GYM_EXERCISE_BY_ID[item.swappedFrom] : undefined
+    const restore = original && row.count > 0 && newlyAccessible(original) &&
+      !draft.items.some((other) => !other.held && other.exerciseId === original.id && pending(other).length)
+    if (item.held || (!restore && !needsUnavailableGear(ex, options.location, blocked))) {
       items.push(item)
       continue
     }
     useStraightSets(draft, i, now)
     const done = item.sets.filter((s) => s.done)
     if (done.length) items.push({ ...item, sets: done, held: true, heldAfterReplan: true })
-    const replacement = row.count && alternativesFor(ex.id, here, options.ratings, [...used], { ...options, now })
+    const replacement = restore ? original : row.count && alternativesFor(ex.id, here, options.ratings, [...used], { ...options, now })
       .find((alt) => Boolean(ex.explosive) === Boolean(alt.explosive) && (!alt.technical || (!options.youth && !options.capacity?.introductory)) &&
         !jointsToRest(alt.id).some((j) => draft.avoidJoints?.includes(j)) && !alt.primary.some((m) => draft.musclesOff?.includes(m)) &&
         (!item.catchUp || catchUpMuscles(alt).includes(item.catchUp.muscle)))
     if (replacement) {
       row.replacement = replacementItem(item, replacement, here, options.sessions, options.youth,
         Math.min(row.count, replacement.dose?.sets ?? row.count), now, draft.goals ?? options.goals, options.capacity, 'equipment')
+      if (restore) {
+        row.restored = true
+        delete row.replacement.swappedFrom
+        delete row.replacement.swapReason
+        const logged = draft.items.filter((it) => it.exerciseId === replacement.id && it.plan.targetRpe <= row.replacement!.plan.targetRpe)
+          .flatMap((it) => it.sets.filter((s) => s.done && !s.warmup && s.reps > 0).map((s) => ({ set: s, unit: it.unit })))
+          .sort((a, b) => (b.set.at ?? 0) - (a.set.at ?? 0))[0]
+        if (logged?.unit === row.replacement.unit && logged.set.load !== undefined &&
+            logged.set.reps >= row.replacement.plan.range[0] && (logged.set.rpe ?? row.replacement.plan.targetRpe) <= row.replacement.plan.targetRpe) {
+          for (const set of row.replacement.sets) set.load = logged.set.load
+        }
+      }
       // A warm-up on different kit needs a new load appropriate to that movement.
       const warmups = item.sets.filter((s) => !s.done && s.warmup).map((s) => ({ warmup: true, reps: Math.min(s.reps, row.replacement!.plan.range[0]), done: false }))
       row.replacement.sets.unshift(...warmups)
       items.push(row.replacement)
       used.add(replacement.id)
+    } else if (row.count) {
+      draft.deferred.push(remainingLift(item, item.sets.filter((s) => !s.done)))
+      row.held = true
     }
   }
   draft.items = items
-  const seconds = minutes === undefined ? remainingSeconds(source, now, previous) : Math.max(0, minutes) * 60
+  const seconds = minutes === undefined ? remainingSeconds(returned.length || originals.some((r) => r.restored) ? draft : source, now, previous) : Math.max(0, minutes) * 60
   fitTime(draft, seconds, options, now, previous)
-  for (const { item, replacement, count } of originals) {
+  for (const { item, replacement, count, held, restored } of originals) {
     const remaining = draft.items.includes(replacement ?? item) ? pending(replacement ?? item).length : 0
-    if (replacement && remaining) changes.push({ from: item.exerciseId, to: replacement.exerciseId, sets: remaining })
-    if (count > remaining) changes.push({ from: item.exerciseId, sets: count - remaining })
+    if (replacement && remaining) changes.push({ from: item.exerciseId, to: replacement.exerciseId, sets: remaining, ...(restored ? { restored: true } : {}) })
+    if (returned.includes(item) && remaining) changes.push({ from: item.exerciseId, sets: remaining, restored: true })
+    if (count > remaining) changes.push({ from: item.exerciseId, sets: count - remaining, ...(held ? { held: true } : {}) })
   }
   if (blocked.length) draft.unavailableEquipment = blocked
   else delete draft.unavailableEquipment
@@ -160,7 +212,8 @@ export function adjustVisit(source: GymDraft, options: VisitOptions, unavailable
     if (index >= 0) draft.effortFor = { item: index, set: draft.items[index].sets.indexOf(effortSet) }
   }
   for (const item of draft.items) {
-    if (item.finisherOf && !draft.items.some((it) => it.exerciseId === item.finisherOf)) delete item.finisherOf
+    if (item.finisherOf && !draft.items.some((it) => it.exerciseId === item.finisherOf && it.sets.some((s) => !s.warmup && (!s.done || s.reps > 0))) &&
+        !previous?.exercises.some((it) => it.exerciseId === item.finisherOf && it.sets.some((s) => !s.warmup && s.reps > 0))) delete item.finisherOf
   }
   if (!draft.items.some((it) => !it.held && it.sets.some((s) => !s.done))) delete draft.rest
   return { draft, changes, seconds: remainingSeconds(draft, now, previous) }

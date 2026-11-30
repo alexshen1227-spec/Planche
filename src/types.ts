@@ -647,6 +647,8 @@ export interface SetLog {
   form?: FormCheck
   /** Independent review edits so two tabs can keep a retime, form check and clip together. */
   formEditedAt?: number
+  /** The reading may arrive from a different tab after the athlete has answered. */
+  cameraEditedAt?: number
   timingEditedAt?: number
   clipEditedAt?: number
   /** Recorded clip attached before the athlete or camera has rated the set. */

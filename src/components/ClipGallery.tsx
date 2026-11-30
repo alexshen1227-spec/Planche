@@ -16,6 +16,7 @@ import { ClipPlayer } from './ClipPlayer'
 import { FormCheckRow, mergeHumanReview, mergeModelReading } from './FormCheckRow'
 import { RepReviewRow } from './RepReviewRow'
 import { countedClipWindow, readingFitsWindow } from '../lib/progression'
+import type { SetReviewSource } from '../lib/setReview'
 import { ladderOfExercise } from '../lib/repLadder'
 
 /** The saved set a clip was recorded for, when it is still in history. */
@@ -74,7 +75,7 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
   const beforeReview = useRef<AppState | null>(null)
 
   /** Fold a change into the set's *current* saved form, then replay history. */
-  const commit = (owner: ClipOwner, merge: (current: FormCheck | undefined) => FormCheck) => {
+  const commit = (owner: ClipOwner, source: SetReviewSource, form: FormCheck) => {
     const now = getState()
     const latest = now
       .sessions.find((s) => s.id === owner.session.id)
@@ -84,7 +85,7 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
       return
     }
     beforeReview.current ??= now
-    dispatch({ type: 'UPDATE_SET_FORM', sessionId: owner.session.id, setAt: owner.set.at, form: merge(latest.form) })
+    dispatch({ type: 'UPDATE_SET_FORM', sessionId: owner.session.id, setAt: owner.set.at, source, form })
   }
 
   // The replay can open a step, or close one this hold had opened: say so, as a session does.
@@ -261,7 +262,7 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
                 rung={rung}
                 count={reviewOwner.set.value}
                 value={reviewOwner.set.form}
-                onHuman={(review) => commit(reviewOwner, (current) => mergeHumanReview(current, review))}
+                onHuman={(review) => commit(reviewOwner, 'athlete', mergeHumanReview(undefined, review))}
               />
             ) : (
             <FormCheckRow
@@ -291,7 +292,7 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
                 pushToast('Re-timed from the video. Records were recalculated.', 'success', 4500)
               }}
               value={reviewOwner.set.form}
-              onHuman={(review) => commit(reviewOwner, (current) => mergeHumanReview(current, review))}
+              onHuman={(review) => commit(reviewOwner, 'athlete', mergeHumanReview(undefined, review))}
               onModel={(reading) => {
                 // Read the set as it is *now*: a check started before a
                 // re-time finishes for the old stretch of the clip.
@@ -302,7 +303,7 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
                   pushToast('That check was for this hold’s earlier timing and was not saved — run it again.', 'info', 5000)
                   return
                 }
-                commit(reviewOwner, (current) => mergeModelReading(current, reading))
+                commit(reviewOwner, 'camera', mergeModelReading(undefined, reading))
               }}
             />
             )}

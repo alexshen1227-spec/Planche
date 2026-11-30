@@ -25,6 +25,7 @@ import { buildPlan, cappedBase, cappedTarget, STRATEGY_BY_ID, type CoachPlan, ty
 import { median } from '../lib/signals'
 import { capacityReading, cleanOrUnrated, comparableSupportSet, unfinishedSkillExercise } from '../lib/progression'
 import { strictPracticeBlock, recentPushups, skillPullupBlocks, type PushupEvidence } from '../lib/skillBodyweight'
+import { firstPikeProgress, pikePreparationCue, pikeWorkingBlock } from '../lib/pikeProgression'
 import { leadInSecondsFor, stopLatencySecondsFor } from '../lib/sessionTiming'
 import { adaptiveTarget, workingTargetSec } from '../lib/workingTarget'
 import { skillView, wholeState } from '../lib/skills'
@@ -183,7 +184,7 @@ const ACCESSORY_CEILING: Record<string, number> = {
   pushup: 20,
   pppu: 12,
   'pike-pushup': 12,
-  'kneeling-pike-pushup': 10,
+  'kneeling-pike-pushup': 5,
   dip: 12,
   'tuck-planche-pushup': 8,
   'adv-tuck-planche-pushup': 6,
@@ -446,6 +447,7 @@ export function capacityAdjustBlocks(
   const adjustable = (b: Block) => b.section === 'strength' || b.section === 'core' || (options.mainStrength && b.section === 'main')
   const strictPushups = blocks.some((b) => adjustable(b) && ['pppu', 'pike-pushup', 'pushup'].includes(b.exerciseId))
     ? recentPushups(state, now) : undefined
+  const pike = blocks.some((b) => adjustable(b) && b.exerciseId === 'pike-pushup') ? firstPikeProgress(state, now) : undefined
   const basisFor = (exerciseId: string, capacity: AccessoryCapacity) =>
     capacity.source === 'log'
       ? 'your recent sessions'
@@ -466,6 +468,11 @@ export function capacityAdjustBlocks(
   })
   const swapped: Block[] = withPullups.map((block) => {
     if (!adjustable(block) || block.exerciseId === 'pullup') return block
+    if (block.exerciseId === 'pike-pushup' && pike) {
+      if ('work' in pike) return block
+      return { ...block, exerciseId: 'kneeling-pike-pushup', sets: Math.min(2, block.sets), target: reps(3),
+        note: pikePreparationCue(pike.preparation, pike.practiceDays) }
+    }
     const capacity = accessoryCapacity(state, block.exerciseId, now, strictPushups)
     if (!capacity || capacity.source === 'log' || (capacity.source === 'strict' && !capacity.from && capacity.value > 0)) return block
     const regression = regressionFor(block.exerciseId, state, now, strictPushups)
@@ -519,6 +526,10 @@ export function capacityAdjustBlocks(
   //    only lower the default.
   const out = merged.map((block) => {
     if (!adjustable(block) || block.exerciseId === 'pullup') return block
+    if (block.exerciseId === 'pike-pushup' && pike && 'work' in pike) {
+      const sized = pikeWorkingBlock(block, pike.work)
+      if (sized) return sized
+    }
     if (block.exerciseId === 'pushup' && strictPushups && strictPushups.source !== 'starter' && strictPushups.reps.some((count) => count > 0))
       return strictPracticeBlock(block, strictPushups, strictPushups.source)
     if (block.role !== 'backoff') {

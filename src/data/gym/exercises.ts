@@ -502,6 +502,15 @@ export const GYM_EXERCISES: GymExercise[] = [
   variant('suitcase-carry', 'kb-suitcase-carry', 'Kettlebell suitcase carry', 'kettlebells', 'kettlebell'),
   variant('overhead-carry', 'db-overhead-carry', 'Dumbbell overhead carry', 'dumbbells', 'dumbbell'),
   variant('front-rack-carry', 'db-front-rack-carry', 'Dumbbell front-rack carry', 'dumbbells', 'dumbbell', 'Rest a dumbbell at each shoulder, keep your elbows forward and walk with a steady, upright torso.'),
+  x('foot-assisted-smith-pull-up', 'Foot-assisted Smith pull-up', 'vertical-pull', ['lats', 'upper-back'], ['biceps', 'forearms'],
+    [['smith-machine']], 'bodyweight', true, ['shoulders', 'elbows', 'wrists', 'knees'],
+    'Lock the Smith bar on its hooks and set the safety stops just below it. Check that the bar is secure. Start directly underneath with feet flat, knees bent and arms overhead. Keep your torso upright as you pull your elbows toward your ribs, using as much leg help as you need. Lower with control. Use the same bar height and foot position to compare sets.', { carries: ['frontlever'] }),
+  x('single-arm-kb-floor-press', 'Single-arm kettlebell floor press', 'horizontal-press', ['chest', 'front-delts', 'triceps'], ['obliques'],
+    [['kettlebells']], 'kettlebell', true, ['shoulders', 'elbows', 'wrists'],
+    'Use both hands to bring one light kettlebell close to your chest as you roll onto your back. Rest the bell against the outside of your forearm, with your wrist straight and elbow a little below shoulder level. Press toward the ceiling. Lower until your upper arm touches the floor gently. Use both hands to set the bell down before switching sides.', { unilateral: true, variantOf: 'single-arm-db-floor-press' }),
+  x('incline-bodyweight-triceps-extension', 'Incline bodyweight triceps extension', 'triceps', ['triceps', 'triceps-long'], ['abs'],
+    [['bench', 'box', 'incline-bench']], 'bodyweight', false, ['elbows', 'shoulders', 'wrists'],
+    'Use a sturdy bench or box that stays flat and stationary when you push on it. Put your hands shoulder-width apart near the edge. Step back into an incline plank. Keep your upper arms angled alongside your head as you bend your elbows and bring your forehead toward your hands. Straighten your elbows. A higher support or a shorter step back makes the movement easier.'),
 ]
 
 /**
@@ -513,7 +522,7 @@ export const GYM_EXERCISES: GymExercise[] = [
 export const LADDERS: Record<string, readonly (readonly string[])[]> = {
   'hanging-raise': [['hanging-knee-raise'], ['hanging-leg-raise'], ['toes-to-bar']],
   'pull-up': [
-    ['assisted-pull-up', 'band-assisted-pull-up', 'negative-pull-up', 'foot-assisted-ring-pull-up'],
+    ['assisted-pull-up', 'band-assisted-pull-up', 'negative-pull-up', 'foot-assisted-ring-pull-up', 'foot-assisted-smith-pull-up'],
     ['pull-up', 'chin-up', 'neutral-pull-up'],
     ['wide-pull-up', 'l-sit-pull-up', 'weighted-pull-up'],
     ['archer-pull-up', 'typewriter-pull-up'],
@@ -584,7 +593,7 @@ const loadedArmSupports = new Set(['plank', 'side-plank', 'copenhagen-plank', 's
 // pushing a platform and stepping or jumping up to equipment. List the setups
 // that can actually be done seated or lying down with the feet unloaded.
 const feetUnloaded = new Set([
-  'db-floor-press', 'barbell-floor-press', 'machine-chest-press', 'incline-machine-press',
+  'db-floor-press', 'single-arm-kb-floor-press', 'barbell-floor-press', 'machine-chest-press', 'incline-machine-press',
   'pec-deck', 'db-fly', 'incline-db-fly', 'db-floor-fly', 'db-pullover', 'barbell-pullover', 'ez-pullover',
   'z-press', 'barbell-z-press', 'seated-db-press', 'machine-shoulder-press',
   'seated-db-lateral-raise', 'machine-lateral-raise', 'reverse-pec-deck', 'prone-t-raise', 'y-raise',

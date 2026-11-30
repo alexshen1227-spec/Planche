@@ -3900,8 +3900,9 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
     for (const family of ['push', 'pull'] as const) {
       if (fixedNear(family, 0).length) for (const m of SPORT_UPPER_MUSCLES[family]) reserved[m] = 1
     }
-    const protectedMuscles = MUSCLES.map((m) => m.id).filter((m) => (reserved[m] ?? 0) > 0 || (targets[m]?.[1] ?? 0) <= 0)
-    catchUp = catchUpContext(lastTrainedAt(state, now, true), now, prefs.musclesPriority, protectedMuscles)
+    const upcoming = MUSCLES.filter(({ id }) => (reserved[id] ?? 0) > 0).map(({ id }) => id)
+    const excluded = MUSCLES.filter(({ id }) => (targets[id]?.[1] ?? 0) <= 0).map(({ id }) => id)
+    catchUp = catchUpContext(lastTrainedAt(state, now, true), now, prefs.musclesPriority, upcoming, excluded)
   }
   const remainingLifts: WeekAhead['remainingLifts'] = []
   let catchUpReason: string | undefined

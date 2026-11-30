@@ -538,8 +538,6 @@ export function SessionPlayer({
   /** Set once saved: late camera results and clips then update the saved session. */
   const savedSessionIdRef = useRef<string | null>(null)
   const savingRef = useRef(false)
-  /** Forms written after saving, so two late results merge instead of racing. */
-  const postSaveForms = useRef(new Map<number, FormCheck | undefined>())
   // A new phase re-arms the keyboard: the claim only exists to collapse the
   // burst of events that arrives before this render.
   useEffect(() => {
@@ -1325,22 +1323,17 @@ export function SessionPlayer({
    * on the saved session if it has already been saved.
    */
   const commitForm = useCallback(
-    (at: number, merge: (current: FormCheck | undefined) => FormCheck) => {
+    (at: number, source: 'athlete' | 'camera', merge: (current: FormCheck | undefined) => FormCheck) => {
       setLogs((current) => current.map((log) => (log.at === at ? { ...log, form: merge(log.form) } : log)))
       const sessionId = savedSessionIdRef.current
       if (sessionId) {
-        const before = postSaveForms.current.has(at)
-          ? postSaveForms.current.get(at)
-          : logsRef.current.find((log) => log.at === at)?.form
-        const next = merge(before)
-        postSaveForms.current.set(at, next)
-        dispatch({ type: 'UPDATE_SET_FORM', sessionId, setAt: at, form: next })
+        dispatch({ type: 'UPDATE_SET_FORM', sessionId, setAt: at, source, form: merge(undefined) })
       }
     },
     [dispatch],
   )
   const applyHuman = useCallback(
-    (at: number, review: HumanReview) => commitForm(at, (current) => mergeHumanReview(current, review)),
+    (at: number, review: HumanReview) => commitForm(at, 'athlete', (current) => mergeHumanReview(current, review)),
     [commitForm],
   )
   const applyModel = useCallback(
@@ -1353,7 +1346,7 @@ export function SessionPlayer({
         pushToast('A form check finished for this hold’s earlier timing and was not applied — run it again.', 'info', 5000)
         return
       }
-      commitForm(at, (current) => mergeModelReading(current, reading))
+      commitForm(at, 'camera', (current) => mergeModelReading(current, reading))
     },
     [commitForm],
   )

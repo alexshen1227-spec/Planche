@@ -20,6 +20,7 @@ import {
 import { debriefSession } from './coach'
 import { niggleRegionsToday, painReportedIn } from './signals'
 import { autoFromResult, issuesFor, mergeHumanReview } from '../components/FormCheckRow'
+import { pressMilestoneProgress } from '../components/PressMilestone'
 import { bridgeStatus, capacityOn } from './bridge'
 import { adaptiveTarget } from './workingTarget'
 import { applySession } from './engine'
@@ -721,22 +722,23 @@ describe('the rep ladders', () => {
     const withLog = (s: AppState, day: number, sets: SetLog[]) => ({ ...s, sessions: [...s.sessions, sessionOf(s, T0 + day * DAY, sets)] })
     const practice = (day: number, rpe: number) => [0, 1].map((i) => rep('kneeling-pike-pushup', 5, T0 + day * DAY + i, undefined, { rpe }))
     const pressBlocks = (s: AppState, day: number) => finalizeWorkoutWithPlan(s, { source: 'auto', skills: ['handstand'], focus: 'ladder', minutes: 45 }, undefined, T0 + day * DAY).workout.blocks.filter((b) => b.section === 'strength')
-    expect(ladderStatus(state, 'handstand')!.pikePreparation).toBe('practice')
+    const at = (s: AppState, day: number) => ladderStatus(s, 'handstand', T0 + day * DAY)!
+    expect(at(state, 1).pikePreparation).toBe('practice')
     expect(pressBlocks(state, 1).find((b) => b.role === 'press')).toMatchObject({ exerciseId: 'kneeling-pike-pushup', sets: 2 })
     expect(pressBlocks(state, 1).some((b) => b.exerciseId === 'pike-pushup')).toBe(false)
     const tooHard = withLog(state, 1, practice(1, 10))
     const once = withLog(tooHard, 3, practice(3, 7))
-    expect(ladderStatus(once, 'handstand')!.pikePreparation).toBe('practice')
+    expect(at(once, 4).pikePreparation).toBe('practice')
     const twice = withLog(once, 5, practice(5, 8))
-    expect(ladderStatus(twice, 'handstand')!).toMatchObject({ pikePreparation: 'trial', loggedBest: 0, verifiedBest: 0 })
+    expect(at(twice, 8)).toMatchObject({ pikePreparation: 'trial', loggedBest: 0, verifiedBest: 0 })
     const trial = pressBlocks(twice, 8).filter((b) => b.exerciseId === 'pike-pushup')
     expect(trial).toMatchObject([{ sets: 1, target: { reps: 1 } }])
     const failed = withLog(twice, 8, [rep('pike-pushup', 0, T0 + 8 * DAY, undefined, { target: 1 })])
-    expect(ladderStatus(failed, 'handstand')!.pikePreparation).toBe('practice')
+    expect(at(failed, 9).pikePreparation).toBe('practice')
     const unplaced = withLog(base, 8, [rep('pike-pushup', 0, T0 + 8 * DAY, undefined, { target: 4, rpe: 10 })])
-    expect(ladderStatus(unplaced, 'handstand')!.pikePreparation).toBe('practice')
+    expect(at(unplaced, 9).pikePreparation).toBe('practice')
     const firstFull = withLog(failed, 11, [rep('pike-pushup', 1, T0 + 11 * DAY)])
-    expect(ladderStatus(firstFull, 'handstand')!.pikePreparation).toBeUndefined()
+    expect(at(firstFull, 14).pikePreparation).toBeUndefined()
     expect(ladderStatus(firstFull, 'handstand')!).toMatchObject({ loggedBest: 1, verifiedBest: 0, index: 0 })
     expect(pressBlocks(firstFull, 14).find((b) => b.role === 'press')?.exerciseId).toBe('pike-pushup')
   })
@@ -756,6 +758,113 @@ describe('the rep ladders', () => {
     expect(ladderStatus(removed, 'handstand')?.goal.logged).toBe(false)
     const deficit = reducer(removed, { type: 'SET_REP_GOAL', skill: 'handstand', exerciseId: 'deficit-wall-hspu' })
     expect(ladderStatus(deficit, 'handstand')?.goal.missingKit).toEqual(['wall', 'parallettes'])
+  })
+
+  describe('the practice between the first HSPU press rungs', () => {
+    const knees = 'kneeling-pike-pushup'
+    const feet = 'pike-pushup'
+    const at = (day: number) => T0 + day * DAY
+    const base = startingState({ skills: ['handstand'], steps: { handstand: 'hs-wall' }, equipment: ['wall', 'floor'] })
+    const teen: AppState = { ...base, profile: { ...base.profile, birthYear: 2010 }, tracks: {
+      ...base.tracks, handstand: { ...trackOf(base, 'handstand'), assessment: placementRecord('handstand', { [ladderId('handstand')]: -1 }, T0) },
+    } }
+    function saved(s: AppState, day: number, id: string, values: number[], set: Partial<SetLog> = {}, remaining?: string) {
+      const log = sessionOf(s, at(day), values.map((v, i) => rep(id, v, at(day) + i, undefined, { target: id === knees ? 5 : 1, rpe: 7, ...set })))
+      if (remaining) {
+        log.completion = 'partial'
+        log.remaining = { blocks: [{ exerciseId: remaining, section: 'strength', sets: 1, target: { kind: 'reps', reps: 5 }, restSec: 60 }] }
+      }
+      return reducer(s, { type: 'SAVE_SESSION', session: log })
+    }
+    function gym(s: AppState, day: number, values: number[], rpe = 7) {
+      return reducer(s, { type: 'GYM', op: { op: 'saveSession', session: {
+        id: `pike-${day}`, locationId: 'home', name: 'Upper', startedAt: at(day), endedAt: at(day) + 60_000,
+        exercises: [{ exerciseId: 'pike-push-up', sets: values.map((reps, i) => ({ reps, at: at(day) + i, rpe })) }],
+      } } })
+    }
+    const status = (s: AppState, day: number) => ladderStatus(s, 'handstand', at(day))!
+    const workout = (s: AppState, day: number, minutes = 40, check?: Parameters<typeof finalizeWorkoutWithPlan>[2]) =>
+      finalizeWorkoutWithPlan(s, { source: 'auto', skills: ['handstand'], focus: 'ladder', minutes }, check, at(day)).workout
+    const dose = (s: AppState, day: number, id = feet) => workout(s, day).blocks.find((b) => b.exerciseId === id && b.section === 'strength')
+
+    it('keeps the completed press from a short day, shows how many days remain and budgets the first full rep', () => {
+      const first = saved(teen, 2, knees, [5, 5], {}, 'wall-handstand')
+      expect(status(first, 5)).toMatchObject({ pikePreparation: 'practice', pikePracticeDays: 1 })
+      expect(pressMilestoneProgress(status(first, 5))).toMatch(/kneeling pike push-up/i)
+      expect(dose(first, 5, knees)).toMatchObject({ sets: 2, target: { reps: 5 }, note: expect.stringContaining('One practice day is complete') })
+      const second = saved(first, 6, knees, [5, 5])
+      expect(status(second, 6.01)).toMatchObject({ pikePreparation: 'practice', pikePracticeDays: 2 })
+      expect(status(second, 9)).toMatchObject({ pikePreparation: 'trial', pikePracticeDays: 2, verifiedBest: 0 })
+      expect(pressMilestoneProgress(status(second, 9))).toContain('one full pike rep')
+      expect(dose(second, 9)).toMatchObject({ sets: 1, target: { reps: 1 } })
+      const brief = workout(second, 9, 12)
+      expect(brief.blocks.filter((b) => b.section !== 'warmup').map((b) => b.exerciseId)).toEqual([feet, knees, 'wall-handstand'])
+      expect(brief.minutes).toBeLessThanOrEqual(12)
+      expect(workout(second, 9, 40, { joints: 'pain', energy: 'ok', regions: ['wrist'], at: at(9) }).blocks.some((b) => b.exerciseId === feet)).toBe(false)
+      const success = saved(second, 9, feet, [1])
+      expect(dose(success, 12)).toMatchObject({ sets: 2, target: { reps: 1 } })
+      const repeated = saved(success, 12, feet, [1, 1])
+      expect(dose(repeated, 15)).toMatchObject({ sets: 2, target: { reps: 2 } })
+      const established = saved(repeated, 17, feet, [5, 5, 5, 5, 5], { target: 5 })
+      expect(dose(established, 20)?.target).toEqual({ kind: 'reps', reps: 6 })
+    })
+
+    it.each([
+      ['a missed working set', [5, 5, 0], {}, undefined],
+      ['an unfinished press block', [5, 5], {}, knees],
+      ['high effort', [5, 5], { rpe: 9 }, undefined],
+      ['a light practice', [5, 5], { light: true }, undefined],
+      ['an interrupted count', [5, 5], { endReason: 'interruption' }, undefined],
+      ['lost form', [5, 5], { form: { rating: 'broke', confirmed: true } }, undefined],
+    ] as const)('keeps %s out of the full-rep trial', (_label, values, set, remaining) => {
+      const latest = saved(saved(teen, 3, knees, [...values], set, remaining), 7, knees, [...values], set, remaining)
+      expect(status(latest, 10)).toMatchObject({ pikePreparation: 'practice', pikePracticeDays: 0 })
+      expect(dose(latest, 10)).toBeUndefined()
+    })
+
+    it('counts distinct recent dates and starts from the most recent unsuccessful full rep', () => {
+      const old = saved(saved(teen, 2, knees, [5, 5]), 6, knees, [5, 5])
+      expect(status(old, 38)).toMatchObject({ pikePreparation: 'practice', pikePracticeDays: 0 })
+      const hardPractice = saved(old, 8, knees, [5, 5, 0])
+      expect(status(hardPractice, 11)).toMatchObject({ pikePreparation: 'practice', pikePracticeDays: 0 })
+      const interrupted = saved(old, 8, knees, [0], { endReason: 'interruption' })
+      expect(status(interrupted, 11)).toMatchObject({ pikePreparation: 'trial', pikePracticeDays: 2 })
+      const sameDay = saved(saved(teen, 3, knees, [5, 5]), 3.01, knees, [5, 5])
+      expect(status(sameDay, 8)).toMatchObject({ pikePracticeDays: 1 })
+      const fromGym = gym(old, 9, [1])
+      expect(dose(fromGym, 12)).toMatchObject({ sets: 2, target: { reps: 1 }, note: expect.stringContaining('in the gym') })
+      const missed = gym(fromGym, 13, [0, 0], 9)
+      expect(status(missed, 16)).toMatchObject({ loggedBest: 1, verifiedBest: 0, pikePreparation: 'practice', pikePracticeDays: 0 })
+      expect(dose(missed, 16)).toBeUndefined()
+      const restored = reducer(missed, { type: 'GYM', op: { op: 'deleteSession', id: 'pike-13' } })
+      expect(dose(restored, 17)).toMatchObject({ sets: 2, target: { reps: 1 } })
+    })
+
+    it('only grows a short full-rep visit when the rep block itself was complete', () => {
+      const partial = saved(teen, 3, feet, [1], {}, feet)
+      expect(dose(partial, 6)).toMatchObject({ sets: 1, target: { reps: 1 } })
+      const anotherMoveLeft = saved(teen, 3, feet, [1], {}, 'wall-handstand')
+      expect(dose(anotherMoveLeft, 6)).toMatchObject({ sets: 2, target: { reps: 1 } })
+      expect(dose(gym(teen, 3, [1], 9), 6)).toMatchObject({ sets: 1, target: { reps: 1 } })
+      expect(dose(gym(teen, 3, [7, 7]), 6)).toMatchObject({ sets: 3, target: { reps: 5 } })
+      expect(dose(gym(teen, 3, [1]), 50)).toMatchObject({ sets: 1, target: { reps: 1 } })
+    })
+
+    it('keeps established planche support reps when another set fits the next workout', () => {
+      const planche = startingState({ skills: ['planche'], steps: { planche: 'advtuck' }, equipment: ['floor'], sessionMinutes: 45 })
+      const repeatable = saved(planche, 3, feet, [9, 9], { target: 9 })
+      const next = finalizeWorkoutWithPlan(repeatable, { source: 'auto', minutes: 45 }, undefined, at(6)).workout
+      expect(next.blocks.find((b) => b.exerciseId === feet)).toMatchObject({ sets: 3, target: { reps: 10 } })
+    })
+
+    it('keeps a broken or interrupted first rep off the full-rep milestone and working prescription', () => {
+      const chosen = reducer(teen, { type: 'SET_REP_GOAL', skill: 'handstand', exerciseId: feet })
+      for (const set of [{ form: { rating: 'broke', confirmed: true } }, { endReason: 'interruption', form: reviewed }] as const) {
+        const unsuccessful = saved(chosen, 3, feet, [1], set)
+        expect(status(unsuccessful, 6)).toMatchObject({ pikePreparation: 'practice', loggedBest: 0, goal: { logged: false, reviewed: false } })
+        expect(dose(unsuccessful, 6)).toBeUndefined()
+      }
+    })
   })
 
   it('keeps a first-rep goal separate from the balance goal and checks it against the saved set', () => {

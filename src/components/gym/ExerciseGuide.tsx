@@ -22,6 +22,8 @@ export function GymExerciseGuide({ exercise, onOpen, rate = false }: { exercise:
     : e.count === 'contacts' ? 'Log the number of contacts in each set.'
     : e.distanceM ? `One trip is ${e.distanceM} metres. Record the trips you finish in each set.${e.stepFrom === 'sled' ? ' Log the plates you add. Leave weight blank for the empty sled.' : ''}`
     : unloadedLabel(e) === 'Band' ? 'Log your reps. Use the same band and starting stretch when comparing sessions.'
+    : e.id === 'foot-assisted-smith-pull-up' || e.id === 'foot-assisted-ring-pull-up' ? 'Log assisted reps. Compare sets at the same height with similar help from your legs. A strict pull-up has its own entry.'
+    : e.id === 'incline-bodyweight-triceps-extension' ? 'Record reps and use the same support height and foot position when comparing sessions.'
     : e.id === 'wall-triceps-extension' || e.id === 'wall-push-up' ? 'Log your reps. Use the same hand height and foot position when comparing sessions.'
     : e.load === 'bodyweight' ? (e.stepFrom ? 'Record reps and any added weight.' : 'Record the reps you complete.')
     : e.load === 'dumbbell' || e.load === 'kettlebell' ? `Record the weight of one ${e.load} and the reps completed in each set.`

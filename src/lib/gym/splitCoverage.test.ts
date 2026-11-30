@@ -53,6 +53,21 @@ describe('movement coverage under real session limits', () => {
     expect(patterns(build('upper', 20, { capacity: undefined, sessions: [log(short, addDays(now, -2))] }))).toContain('horizontal-pull')
   })
 
+  it('uses a short skill-day Upper accessory for the week’s leading chest deficit while keeping the main movements', () => {
+    const plan = build('upper', 24, { warmUpMin: 2, athletePriority: [],
+      priority: ['chest', 'side-delts'], weeklyPriority: ['chest', 'side-delts'] })
+    expect(patterns(plan)).toEqual(expect.arrayContaining(['incline-press', 'vertical-press', 'vertical-pull']))
+    const chestSets = plan.items.filter((it) => GYM_EXERCISE_BY_ID[it.exerciseId].primary.includes('chest'))
+    expect(chestSets.reduce((sum, it) => sum + it.sets, 0)).toBe(4)
+    expect(plan.estimatedMin).toBeLessThanOrEqual(24)
+    expect(plan.items.every((it) => it.sets === 2)).toBe(true)
+
+    const alone = build('upper', 25, { location: { ...place, equipment: ['floor', 'dumbbells'] },
+      goals: { ...goals, skills: 0 }, priority: ['chest-upper', 'side-delts'], weeklyPriority: ['chest-upper', 'side-delts'] })
+    expect(patterns(alone)).toEqual(expect.arrayContaining(['horizontal-press', 'vertical-press', 'horizontal-pull']))
+    expect(alone.items.filter((it) => GYM_EXERCISE_BY_ID[it.exerciseId].primary.includes('chest'))).toHaveLength(1)
+  })
+
   it('keeps real compounds on mixed days even when a favorite is a scapular drill', () => {
     for (const focus of ['pull', 'upper', 'full'] as const) {
       const p = build(focus, 35, { ratings: { 'scapular-pull-up': 'love' } })

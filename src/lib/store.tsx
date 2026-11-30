@@ -44,6 +44,8 @@ import { isRepGoal } from '../data/skills'
 import { ACHIEVEMENT_VERSION, REVALIDATED_ACHIEVEMENTS } from '../data/achievements'
 import { applySession } from './engine'
 import { continueSkillSession, mergeSkillSession, readSkillRemainder, reviseSkillRemainder, skillPlanVersion } from './skillSession'
+import { updateSetReview, type SetReviewSource } from './setReview'
+import { stableJson } from './stableJson'
 import { configureAudio } from './audio'
 import { clearMirror, readMirror, requestPersistence, writeMirror } from './persist'
 import { pushToast } from './toast'
@@ -587,6 +589,7 @@ function sanitizeSet(rawSet: unknown, sessionStart: number, report: NormalizeRep
       : {}),
     ...(typeof x.clipKey === 'string' ? { clipKey: x.clipKey } : {}),
     ...(isTime(x.formEditedAt) && form ? { formEditedAt: x.formEditedAt } : {}),
+    ...(isTime(x.cameraEditedAt) && form?.auto ? { cameraEditedAt: x.cameraEditedAt } : {}),
     ...(isTime(x.timingEditedAt) && timing ? { timingEditedAt: x.timingEditedAt } : {}),
     ...(isTime(x.clipEditedAt) && typeof x.clipKey === 'string' ? { clipEditedAt: x.clipEditedAt } : {}),
     ...(form ? { form } : {}),
@@ -1407,6 +1410,7 @@ export type Action =
       sessionId: string
       setAt: number
       form: FormCheck
+      source?: SetReviewSource
     }
   /** Re-time a saved hold, e.g. from the video later. Values feed records, so history is replayed. */
   | { type: 'UPDATE_SET_TIMING'; sessionId: string; setAt: number; value: number; timing: SetTiming }
@@ -1579,11 +1583,19 @@ export function mergeExternalState(local: AppState, incoming: AppState): AppStat
     }
   }
   const setups = { ...(local.setups ?? {}) }
-  for (const [key, setup] of Object.entries(incoming.setups ?? {})) {
-    if ((setup.updatedAt ?? 0) > (setups[key]?.updatedAt ?? 0)) {
-      setups[key] = setup
-      fieldsChanged = true
-    }
+  const incomingSetups = new Set([...Object.keys(incoming.setups ?? {}),
+    ...Object.keys(it).filter((key) => key.startsWith('setup.')).map((key) => key.slice('setup.'.length))])
+  for (const id of incomingSetups) {
+    const key = `setup.${id}`
+    const ours = setups[id], theirs = incoming.setups?.[id]
+    const localAt = lt[key] ?? ours?.updatedAt ?? -1
+    const otherAt = it[key] ?? theirs?.updatedAt ?? -1
+    // At the same instant a deliberate removal wins; two edits use a stable tie-break.
+    if (otherAt < localAt || (otherAt === localAt && (!ours || (theirs && stableJson(theirs) <= stableJson(ours))))) continue
+    if (theirs) setups[id] = theirs
+    else delete setups[id]
+    fieldTimes[key] = otherAt
+    fieldsChanged = true
   }
   let name = local.name
   if (newer('name') && incoming.name !== local.name) {
@@ -1981,14 +1993,16 @@ function reduceAction(state: AppState, action: Action): AppState {
       return appendSymptom(state, action.event)
     case 'UPDATE_SET_FORM': {
       let found = false
+      const at = Date.now()
       const sessions = state.sessions.map((s) => {
         if (s.id !== action.sessionId) return s
         const sets = s.sets.map((set) => {
           if (set.at !== action.setAt) return set
-          found = true
-          return { ...set, form: action.form, formEditedAt: Math.max(Date.now(), (set.formEditedAt ?? 0) + 1) }
+          const next = updateSetReview(set, action.form, at, action.source)
+          if (next !== set) found = true
+          return next
         })
-        return { ...s, sets, updatedAt: Date.now() }
+        return found ? { ...s, sets, updatedAt: Math.max(s.updatedAt ?? 0, at) } : s
       })
       if (!found) return state
       // Unlocks and badges depend on form evidence, so history is replayed.
@@ -2024,9 +2038,11 @@ function reduceAction(state: AppState, action: Action): AppState {
     }
     case 'SET_SETUP': {
       const setups = { ...(state.setups ?? {}) }
-      if (action.setup) setups[action.exerciseId] = { ...action.setup, updatedAt: Date.now() }
+      const key = `setup.${action.exerciseId}`
+      const fieldTimes = stamp(state, [key], Math.max(Date.now(), (setups[action.exerciseId]?.updatedAt ?? 0) + 1))
+      if (action.setup) setups[action.exerciseId] = { ...action.setup, updatedAt: fieldTimes[key] }
       else delete setups[action.exerciseId]
-      return { ...state, setups }
+      return { ...state, setups, fieldTimes }
     }
     case 'GYM': {
       if (action.expectedEpoch && action.expectedEpoch !== state.epoch) return state

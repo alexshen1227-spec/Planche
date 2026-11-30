@@ -1,20 +1,35 @@
 import { useMemo, useState } from 'react'
-import { GYM_EXERCISE_BY_ID } from '../../data/gym/exercises'
+import { GYM_EXERCISE_BY_ID, type GymExercise } from '../../data/gym/exercises'
+import type { Unit } from '../../data/gym/catalog'
 import { activeLocation } from '../../lib/gym/draft'
-import { countWord, FIRST_ESTIMATE_NOTE, gymRecords, isFirstEstimate } from '../../lib/gym/progression'
-import { formatLoad, unitFor } from '../../lib/gym/units'
+import { countWord, FIRST_ESTIMATE_NOTE, gymRecords, isFirstEstimate, isUnloadedSet } from '../../lib/gym/progression'
+import { formatLoad, recordsZeroLoad, unitFor } from '../../lib/gym/units'
+import type { GymSet } from '../../lib/gym/types'
 import { useStore } from '../../lib/store'
 import { liftSeries } from '../../lib/gym/performance'
 import { PerformanceChart, seriesMetric, seriesValue } from './PerformanceChart'
 import { EmptyState } from '../ds'
 
-/** Every session of one lift: where, what was lifted, and its estimated max over time. */
-export function ExerciseHistory({ exerciseId }: { exerciseId: string }) {
+function describeSet(ex: GymExercise, set: GymSet, unit: Unit): string {
+  const count = countWord(ex, set.reps, set)
+  const effort = set.rpe !== undefined ? ` @${set.rpe}` : ''
+  if (recordsZeroLoad(ex)) {
+    const setting = formatLoad(set.kg, set.unit ?? unit, ex)
+    return `${count} (${setting}${ex.assisted && set.kg ? ' assistance' : ''})${effort}`
+  }
+  if (isUnloadedSet(ex, set)) return `${count} (load unrecorded)${effort}`
+  return `${set.kg ? `${formatLoad(set.kg, set.unit ?? unit)} × ` : ''}${count}${effort}`
+}
+
+/** The working sets of one lift, compared at the same machine when its setting depends on the gym. */
+export function ExerciseHistory({ exerciseId, embedded = false }: { exerciseId: string; embedded?: boolean }) {
   const { state } = useStore()
   const gym = state.gym
   const ex = GYM_EXERCISE_BY_ID[exerciseId]
   const active = activeLocation(gym)
   const [pickedPlace, setPickedPlace] = useState<string>()
+  const [pickedMetric, setPickedMetric] = useState<string>()
+  const [showAll, setShowAll] = useState(false)
   const allRows = useMemo(
     () =>
       [...(gym?.sessions ?? [])]
@@ -22,8 +37,8 @@ export function ExerciseHistory({ exerciseId }: { exerciseId: string }) {
         .sort((a, b) => b.startedAt - a.startedAt)
         .map((s) => ({
           s,
-          sets: s.exercises.filter((e) => e.exerciseId === exerciseId).flatMap((e) => e.sets.filter((x) => !x.warmup)),
-        })),
+          sets: s.exercises.filter((e) => e.exerciseId === exerciseId).flatMap((e) => e.sets.filter((x) => !x.warmup && x.reps > 0)),
+        })).filter(({ sets }) => sets.length),
     [gym?.sessions, exerciseId],
   )
   const placeIds = [...new Set(allRows.map(({ s }) => s.locationId))]
@@ -33,7 +48,7 @@ export function ExerciseHistory({ exerciseId }: { exerciseId: string }) {
   const location = machine ? gym?.locations.find((l) => l.id === selected) : active
   const unit = ex ? unitFor(ex, location) : 'kg'
   const series = useMemo(() => liftSeries(rows.map(({ s }) => s), exerciseId), [rows, exerciseId])
-  const primary = series[0]
+  const primary = series.find((entry) => entry.key === pickedMetric) ?? series[0]
   const values = primary?.points.map((p) => p.value) ?? []
   const best = primary?.kind === 'assistance' ? Math.min(...values) : Math.max(...values)
   const record = useMemo(() => gym ? gymRecords(gym.sessions, machine ? selected : undefined)[exerciseId] : undefined, [gym, exerciseId, machine, selected])
@@ -48,10 +63,10 @@ export function ExerciseHistory({ exerciseId }: { exerciseId: string }) {
   const place = (id: string) => gym?.locations.find((l) => l.id === id)?.name ?? 'A deleted place'
   return (
     <div className="space-y-4">
-      <div>
+      {!embedded && <div>
         <h2 className="font-display text-title2 font-semibold">{ex.name}</h2>
         <p className="text-footnote text-ink3">{ex.cue}</p>
-      </div>
+      </div>}
       {machine && selected ? (
         <label className="flex items-center gap-2 text-footnote text-ink2">
           Machine at
@@ -63,6 +78,12 @@ export function ExerciseHistory({ exerciseId }: { exerciseId: string }) {
           )}
         </label>
       ) : null}
+      {series.length > 1 && primary && <label className="block text-caption font-medium text-ink2">Measurement
+        <select value={primary.key} onChange={(event) => setPickedMetric(event.target.value)}
+          className="mt-1 block min-h-11 w-full rounded-control border border-line bg-raised px-3 text-footnote text-ink">
+          {series.map((entry) => <option key={entry.key} value={entry.key}>{seriesMetric(entry, unit)}</option>)}
+        </select>
+      </label>}
       <dl className="grid grid-cols-3 gap-2">
         <div className="rounded-inner bg-raised p-3">
           <dt className="text-caption text-ink3">Sessions</dt>
@@ -78,9 +99,9 @@ export function ExerciseHistory({ exerciseId }: { exerciseId: string }) {
           {primary?.kind === 'estimate' && record?.bestE1rm && isFirstEstimate(record) ? <p className="text-caption text-ink3">{FIRST_ESTIMATE_NOTE}</p> : null}
         </div>
       </dl>
-      <PerformanceChart series={series} compact />
+      <PerformanceChart shown={primary} unit={unit} gymName={machine && selected ? place(selected) : undefined} />
       <ol className="divide-y divide-line">
-        {rows.map(({ s, sets }) => (
+        {(embedded && !showAll ? rows.slice(0, 5) : rows).map(({ s, sets }) => (
           <li key={s.id} className="py-2.5">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-footnote font-semibold">
@@ -89,13 +110,13 @@ export function ExerciseHistory({ exerciseId }: { exerciseId: string }) {
               <span className="text-caption text-ink3">{place(s.locationId)}</span>
             </div>
             <p className="mt-0.5 text-footnote tnum text-ink2">
-              {sets
-                .map((x) => `${x.kg ? `${formatLoad(x.kg, x.unit ?? unit)} × ` : ''}${countWord(ex, x.reps, x)}${x.rpe !== undefined ? ` @${x.rpe}` : ''}`)
-                .join(' · ')}
+              {sets.map((set) => describeSet(ex, set, unit)).join(' · ')}
             </p>
           </li>
         ))}
       </ol>
+      {embedded && rows.length > 5 && <button type="button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}
+        className="min-h-11 text-footnote font-semibold text-accent-text">{showAll ? 'Show recent sessions' : `Show ${rows.length - 5} earlier ${rows.length === 6 ? 'session' : 'sessions'}`}</button>}
     </div>
   )
 }

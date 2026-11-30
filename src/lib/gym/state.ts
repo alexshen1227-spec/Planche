@@ -6,7 +6,8 @@ import { MUSCLES, type Joint, type Muscle } from '../../data/gym/catalog'
 import { SKILL_IDS, type SkillId, type StepId } from '../../types'
 import { STEP_BY_ID } from '../../data/progressions'
 import { SPORT_KINDS, sportStart } from '../plan/sport'
-import { LEG_VARIATIONS, preparesFor } from './bodyweightSteps'
+import { stableJson } from '../stableJson'
+import { isBackoffFor, LEG_VARIATIONS, preparesFor } from './bodyweightSteps'
 import { recordsZeroLoad } from './units'
 import { FOCUS_LABEL, type GymFocus } from './focus'
 import { readRoutine, routineLibrary } from './routines'
@@ -421,7 +422,7 @@ function sanitizeLog(raw: unknown, lose: Lose = noLoss, where = 'an exercise'): 
   }
 }
 
-function sanitizeRemainder(raw: unknown, lose: Lose, where: string): GymRemainder | undefined {
+function sanitizeRemainder(raw: unknown, lose: Lose, where: string, exercises: GymExerciseLog[], endedAt: number): GymRemainder | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const r = raw as Record<string, unknown>
   if (!Array.isArray(r.items)) return undefined
@@ -458,6 +459,7 @@ function sanitizeRemainder(raw: unknown, lose: Lose, where: string): GymRemainde
       } : undefined
     if (sets.length) items.push({
       exerciseId: it.exerciseId, sets, unit: it.unit, restSec: clamp(it.restSec, 0, 1800, 90),
+      ...(typeof it.finisherOf === 'string' && isBackoffFor(it.exerciseId, it.finisherOf) ? { finisherOf: it.finisherOf } : {}),
       ...(MUSCLE_IDS.has(it.catchUp?.muscle) && Number.isSafeInteger(it.catchUp.days) && it.catchUp.days >= 7
         ? { catchUp: { muscle: it.catchUp.muscle, days: it.catchUp.days } } : {}),
       ...(it.measure === 'seconds' && GYM_EXERCISE_BY_ID[it.exerciseId]?.pattern === 'carry' ? { measure: 'seconds' as const } : {}),
@@ -477,11 +479,19 @@ function sanitizeRemainder(raw: unknown, lose: Lose, where: string): GymRemainde
     })
   }
   if (!items.length) return undefined
+  const mains = new Set([...exercises.filter((row) => row.sets.some((s) => !s.warmup && s.reps > 0)).map((row) => row.exerciseId),
+    ...items.filter((item) => !item.finisherOf && item.sets.some((s) => !s.warmup)).map((item) => item.exerciseId)])
+  for (const item of items) if (item.finisherOf && !mains.has(item.finisherOf)) delete item.finisherOf
   items.forEach((item, i) => { if (item.pairedWith && partnerIndex(items, i) < 0) delete item.pairedWith })
   const prefs = sanitizePrefs(r)!
   const joints: Joint[] = ['wrists', 'elbows', 'shoulders', 'lower-back', 'knees', 'hips', 'ankles']
+  const rest = r.rest as GymRemainder['rest']
   return {
     items,
+    ...(rest && isTime(rest.until) && Number.isFinite(rest.total) && rest.total > 0 && rest.total <= 1800 && rest.until <= endedAt + rest.total * 1000 ? { rest: {
+      until: rest.until, total: rest.total, ...(typeof rest.nextExerciseId === 'string' && items.some((it) => it.exerciseId === rest.nextExerciseId)
+        ? { nextExerciseId: rest.nextExerciseId } : {}),
+    } } : {}),
     ...(Array.isArray(r.avoidJoints) ? { avoidJoints: joints.filter((j) => (r.avoidJoints as unknown[]).includes(j)) } : {}),
     ...(Array.isArray(r.unavailableEquipment) ? { unavailableEquipment: [...new Set(r.unavailableEquipment.filter(isEquipment).filter((id) => id !== 'floor'))] } : {}),
     ...(Array.isArray(r.musclesOff) ? { musclesOff: prefs.musclesOff } : {}),
@@ -505,7 +515,7 @@ function sanitizeSession(raw: unknown, lose: Lose = noLoss): GymSession | null {
     ? r.exercises.map((e, i) => sanitizeLog(e, lose, `${where} exercise ${i + 1}`)).filter((l): l is GymExerciseLog => l !== null)
     : []
   if (!(isTime(r.endedAt) && r.endedAt >= r.startedAt)) lose(`${where}: end time unreadable, read as its start`)
-  const remaining = r.completion === 'partial' ? sanitizeRemainder(r.remaining, lose, where) : undefined
+  const remaining = r.completion === 'partial' ? sanitizeRemainder(r.remaining, lose, where, exercises, isTime(r.endedAt) ? r.endedAt : r.startedAt) : undefined
   const routine = readRoutine(r.routine)
   return {
     id: r.id,
@@ -885,15 +895,6 @@ export function activeChoice(
     activeLocationId: from?.activeLocationId ?? [...locations.keys()][0],
     ...(at > 0 ? { activeLocationAt: at } : {}),
   }
-}
-
-/** JSON with keys sorted, so two equal states compare equal whatever order built them. */
-function stableJson(v: unknown): string {
-  return JSON.stringify(v, (_key, value: unknown) =>
-    value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : value,
-  )
 }
 
 export type GymOp =

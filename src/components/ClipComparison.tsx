@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { getClipBlob } from '../lib/clips'
 import { clipAlignment, comparisonWindow, type ReplaySource } from '../lib/clipAlignment'
 import { resolveDuration } from '../lib/poseForm'
@@ -89,7 +89,8 @@ function SyncedPair({ clips, labels }: { clips: Pair; labels: [string, string] }
     right.current?.pause()
     setPlaying(false)
   }, [])
-  useEffect(() => {
+  // Put both playheads at their shared start before the enabled controls appear on screen.
+  useLayoutEffect(() => {
     if (!usable) return
     left.current?.pause()
     right.current?.pause()

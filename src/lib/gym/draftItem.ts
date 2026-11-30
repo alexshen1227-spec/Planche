@@ -52,7 +52,7 @@ export function draftItemFor(
 /** Substitute only the outstanding dose, with the new movement's own load history. */
 export function replacementItem(old: DraftItem, exercise: GymExercise, location: GymLocation, sessions: GymSession[], youth: boolean, sets: number, now: number, goals?: GoalWeights, capacity?: BodyweightCapacity, reason?: DraftItem['swapReason']): DraftItem {
   const carried = dayOfItem(old, youth)
-  const swapReason = old.swappedFrom ? old.swapReason : reason
+  const swapReason = reason && old.swappedFrom ? old.swapReason : reason
   return {
     ...draftItemFor(exercise, location, sessions, youth, sets, now, {
       emphasis: carried.emphasis ?? goalEmphasisFor(goals, exercise),

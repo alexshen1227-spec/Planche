@@ -8,6 +8,7 @@ import { SKILL_LIST, SKILLS } from '../data/skills'
 import { kitStatusLine } from '../components/weekPlanCopy'
 import { activeSkills, skillView, viewForStep } from '../lib/skills'
 import { ladderStatus, type LadderStatus } from '../lib/repLadder'
+import { pikePreparationCue } from '../lib/pikeProgression'
 import { goalChoices } from '../lib/placement'
 import { atPlanPlace, GOAL_HERE_TEXT, goalStanding } from '../lib/plan/screens'
 import { AddSkill } from '../components/AddSkill'
@@ -767,9 +768,7 @@ function LadderCard({ status, skill }: { status: LadderStatus; skill: SkillId })
         rather than behind them.
       </p>
       {status.pikePreparation && <p className="mt-3 text-footnote leading-relaxed text-ink2">
-        {status.pikePreparation === 'trial'
-          ? 'Your knee-supported sets are consistent. On a fresh day, try one full pike rep before your kneeling sets.'
-          : 'Preparing for your first pike rep. Start on your knees and build to two manageable sets of five on two different days.'}
+        {pikePreparationCue(status.pikePreparation, status.pikePracticeDays ?? 0)}
       </p>}
       <ol className="mt-3 space-y-2">
         {rungs.map((rung, i) => {

@@ -1,11 +1,11 @@
-import type { AppState, AssessmentRecord, EquipmentId, Session, SetLog, SkillId, StepId } from '../types'
+import type { AppState, EquipmentId, Session, SetLog, SkillId, StepId } from '../types'
 import { EXERCISE_BY_ID } from '../data/exercises'
 import { equivalentGymExercise } from '../data/gym/exercises'
 import { skillOfStep } from '../data/progressions'
 import { ownsKit, SKILLS, type RepLadder, type RepRung } from '../data/skills'
-import { isAssisted } from './progression'
+import { cleanOrUnrated, comparableSupportSet } from './progression'
+import { firstPikeProgress } from './pikeProgression'
 import { isActiveSkill, trackOf, wholeState } from './skills'
-import { dayKey } from './time'
 
 /**
  * Rep ladders: the push-up lines that move on their own standards.
@@ -39,8 +39,7 @@ import { dayKey } from './time'
 /** How many full reps a set can be credited with toward a standard. */
 export function verifiedReps(set: SetLog): number {
   if (set.kind !== 'reps' || set.value <= 0) return 0
-  if (set.section === 'warmup' || set.section === 'cooldown') return 0
-  if (set.light || isAssisted(set) || set.repaired?.length) return 0
+  if (!comparableSupportSet(set, Infinity)) return 0
   const form = set.form
   if (!form || form.confirmed !== true || form.rating !== 'clean') return 0
   // The athlete's review of the replay against the rung's checklist. Only the
@@ -71,6 +70,7 @@ export interface LadderStatus {
   rung: RepRung
   /** Preparation for the first full pike rep. It never earns a ladder standard. */
   pikePreparation?: 'practice' | 'trial'
+  pikePracticeDays?: number
   /** A first-rep milestone, independent of placement and of the hold destination. */
   goal: { rung: RepRung; reviewed: boolean; logged: boolean; gymBest?: number; missingKit?: EquipmentId[]; atPlace?: string }
   /** The next rung, when there is one. */
@@ -106,37 +106,6 @@ export function ladderAnswerKey(ladder: RepLadder): string {
 
 function counts(session: Session): boolean {
   return session.workoutName !== 'Quick Log'
-}
-
-function firstPikePreparation(assessment: AssessmentRecord | undefined, sessions: Session[], lastGymRep: number, now: number): LadderStatus['pikePreparation'] {
-  let lastMiss = assessment?.answers['prep:hspu'] === 1 && assessment.at <= now ? assessment.at : -Infinity
-  let lastRep = lastGymRep
-  const practice = new Map<string, { at: number; sets: number }>()
-  for (const session of sessions) {
-    const full: SetLog[] = []
-    for (const set of session.sets) {
-      if (set.exerciseId !== 'pike-pushup' && set.exerciseId !== 'kneeling-pike-pushup') continue
-      if (set.at > now || set.kind !== 'reps' || set.section === 'warmup' || set.section === 'cooldown' ||
-          set.repaired?.length || isAssisted(set) || set.endReason === 'interruption' || set.endReason === 'timing') continue
-      if (set.exerciseId === 'pike-pushup') {
-        full.push(set)
-        if (set.value > 0 && set.form?.rating !== 'slipped') lastRep = Math.max(lastRep, set.at)
-      } else if (set.value >= 5 && !set.light && (set.rpe ?? session.rpe ?? 8) <= 8 && (!set.form || set.form.rating === 'clean')) {
-        const key = dayKey(set.at)
-        const day = practice.get(key)
-        practice.set(key, { at: set.at, sets: (day?.sets ?? 0) + 1 })
-      }
-    }
-    if (full.length && full.every((s) => s.value === 0) &&
-        (full.length >= 2 || full.some((s) => s.target === 1 || (s.rpe ?? session.rpe ?? 0) >= 9))) {
-      for (const set of full) lastMiss = Math.max(lastMiss, set.at)
-    }
-  }
-  if (!Number.isFinite(lastMiss) || lastRep >= lastMiss) return undefined
-  // A coaching cue to try one full rep after two manageable practice days.
-  // A missed trial starts a fresh practice period, independently of filming.
-  const days = [...practice.values()].filter((day) => day.sets >= 2 && day.at > lastMiss && dayKey(day.at) !== dayKey(lastMiss))
-  return days.length >= 2 ? 'trial' : 'practice'
 }
 
 /** Whether a step is open on its own skill's road — whichever skill that is. */
@@ -212,7 +181,6 @@ export function ladderStatus(stateIn: AppState, skill: SkillId, now = Number.POS
   const goalGymId = equivalentGymExercise(goalRung.exerciseId)?.id
   let verifiedBest = 0
   let loggedBest = 0
-  let lastGymRep = -Infinity
   if (goalGymId || currentGymId) for (const session of state.gym?.sessions ?? []) {
     if (session.startedAt > now) continue
     for (const row of session.exercises) {
@@ -221,7 +189,6 @@ export function ladderStatus(stateIn: AppState, skill: SkillId, now = Number.POS
         if (set.warmup || set.reps < 1 || set.at > now) continue
         if (row.exerciseId === currentGymId) {
           loggedBest = Math.max(loggedBest, set.reps)
-          lastGymRep = Math.max(lastGymRep, set.at)
         }
         if (row.exerciseId === goalGymId) {
           goal.logged = true
@@ -233,7 +200,7 @@ export function ladderStatus(stateIn: AppState, skill: SkillId, now = Number.POS
   for (const session of sessions) {
     for (const set of session.sets) {
       if (set.kind !== 'reps' || set.at > now || (set.exerciseId !== rung.exerciseId && set.exerciseId !== goalRung.exerciseId)) continue
-      if (set.section === 'warmup' || set.section === 'cooldown' || isAssisted(set)) continue
+      if (!comparableSupportSet(set, now) || !cleanOrUnrated(set)) continue
       if (set.exerciseId === goalRung.exerciseId && set.value >= 1 && !set.repaired?.length) {
         goal.logged = true
         if (verifiedReps(set) >= 1) goal.reviewed = true
@@ -243,12 +210,14 @@ export function ladderStatus(stateIn: AppState, skill: SkillId, now = Number.POS
       verifiedBest = Math.max(verifiedBest, verifiedReps(set))
     }
   }
+  // Some callers replay all records. A training cue still needs a real date for the practice window.
+  const pike = rung.exerciseId === 'pike-pushup' ? firstPikeProgress(state, Number.isFinite(now) ? now : Date.now()) : undefined
   return {
     ladder,
     rungs,
     index,
     rung,
-    ...(rung.exerciseId === 'pike-pushup' ? { pikePreparation: firstPikePreparation(assessment, sessions, lastGymRep, now) } : {}),
+    ...(pike && 'preparation' in pike ? { pikePreparation: pike.preparation, pikePracticeDays: pike.practiceDays } : {}),
     goal,
     ...(rungs[index + 1] ? { next: rungs[index + 1] } : {}),
     verifiedBest,

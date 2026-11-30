@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "test": "vitest run",
-    "test:stress": "node scripts/coach-stress.mjs",
+    "test:stress": "node scripts/coach-stress.mjs && npm run test:visits",
+    "test:visits": "node scripts/visit-journeys.mjs",
     "test:clock": "node scripts/clock-sweep.mjs",
     "sessions:sample": "node scripts/sample-sessions.mjs",
     "check": "npm run test && npm run test:stress && npm run build",

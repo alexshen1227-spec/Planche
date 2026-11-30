@@ -5,6 +5,7 @@ import type { GymFocus } from './gym/builder'
 import type { GymLocation } from './gym/types'
 import type { GymPreset } from './plan/screens'
 import { readRoutine } from './gym/routines'
+import { mergeSetReview } from './setReview'
 import { dayKey } from './time'
 
 const isWorking = (section: Block['section']) => section !== 'warmup' && section !== 'cooldown'
@@ -36,19 +37,17 @@ export function mergeSkillSession(a: Session, b: Session): Session {
   // Earlier backups kept one edit time for the whole session. Only a recorded
   // form, clip, or explicit retime can supply a missing legacy field clock.
   const legacy = (s: Session) => !s.prescriptionUpdatedAt && (s.updatedAt ?? 0) > (s.savedAt ?? s.endedAt) &&
-    !s.sets.some((x) => x.timingEditedAt || x.formEditedAt || x.clipEditedAt) ? s.updatedAt! : 0
+    !s.sets.some((x) => x.timingEditedAt || x.formEditedAt || x.cameraEditedAt || x.clipEditedAt) ? s.updatedAt! : 0
   const otherLegacy = legacy(other), baseLegacy = legacy(base)
-  if (!otherLegacy && !other.sets.some((s) => s.formEditedAt || s.timingEditedAt || s.clipEditedAt)) return base
+  if (!otherLegacy && !other.sets.some((s) => s.formEditedAt || s.cameraEditedAt || s.timingEditedAt || s.clipEditedAt)) return base
   const byTime = new Map(other.sets.map((s) => [s.at, s]))
   let changed = false
   const sets = base.sets.map((s) => {
     const peer = byTime.get(s.at)
     if (!peer || peer.exerciseId !== s.exerciseId || peer.kind !== s.kind) return s
-    let out = s
+    let out = mergeSetReview(s, peer, baseLegacy, otherLegacy)
     const wins = (incoming: number, current: number, value: unknown, before: unknown) =>
       incoming > current || (incoming > 0 && incoming === current && JSON.stringify(value) > JSON.stringify(before))
-    const ft = peer.formEditedAt ?? (peer.form ? otherLegacy : 0)
-    if (peer.form && wins(ft, s.formEditedAt ?? (s.form ? baseLegacy : 0), peer.form, s.form)) out = { ...out, form: peer.form, formEditedAt: ft }
     const ct = peer.clipEditedAt ?? (peer.clipKey ? otherLegacy : 0)
     if (peer.clipKey && wins(ct, s.clipEditedAt ?? (s.clipKey ? baseLegacy : 0), peer.clipKey, s.clipKey)) out = { ...out, clipKey: peer.clipKey, clipEditedAt: ct }
     const retimed = (set: SetLog) => set.timing?.method === 'edited' || set.timing?.method === 'video'

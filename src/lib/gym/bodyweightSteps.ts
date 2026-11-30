@@ -12,6 +12,14 @@ export const LEG_VARIATIONS: Partial<Record<string, string[]>> = {
   'floor-calf-raise': ['single-leg-calf-raise', 'single-leg-floor-calf-raise'],
 }
 
+/** A back-off can only be attached to a harder version of the movement the athlete trained. */
+export function isBackoffFor(easier: string, main: string): boolean {
+  const a = GYM_EXERCISE_BY_ID[easier], b = GYM_EXERCISE_BY_ID[main]
+  if (!a || !b || easier === main) return false
+  return Boolean(a.ladder && b.ladder?.id === a.ladder.id && a.ladder.level < b.ladder.level) ||
+    preparesFor(easier) === main || Boolean(LEG_VARIATIONS[easier]?.includes(main)) || (easier === 'assisted-pull-up' && main === 'pull-up')
+}
+
 interface LegPractice {
   baseReps?: number
   working?: { id: string; reps: number; sets: number }
@@ -54,7 +62,7 @@ export function easierDragonFlag(id: string): string | undefined {
 
 export function preparesFor(exerciseId: string): UnassistedLift | undefined {
   if (exerciseId === 'incline-push-up' || exerciseId === 'kneeling-push-up') return 'push-up'
-  if (exerciseId === 'band-assisted-pull-up' || exerciseId === 'negative-pull-up' || exerciseId === 'foot-assisted-ring-pull-up') return 'pull-up'
+  if (['band-assisted-pull-up', 'negative-pull-up', 'foot-assisted-ring-pull-up', 'foot-assisted-smith-pull-up'].includes(exerciseId)) return 'pull-up'
   return undefined
 }
 

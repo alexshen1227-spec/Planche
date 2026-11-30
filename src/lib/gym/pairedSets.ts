@@ -37,12 +37,17 @@ export function savedPairSeconds(a: number, b: number, restSec: number): number 
   return rounds > 0 ? (2 * rounds - 1) * Math.max(0, restSec - PAIR_SWITCH_SEC) : 0
 }
 
-function lastWorkingSet(item: DraftItem, previous?: GymSession): number {
+export function lastWorkingSet(item: DraftItem, previous?: GymSession): number {
   const times = item.sets.filter((s) => s.done && !s.warmup).map((s) => s.at ?? 0)
   for (const row of previous?.exercises ?? []) if (row.exerciseId === item.exerciseId) {
     for (const set of row.sets) if (!set.warmup) times.push(set.at)
   }
   return Math.max(0, ...times)
+}
+
+/** Wall-clock recovery before the other movement, including time it still needs after its last round. */
+export function nextPairAt(at: number, partnerLast: number, partnerRest: number): number {
+  return Math.max(at + PAIR_SWITCH_SEC * 1000, partnerLast + partnerRest * 1000)
 }
 
 /** After undoing or removing the latest set, give the earlier completed set its actual remaining rest. */
@@ -62,7 +67,7 @@ export function restAfterSet(draft: GymDraft, index: number, set: number, at: nu
   const partner = draft.items[partnerIndex(draft.items, index)]
   if (partner && !item.sets[set].warmup && partner.sets.some((s) => !s.done && !s.warmup) &&
       !partner.sets.some((s) => !s.done && s.warmup)) {
-    const until = Math.max(at + PAIR_SWITCH_SEC * 1000, lastWorkingSet(partner, previous) + partner.restSec * 1000)
+    const until = nextPairAt(at, lastWorkingSet(partner, previous), partner.restSec)
     return { until, total: Math.ceil((until - at) / 1000), nextExerciseId: partner.exerciseId }
   }
   return { until: at + item.restSec * 1000, total: item.restSec }

@@ -23,6 +23,7 @@ import { holdTotalCaption } from '../lib/sessionSummary'
 import { historyEntries, progressTotals, skillHoldSecOf, workingGymSets, workingSkillSets } from '../lib/progressTotals'
 import { SessionDetail } from '../components/gym/SessionDetail'
 import { GymHistory } from '../components/gym/GymHistory'
+import { LiftHistory } from '../components/gym/LiftHistory'
 import { WeekVolume } from '../components/plan/WeekVolume'
 import {
   armStats,
@@ -424,10 +425,11 @@ export function Stats(props: StatsProps = {}) {
     return (
       <div className="animate-rise space-y-6">
         <h1 className="font-display text-title1 font-bold text-ink">Progress</h1>
-        <ProgressNavigation sections={[[ 'history', 'History' ], [ 'this-week', 'This week' ], [ 'volume', 'Muscles' ]]} />
+        <ProgressNavigation sections={[[ 'history', 'History' ], [ 'lift-history', 'Lift history' ], [ 'this-week', 'This week' ], [ 'volume', 'Muscles' ]]} />
         <div id="this-week" className="scroll-mt-5"><WeeklySummary /></div>
         <Consistency state={state} />
         <div id="history" className="scroll-mt-5"><GymHistory /></div>
+        <LiftHistory />
         <BodyweightHistory />
         <ProgressClips hideWhenEmpty />
         <div id="volume" className="scroll-mt-5"><WeekVolume /></div>
@@ -650,6 +652,7 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
       <h1 className="font-display text-title1 font-bold text-ink">Progress</h1>
       <ProgressNavigation sections={[
         ['records', 'Records'], ['history', 'History'], ['trends', 'Trends'],
+        ...(whole.gym?.sessions.length ? [['lift-history', 'Lift history'] as [string, string]] : []),
         ['skill-clips', 'Skill clips'], ['form-trend', 'Form over time'], ['insights', 'Coach insights'], ['achievements', 'Achievements'],
       ]} />
       <h2 className="sr-only">This week</h2>
@@ -983,6 +986,7 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
       {repLadder ? <RepLadderProgress status={repLadder} skillName={SKILLS[viewSkill].name} /> : null}
 
       {/* PR board */}
+      {Boolean(whole.gym?.sessions.length) && <div className="mt-6"><LiftHistory /></div>}
       <section id="records" className="scroll-mt-5">
       <SectionTitle>Personal records</SectionTitle>
       {trackedPrs.length > 0 ? (

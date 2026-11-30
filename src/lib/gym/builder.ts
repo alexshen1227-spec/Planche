@@ -718,9 +718,14 @@ export function planGymExercises(input: GymSessionInput) {
     // A week with plenty of back work (for example, front-lever practice) can be short on chest work instead.
     // Use the second pressing slot for that deficit and, on a short visit, before a second pulling angle.
     const chestBehind = priority.has('chest') || priority.has('chest-upper')
-    const chestFirst = introductory && focus === 'push' && !requested.size && !lightPress &&
+    const balancedStarterUpper = focus === 'upper' && introductory && !lightPress && !requested.size
+    const chestAfterOpener = balancedStarterUpper && !brief && combinedGoals && warmUp <= 2 && !priority.has('lats')
+    const chestFirst = introductory && (focus === 'push' || chestAfterOpener) && !requested.size && !lightPress &&
       (input.weeklyPriority?.[0] === 'chest' || input.weeklyPriority?.[0] === 'chest-upper')
-    if (!brief && focus === 'upper' && !lightPress && chestBehind && !priority.has('lats')) {
+    // If the skill week leaves chest furthest behind, spend the optional fourth movement on it.
+    // The first press, the overhead press and a compound pull still have first claim on the visit.
+    if (chestAfterOpener && chestFirst) slots.push(['chest-fly', 'horizontal-press'])
+    if (!brief && focus === 'upper' && !lightPress && !balancedStarterUpper && chestBehind && !priority.has('lats')) {
       slots[3] = ['horizontal-press', 'dip', 'vertical-press']
       if (minutes < 30 || introductory) slots.splice(2, 0, slots.splice(3, 1)[0])
     }
@@ -777,7 +782,7 @@ export function planGymExercises(input: GymSessionInput) {
     // On a Push day the overhead press is a main compound as well (`splitMains`): the week's steer may change which
     // press goes in, never leave it out. A light-pressing day is the exception: its rail keeps pressing to one movement.
     const named = [...(reservePriorities ? namedGroups(focus, lightPress) : mainGroups(focus, minutes, lightPress))]
-    if (focus === 'upper' && reserveExtension && !requested.size && !priority.size) named.push(['vertical-press'])
+    if (balancedStarterUpper || (focus === 'upper' && reserveExtension && !requested.size && !priority.size)) named.push(['vertical-press'])
     // Beyond the four-movement introduction, a full-body visit that can fund five basic movements keeps the
     // squat and hinge separately too. This matters later when a heavy deadlift no longer covers the quads.
     if (focus === 'full' && (!combinedGoals || !requested.size) && !introductory && minutes >= 35 && (input.capacity?.buildUpSetLimit ?? Infinity) >= 10) {

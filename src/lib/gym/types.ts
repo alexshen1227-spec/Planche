@@ -90,6 +90,7 @@ export interface GymSetEntry {
 
 export interface RemainingLift {
   exerciseId: string
+  finisherOf?: string
   catchUp?: OverdueMuscle
   measure?: 'seconds'
   pairedWith?: string
@@ -110,6 +111,8 @@ export interface RemainingLift {
 
 export interface GymRemainder {
   items: RemainingLift[]
+  /** Absolute end time of the active rest when this partial was saved. */
+  rest?: { until: number; total: number; nextExerciseId?: string }
   unavailableEquipment?: LocationEquipment[]
   avoidJoints?: Joint[]
   musclesOff?: Muscle[]

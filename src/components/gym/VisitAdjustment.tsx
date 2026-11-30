@@ -11,13 +11,14 @@ export function VisitAdjustment({ draft, options, onApply, onClose }: {
   onApply: (next: GymDraft) => void
   onClose: () => void
 }) {
-  const [at] = useState(() => Date.now())
   const [time, setTime] = useState('')
   const [blocked, setBlocked] = useState<LocationEquipment[]>(() => [...(draft.unavailableEquipment ?? [])])
   const minutes = time.trim() === '' ? undefined : Number(time)
   const valid = minutes === undefined || Number.isInteger(minutes) && minutes >= 1 && minutes <= 180
   const changed = minutes !== undefined || blocked.length !== (draft.unavailableEquipment?.length ?? 0) ||
     blocked.some((id) => !draft.unavailableEquipment?.includes(id))
+  const [openedAt] = useState(Date.now)
+  const at = draft.rest ? Math.floor(Date.now() / 1000) * 1000 : openedAt
   const preview = useMemo(() => valid ? adjustVisit(draft, options, blocked, minutes, at) : undefined, [draft, options, blocked, minutes, at, valid])
   const pending = preview?.draft.items.flatMap((it) => {
     const count = it.sets.filter((s) => !s.warmup && !s.done).length
@@ -49,6 +50,7 @@ export function VisitAdjustment({ draft, options, onApply, onClose }: {
       </div>
       {(gear.length > 0 || other.length > 0) && <fieldset>
         <legend className="text-body font-semibold">Equipment unavailable this visit</legend>
+        {!!draft.unavailableEquipment?.length && <p className="mt-1 text-caption text-ink2">When a station opens, clear it below to bring its remaining lifts back.</p>}
         <div className="mt-2 flex flex-wrap gap-2">{gear.map(chip)}</div>
         {other.length > 0 && <details className="mt-1">
           <summary className="min-h-11 cursor-pointer py-2 text-footnote font-semibold text-accent-text">Other equipment at {options.location.name}</summary>
@@ -61,9 +63,14 @@ export function VisitAdjustment({ draft, options, onApply, onClose }: {
           {GYM_EXERCISE_BY_ID[row.id].name} · {row.count} {row.count === 1 ? 'set' : 'sets'}
         </li>)}</ul> : <p className="text-footnote text-ink2">You can allow more time, change equipment, or finish with the sets you already logged.</p>}
         {preview.changes.length > 0 && <ul className="space-y-1 border-t border-line pt-2 text-footnote text-ink2">
-          {preview.changes.map((change, i) => <li key={i}>{change.to
-            ? `Swap ${GYM_EXERCISE_BY_ID[change.from].name} for ${GYM_EXERCISE_BY_ID[change.to].name}.`
-            : `Leave out ${change.sets} ${change.sets === 1 ? 'set' : 'sets'} of ${GYM_EXERCISE_BY_ID[change.from].name} today.`}</li>)}
+          {preview.changes.map((change, i) => {
+            const name = GYM_EXERCISE_BY_ID[change.from].name
+            const count = `${change.sets} ${change.sets === 1 ? 'set' : 'sets'}`
+            const to = change.to && GYM_EXERCISE_BY_ID[change.to].name
+            const line = change.restored ? `Return to ${to ?? name} for ${count}.` : change.held ? `Keep ${count} of ${name} for when its equipment is free.` :
+              to ? `Swap ${name} for ${to}.` : `Leave out ${count} of ${name} today.`
+            return <li key={i}>{line}</li>
+          })}
         </ul>}
       </section>}
       <div className="flex flex-wrap gap-2">

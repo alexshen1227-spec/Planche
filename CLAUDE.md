@@ -15,7 +15,8 @@ IndexedDB mirror for crash safety. Nothing a user does ever leaves their device.
 
 - `npm run dev` — dev server (honors `PORT`; defaults to 5173, strictPort)
 - `npm run test` — vitest suite (pure logic; no DOM, no model downloads)
-- `npm run test:stress` — four 12-week coach simulations covering missed days, changes in equipment, a pull-up plateau and rescheduled sport
+- `npm run test:visits` — 42 gym visits through planning, logging, changing equipment and resuming
+- `npm run test:stress` — four 12-week coach simulations covering missed days, changes in equipment, a pull-up plateau and rescheduled sport, followed by the gym visits
 - `npm run check` — tests, the 12-week coach simulations, then `tsc --noEmit` + production build
 - `npm run test:clock` — the suite run as if on twenty other days and in five
   other timezones (each weekday, midnights, a year end, a leap day, both

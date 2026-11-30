@@ -2,11 +2,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { GymPlayer } from '../../components/gym/GymPlayer'
+import { PartialWorkout } from '../../components/gym/PartialWorkout'
 import { GYM_EXERCISE_BY_ID } from '../../data/gym/exercises'
 import { initialState, StoreProvider } from '../store'
 import { loadDraft, resumePartial, sessionFromDraft, type DraftItem, type GymDraft } from './draft'
+import { replacementItem } from './draftItem'
 import { defaultGym, sanitizeGym } from './state'
 import { adjustVisit, remainingSeconds, type VisitOptions } from './visitAdjustment'
+import { restAfterSet } from './pairedSets'
 import type { GymLocation } from './types'
 
 const at = Date.now() - 300_000
@@ -75,6 +78,71 @@ describe('adjusting the rest of an open visit', () => {
     expect(lift.plan.targetRpe).toBeLessThanOrEqual(7)
   })
 
+  it('holds the exact remainder if a busy station has no substitute and restores it when the athlete frees it', () => {
+    const place: GymLocation = { ...location, equipment: ['floor', 'cable', 'bench'] }
+    const row = item('seated-high-cable-row', 3, 1)
+    row.sets[1] = { done: false, reps: 9, load: 22, repsEdited: true, loadEdited: true }
+    const paused = adjustVisit(workout([row]), { ...options, location: place }, ['cable'], undefined, at)
+    expect(paused.changes).toEqual([{ from: row.exerciseId, held: true, sets: 2 }])
+    const saved = sessionFromDraft(paused.draft, at)
+    expect(saved.completion).toBe('partial')
+    const gym = sanitizeGym({ ...defaultGym(['floor']), sessions: [saved] })!
+    const resumed = resumePartial(gym.sessions[0], [], place, at + 60_000)!
+    expect(resumed.items).toHaveLength(0)
+    expect(resumePartial(gym.sessions[0], ['elbows'], place, at + 60_000)).toBeNull()
+    const free = adjustVisit(resumed, { ...options, location: place, sessions: gym.sessions }, [], undefined, at + 61_000)
+    expect(free.changes).toEqual([{ from: row.exerciseId, restored: true, sets: 2 }])
+    expect(free.draft.items[0].sets).toEqual(row.sets.slice(1))
+    expect(free.draft.deferred).toEqual([])
+    expect(gym.sessions[0].exercises[0].sets).toHaveLength(1)
+    expect(adjustVisit({ ...resumed, avoidJoints: ['elbows'] }, options, [], undefined, at + 61_000).draft.items).toHaveLength(0)
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    gym.locations = [place]
+    localStorage.setItem('planchelab.v1', JSON.stringify({ ...initialState(), onboarded: true, gym }))
+    const reopen = vi.fn()
+    render(<StoreProvider><PartialWorkout session={gym.sessions[0]} onContinue={reopen} /></StoreProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Update equipment for this workout' }))
+    expect(reopen).toHaveBeenCalledOnce()
+  })
+
+  it('returns only the outstanding work after logging the automatic substitute and never copies its load to the original', () => {
+    const source = workout([item('seated-high-cable-row', 4, 1), item('hammer-curl', 2)])
+    const busy = adjustVisit(source, options, ['cable'], 35, at).draft
+    const back = busy.items.find((it) => it.swappedFrom === 'seated-high-cable-row')!
+    back.sets[0] = { done: true, reps: 9, load: 17, at: at + 60_000, rpe: 8 }
+    const saved = sessionFromDraft(busy, at + 61_000)
+    const resumed = resumePartial(saved, [], location, at + 120_000)!
+    const next = adjustVisit(resumed, { ...options, sessions: [saved] }, [], undefined, at + 120_000)
+    const original = next.draft.items.find((it) => it.exerciseId === 'seated-high-cable-row')!
+    expect(original.sets).toHaveLength(2)
+    expect(original.swappedFrom).toBeUndefined()
+    expect(original.sets.some((s) => s.load === 17)).toBe(false)
+    expect(saved.exercises.map((it) => [it.exerciseId, it.sets[0].kg, it.sets[0].reps])).toEqual([['seated-high-cable-row', 12, 7], ['db-row', 17, 9]])
+    expect(next.changes).toContainEqual({ from: 'db-row', to: 'seated-high-cable-row', restored: true, sets: 2 })
+    const manual = replacementItem(resumed.items[0], GYM_EXERCISE_BY_ID['db-curl'], location, [saved], true, 2, at + 120_000)
+    expect(manual.swapReason).toBeUndefined()
+    const kept = adjustVisit({ ...resumed, items: [manual] }, { ...options, sessions: [saved] }, [], undefined, at + 121_000)
+    expect(scheduled(kept.draft)).toEqual(['db-curl'])
+  })
+
+  it('retains a back-off through partials and time changes only when the harder lift was planned or logged', () => {
+    for (const done of [1, 3]) {
+      const parent = item('pull-up', 3, done)
+      const finish = { ...item('band-assisted-pull-up', 1), finisherOf: 'pull-up' }
+      const saved = sessionFromDraft(workout([parent, finish, item('db-row', 3)]), at)
+      const state = sanitizeGym({ ...defaultGym(['floor']), sessions: [saved] })!
+      const place: GymLocation = { ...location, equipment: [...location.equipment, 'band'] }
+      const restored = resumePartial(state.sessions[0], [], place, at + 10_000)!
+      const visit = { ...options, location: place, sessions: state.sessions }
+      expect(adjustVisit(restored, visit, [], 40, at + 12_000).draft.items.find((it) => it.exerciseId === finish.exerciseId)?.finisherOf).toBe('pull-up')
+      const shortened = adjustVisit(restored, visit, [], 3, at + 12_000)
+      expect(scheduled(shortened.draft)).toContain('db-row')
+      expect(scheduled(shortened.draft)).not.toContain(finish.exerciseId)
+    }
+    const orphan = sessionFromDraft(workout([{ ...item('band-assisted-pull-up', 1), finisherOf: 'pull-up' }, item('db-row', 1, 1)]), at)
+    expect(sanitizeGym({ ...defaultGym(['floor']), sessions: [orphan] })!.sessions[0].remaining!.items[0].finisherOf).toBeUndefined()
+  })
+
   it('handles a budget shorter than active rest without inventing work or clearing a logged set', () => {
     const d = { ...workout([item('db-row', 3, 1)]), rest: { until: at + 150_000, total: 180 } }
     const out = adjustVisit(d, options, [], 1, at)
@@ -82,6 +150,36 @@ describe('adjusting the rest of an open visit', () => {
     expect(out.seconds).toBe(0)
     expect(out.draft.items[0].sets).toEqual([d.items[0].sets[0]])
     expect(sessionFromDraft(out.draft, at + 10_000).completion).toBe('full')
+  })
+
+  it('keeps the absolute rest deadline across a partial save, expires it on time, and recognizes an explicitly skipped rest', () => {
+    const press = item('db-floor-press', 3, 1)
+    press.sets[0].at = at
+    const source = workout([press])
+    source.rest = restAfterSet(source, 0, 0, at)
+    expect(source.rest?.until).toBe(at + 120_000)
+    const partial = sessionFromDraft(source, at + 1000)
+    const saved = sanitizeGym({ ...defaultGym(['floor']), sessions: [partial] })!.sessions[0]
+    const resumed = resumePartial(saved, [], location, at + 2000)!
+    expect(resumed.rest!.until - (at + 2000)).toBe(118_000)
+    expect(resumePartial(saved, [], location, at + 120_000)?.rest).toBeUndefined()
+    expect(sessionFromDraft({ ...source, rest: undefined }, at + 1000).remaining?.rest).toBeUndefined()
+    const expired = { ...partial, remaining: { ...partial.remaining!, rest: { total: 120, until: at + 99_000_000 } } }
+    expect(sanitizeGym({ ...defaultGym(['floor']), sessions: [expired] })!.sessions[0].remaining?.rest).toBeUndefined()
+  })
+
+  it('follows the workout player’s actual paired recovery clock before cutting volume on a short clock', () => {
+    const a = item('db-curl', 3, 1), b = item('standing-calf-raise', 2)
+    a.restSec = 90; b.restSec = 90
+    a.pairedWith = b.exerciseId; b.pairedWith = a.exerciseId
+    const source = workout([a, b])
+    // Four 40-second working sets with 20, 30 and 20 seconds of recovery between them.
+    expect(remainingSeconds(source, at)).toBe(230)
+    expect(remainingSeconds(workout([{ ...a, pairedWith: undefined }, { ...b, pairedWith: undefined }]), at)).toBe(450)
+    const fitted = adjustVisit(source, options, [], 4, at)
+    expect(fitted.changes).toEqual([])
+    expect(fitted.draft.items.map((it) => it.pairedWith)).toEqual([b.exerciseId, a.exerciseId])
+    expect(fitted.seconds).toBe(230)
   })
 
   it('can save just the revised plan after resuming, without duplicating the previous working set', () => {
@@ -105,6 +203,21 @@ describe('adjusting the rest of an open visit', () => {
     expect(saved[0].exercises).toEqual(previous.exercises)
     expect(saved[0].remaining.unavailableEquipment).toEqual(['cable'])
     expect(scheduled(resumePartial(saved[0], [], location)!)).not.toContain('seated-high-cable-row')
+    cleanup()
+    render(<StoreProvider><GymPlayer draft={resumePartial(saved[0], [], location)!} location={location} onClose={() => undefined} /></StoreProvider>)
+    const again = within(screen.getByRole('dialog', { name: 'Gym session' }))
+    fireEvent.click(again.getByRole('button', { name: 'Adjust remaining workout' }))
+    const release = within(screen.getByRole('dialog', { name: 'Adjust remaining workout' }))
+    fireEvent.click(release.getByRole('button', { name: 'Cable station', pressed: true }))
+    expect(release.getByText(/Return to Seated high cable row for/)).toBeTruthy()
+    fireEvent.click(release.getByRole('button', { name: 'Apply to this workout' }))
+    fireEvent.click(again.getByRole('button', { name: 'Finish' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save updated workout' }))
+    const restored = JSON.parse(localStorage.getItem('planchelab.v1')!).gym.sessions
+    expect(restored).toHaveLength(1)
+    expect(restored[0].exercises).toEqual(previous.exercises)
+    expect(restored[0].remaining.unavailableEquipment).toBeUndefined()
+    expect(scheduled(resumePartial(restored[0], [], location)!)).toContain('seated-high-cable-row')
   })
 
   it('previews and cancels, applies the change, and keeps a busy station out of Add even with unlisted equipment enabled', () => {

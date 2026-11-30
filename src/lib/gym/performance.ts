@@ -1,6 +1,7 @@
 import { GYM_EXERCISE_BY_ID, type GymExercise } from '../../data/gym/exercises'
 import { countUnit, estimateOneRepMax, isUnloadedSet } from './progression'
 import type { GymSession, GymSet } from './types'
+import { recordsZeroLoad } from './units'
 
 export interface LiftSeries {
   key: string
@@ -28,7 +29,7 @@ export function liftSeries(sessions: GymSession[], exerciseId?: string): LiftSer
       if (exerciseId && log.exerciseId !== exerciseId) continue
       const ex = GYM_EXERCISE_BY_ID[log.exerciseId]
       if (!ex) continue
-      const sets = log.sets.filter((x) => !x.warmup && x.reps > 0 && !isUnloadedSet(ex, x) && (!ex.assisted || x.kg !== undefined))
+      const sets = log.sets.filter((x) => !x.warmup && x.reps > 0 && !isUnloadedSet(ex, x) && (!recordsZeroLoad(ex) || x.kg !== undefined))
       for (const set of sets) {
         const unit = countUnit(ex, set)
         const key = `${ex.id}/${unit}`

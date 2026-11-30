@@ -11,6 +11,7 @@ import { bridgeStatus } from '../lib/bridge'
 import { buildPlan, cappedBase, cappedTarget, STRATEGY_BY_ID, type CoachPlan, type WarmupLevel } from '../lib/coach'
 import { isReviewOnly } from '../lib/progression'
 import { ladderStatus, rungOutcome } from '../lib/repLadder'
+import { pikePreparationCue } from '../lib/pikeProgression'
 import { adaptiveTarget, workingTargetSec } from '../lib/workingTarget'
 import {
   capacityAdjustBlocks,
@@ -150,7 +151,7 @@ function twinFor(
     if (!status) return null
     if (status.pikePreparation) return {
       spec: { exerciseId: 'kneeling-pike-pushup', sets: 2, amount: 3, rest: 'main' },
-      reason: 'Keep your knees down and shift your hips back until each rep is smooth. Build toward two sets of five on two separate days before trying a full pike rep.',
+      reason: pikePreparationCue(status.pikePreparation, status.pikePracticeDays ?? 0),
       preparation: status.pikePreparation,
     }
     // A maximal press steps down a rung on a day that calls for less.
@@ -603,10 +604,12 @@ export function skillSession(
   // current rung and a balance hold. Spend any remaining time on a second
   // rung set. The generic accessory trim otherwise removes the press itself.
   const shortLadder = ladderPlaced && budget < 15
-  const compactBlocks = (repeats: number) => lightened
-    .filter((b) => b.section === 'warmup' || b.role === 'press' || (b.section === 'main' && b.role === 'skill'))
+  const compactBlocks = (repeats: number, includeTrial = firstPikeTrial) => lightened
+    .filter((b) => b.section === 'warmup' || b.role === 'press' || (b.section === 'main' && b.role === 'skill') ||
+      (includeTrial && b.role === 'pressing' && b.exerciseId === 'pike-pushup'))
     .map((b) => b.section === 'warmup' ? b : { ...b, sets: Math.min(b.sets, b.role === 'press' ? repeats : 1), reach: 0 })
-  const compact = shortLadder ? compactBlocks(2) : undefined
+  const compact = shortLadder ? [compactBlocks(2), compactBlocks(1)].find((candidate) =>
+    estimateMinutes(candidate, state.settings.stopLatencySec, state.settings.phoneWithinReach) <= budget) ?? compactBlocks(1, false) : undefined
   // A ladder day given a time fills it with the skill's own strength work
   // after the rung — the second strength movement, the rung below as back-off
   // volume, a second core exercise — and stops at the budget. A 60-minute
@@ -614,8 +617,7 @@ export function skillSession(
   // Only a ladder day with an explicit time; any other session is built as it
   // always was (ladderDay.golden.json pins that).
   const fill =
-    compact ? { blocks: estimateMinutes(compact, state.settings.stopLatencySec, state.settings.phoneWithinReach) <= budget
-      ? compact : compactBlocks(1), added: [] as string[] } :
+    compact ? { blocks: compact, added: [] as string[] } :
     ladderPlaced && minutesOverride !== undefined && !options.part && !light
       ? fillLadderDay(lightened, {
           candidates: ladderFillers(state, skill, stepProgram, equipment, rests, Math.max(2, mainHoldSets(...doseArgs, skill.holdAggregateSec) - sideLess), now),

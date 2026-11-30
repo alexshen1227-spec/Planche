@@ -29,7 +29,8 @@ export function PartialWorkout({ session, onContinue }: { session: GymSession; o
       {left > available && <p className="mt-1 text-footnote text-ink2">
         {left - available} {left - available === 1 ? 'set is' : 'sets are'} held for your current equipment or joint check.
       </p>}
-      {available > 0 && <Button className="mt-3" onClick={onContinue}>Continue {available} remaining {available === 1 ? 'set' : 'sets'}</Button>}
+      {available > 0 ? <Button className="mt-3" onClick={onContinue}>Continue {available} remaining {available === 1 ? 'set' : 'sets'}</Button>
+        : current && <Button className="mt-3" onClick={onContinue}>Update equipment for this workout</Button>}
     </div>
   )
 }

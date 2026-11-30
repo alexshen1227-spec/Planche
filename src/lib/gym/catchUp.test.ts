@@ -63,6 +63,7 @@ describe('one catch-up on a split with an established gap', () => {
   it('reserves chest for a scheduled Push tomorrow, and honours a change to today’s time or shoulder check', () => {
     const state = athlete()
     const gym = state.gym!, prefs = gym.prefs!
+    gym.sessions.push(...[38, 29, 15].map((days) => logged('incline' + days, days, ['incline-db-press'])))
     const regular = gymToday(state, { now, minutes: 55, focus: 'pull', location: GYM_PLACE })
     const input = { location: GYM_PLACE, minutes: 55, focus: 'pull' as const, sessions: gym.sessions, youth: true, now,
       capacity: bodyweightCapacity(state, now), ...steerInput(regular, prefs.musclesPriority) }
@@ -72,8 +73,21 @@ describe('one catch-up on a split with an established gap', () => {
     expect(sore.items.some((it) => it.catchUp)).toBe(false)
     const next = { ...state, gym: { ...gym, prefs: { ...prefs, minutesByDay: [0, 55, 50, 0, 0, 50, 0], gymWeekdays: [1, 2, 5],
       focusByDay: [null, 'pull', 'push', null, null, 'pull', null] as typeof prefs.focusByDay } } }
-    const choice = gymToday(next, { now, minutes: 55, focus: 'pull', location: GYM_PLACE })
-    expect(choice.catchUp?.due.some((due) => due.muscle === 'chest') ?? false).toBe(false)
+    for (const focus of [undefined, 'pull'] as const) {
+      const choice = gymToday(next, { now, minutes: 55, focus, location: GYM_PLACE })
+      const plan = buildGymSession({ ...input, catchUp: choice.catchUp, ...steerInput(choice, prefs.musclesPriority) })
+      expect(choice.catchUp?.due.some(({ muscle }) => muscle === 'chest' || muscle === 'chest-upper') ?? false).toBe(false)
+      expect(plan.items.some((it) => it.catchUp && GYM_EXERCISE_BY_ID[it.exerciseId].primary.some((m) => m === 'chest' || m === 'chest-upper'))).toBe(false)
+    }
+  })
+
+  it('reserves related muscle regions for actual training while applying a disabled target individually', () => {
+    const last = { chest: addDays(now, -15), 'chest-upper': addDays(now, -15), triceps: addDays(now, -15), 'triceps-long': addDays(now, -15), calves: now }
+    const due = (upcoming: ('chest' | 'triceps-long')[], excluded: ('chest-upper')[] = []) =>
+      catchUpContext(last, now, [], upcoming, excluded)?.due.map((d) => d.muscle) ?? []
+    expect(due(['chest'])).toEqual(expect.arrayContaining(['triceps', 'triceps-long']))
+    expect(due(['chest', 'triceps-long'])).toEqual([])
+    expect(due([], ['chest-upper'])).toContain('chest')
   })
 
   it.each([['quads', 'leg-extension'], ['calves', 'floor-calf-raise']] as const)(

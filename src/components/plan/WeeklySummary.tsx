@@ -1,6 +1,5 @@
 import { useMemo } from 'react'
 import { GYM_EXERCISE_BY_ID } from '../../data/gym/exercises'
-import { liftSeries } from '../../lib/gym/performance'
 import { gymBadges, weeklySummary } from '../../lib/plan/weekly'
 import { useStore } from '../../lib/store'
 import { fmtHold } from '../../lib/time'
@@ -8,7 +7,6 @@ import { useToday } from '../../lib/useToday'
 import { weekForChoice } from '../../lib/plan/currentWeek'
 import { useTodayChoice } from '../../lib/plan/todayChoice'
 import { usePlanClock } from '../../lib/plan/usePlanClock'
-import { PerformanceChart } from '../gym/PerformanceChart'
 import { Icon } from '../Icon'
 import { Card, CardTitle, CountUp, Metric } from '../ds'
 
@@ -25,7 +23,6 @@ export function WeeklySummary() {
   const badges = useMemo(() => gymBadges(state), [state, today])
   const gymOnly = state.gym?.prefs?.goals.skills === 0
 
-  const series = useMemo(() => liftSeries(state.gym?.sessions ?? []), [state.gym?.sessions])
   const earned = badges.filter((b) => b.at !== undefined)
 
   return (
@@ -69,8 +66,6 @@ export function WeeklySummary() {
           </ul>
         </div>
       ) : null}
-
-      <PerformanceChart series={series} />
 
       {earned.length ? (
         <div>

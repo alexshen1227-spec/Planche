@@ -19,6 +19,20 @@ export interface ChangeEntry {
 export const CHANGELOG: ChangeEntry[] = [
   {
     date: '2026-11-29',
+    title: 'Pick up your gym workout and see how each lift is going',
+    area: 'training',
+    notes: [
+      'If a station frees up, open Adjust remaining workout to bring back the sets still due on the original lift. You can reopen the workout from Home even when every station was busy. Your logged weights, active rest timer and easier finishing sets carry across a pause.',
+      'In Progress, open Lift history to see your working sets and compare your last two comparable sessions. On a machine, choose the gym you trained at. An empty sled or zero assistance has its own entry when you log it.',
+      'The handstand push-up coach uses the pike reps you actually logged in Skills or Gym. It counts completed kneeling practice days toward a first full rep, and Path shows how many you have earned.',
+      'A starter Upper day with dumbbells can pair its floor press and row with an overhead press. A foot-assisted Smith-bar pull-up, single-arm kettlebell floor press and incline bodyweight triceps extension give you more choices on limited kit.',
+      'When tomorrow’s Push day already trains chest, the coach also saves upper-chest work for then. It checks this on a Pull day you choose yourself, too.',
+      'Your form rating and the camera reading now save separately across tabs. If you forget a band setup, an older tab keeps that choice when you reopen it.',
+      'When you compare two skill clips, both playheads move to their shared start before the playback controls become available.',
+    ],
+  },
+  {
+    date: '2026-11-29',
     title: 'Keep your skill clips and build your own gym routines',
     area: 'training',
     notes: [
