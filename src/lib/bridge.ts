@@ -1,7 +1,7 @@
 import type { AppState, Session, StepDef, StepId } from '../types'
 import { STEP_BY_ID, stepAfter } from '../data/progressions'
 import { EXERCISE_BY_ID } from '../data/exercises'
-import { defaultSurface } from '../data/equipment'
+import { defaultSurface, isSurfaceAware } from '../data/equipment'
 import { reportedHold } from './assessment'
 import { capacityTimerBest, learningSeries, measuredLevel, MEASUREMENT_FRESH_DAYS, qualifyingProgress, recentSideCapacity } from './progression'
 
@@ -73,9 +73,12 @@ export function capacityOn(state: AppState, stepId: StepId, now = Date.now()): n
   const newest = series.points[series.points.length - 1]
   if (newest) {
     const shown = Math.max(...recent, measuredLevel(series.points, newest.at) ?? 0)
+    if (series.transferred && isSurfaceAware(EXERCISE_BY_ID[STEP_BY_ID[stepId].keyExerciseId])) {
+      return Math.min(shown, told ?? STEP_BY_ID[stepId].startSec)
+    }
     return !settled(series.points) && told !== undefined ? Math.max(shown, told) : shown
   }
-  const timerBest = capacityTimerBest(state, stepId, now)
+  const timerBest = capacityTimerBest(state, stepId, now, surface)
   if (timerBest !== undefined && timerBest > 0) return timerBest
   return told
 }

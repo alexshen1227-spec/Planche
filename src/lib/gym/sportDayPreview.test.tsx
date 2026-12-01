@@ -68,6 +68,18 @@ it('shows the fitted Pull time separately from the 45 available and carries the 
   expect(draft.items.map((it) => [it.exerciseId, it.sets.length])).toEqual(fitted.items.map((it) => [it.exerciseId, it.sets]))
 })
 
+it('explains a Saturday evening game still protecting Monday afternoon and offers Lower at the 48-hour boundary', () => {
+  const state = setUp(false)
+  const gym = state.gym!
+  gym.prefs!.sportSchedule = [{ weekday: 6, kind: 'game', hour: 17, minutes: 80, legs: true, rpe: 8 }]
+  const manual = { todayKind: 'gym' as const, todayFocus: 'lower' as const, todayMinutes: 45, todayPlace: gym.locations[1] }
+  const before = planWeekAhead(state, monday - 60_000, manual).days[0].plan
+  expect(before.gymUnavailable).toMatch(/usual game on Saturday.*ends Monday at 5:00pm/)
+  const returned = planWeekAhead(state, monday, manual)
+  expect(returned.days[0].plan.gymUnavailable).toBeUndefined()
+  expect(returned.remainingLifts[0].items.some((it) => lowerBodyMovement(GYM_EXERCISE_BY_ID[it.exerciseId]))).toBe(true)
+})
+
 it('keeps a leg accessory on a restricted Lower when it is genuine leg work and attributes explicit settings accurately', () => {
   const state = setUp(false), location = state.gym!.locations[1]
   const musclesOff = ['quads', 'hamstrings', 'glutes', 'adductors', 'tibialis-anterior'] as const

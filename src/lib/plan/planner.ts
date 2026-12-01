@@ -17,7 +17,7 @@ import { daysSinceFullPart, todaysLineup } from '../lineup'
 import { fullParts, MIN_GYM_MINUTES, OPENER_MINUTES, shortDoses } from '../sessionRoom'
 import { readinessTimeline } from '../signals'
 import { missingSkillKit, skillView } from '../skills'
-import { addDays, dayKey, weekStart } from '../time'
+import { addDays, dayKey, fmtTime, weekStart } from '../time'
 import { readDay, weekdayOf } from '../weekPlan'
 import { planGymExercises, FOCUS_LABEL, focusMain, focusOpen, NAMED_PATTERNS, type GymFocus } from '../gym/builder'
 import { loggedFocus, trainedFocus } from '../gym/focus'
@@ -52,7 +52,7 @@ import {
 } from './load'
 import { dayReadiness, MIN_RATED_SETS, READINESS_FACTOR, type DayReadiness } from './readiness'
 import { fitLiftingPlace, fitPriorityLegs } from './placeWeek'
-import { isHardForLegs, isHardSport, namedSport, sportBetween, sportName, type SportEvent } from './sport'
+import { isHardForLegs, isHardSport, LEG_SPORT_RECOVERY_HOURS, namedSport, sportBetween, sportName, type SportEvent } from './sport'
 
 export type { DayReadiness, ReadinessLevel } from './readiness'
 
@@ -758,11 +758,14 @@ function pickPresses(state: AppState, skill: SkillId, now: number, request?: Pic
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const dayName = (t: number) => DAY_NAMES[new Date(t).getDay()]
+function legRecoveryEnds(sport: SportEvent): string {
+  const end = sport.at + LEG_SPORT_RECOVERY_HOURS * HOUR
+  return dayName(end) + ' at ' + fmtTime(end)
+}
 function legSport(d: DayCtx, now: number): string | undefined {
-  const sport = d.sameDay ?? d.legsCovered ?? d.upcoming
-  if (!sport) return undefined
-  const when = d.sameDay ? (sport.at > now ? 'later today' : 'today') : d.legsCovered ? `on ${dayName(sport.at)}` : 'tomorrow'
-  return `${namedSport(sport)} ${when}`
+  if (d.sameDay) return `${namedSport(d.sameDay)} ${d.sameDay.at > now ? 'later today' : 'today'}`
+  if (d.legsCovered) return `${namedSport(d.legsCovered)} on ${dayName(d.legsCovered.at)} (this recovery window ends ${legRecoveryEnds(d.legsCovered)})`
+  return d.upcoming && `${namedSport(d.upcoming)} tomorrow`
 }
 const skillName = (s: SkillId) => (s === 'frontlever' ? 'front lever' : s === 'ninety' ? '90° hold' : s)
 const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1)
@@ -1309,14 +1312,14 @@ function dayContexts(state: AppState, base: AppState, prefs: TrainingPrefs, own:
     const minutes = given ? todayMinutes! : scheduled
     const spread = between.get(dayKey(start))
     const upperRest = prefs.straightArmRestHours * HOUR
-    const near = sportBetween(state.gym, at - Math.max(48 * HOUR, upperRest), at + 36 * HOUR)
+    const near = sportBetween(state.gym, at - Math.max(LEG_SPORT_RECOVERY_HOURS * HOUR, upperRest), at + 36 * HOUR)
     const loadsLegs = isHardForLegs
     const end = addDays(start, 1)
     // Sport on the day itself is one rule whatever the clock says: a 17:00 game
     // once counted as "upcoming" only when the day was planned before 17:00,
     // and as already played (no lighter gym) when it was planned at 17:00.
     const sameDay = sportBetween(state.gym, start, end).filter(loadsLegs).pop()
-    const legsCovered = near.filter((a) => a.at < start && at - a.at < 48 * HOUR && loadsLegs(a)).pop()
+    const legsCovered = near.filter((a) => a.at < start && at - a.at < LEG_SPORT_RECOVERY_HOURS * HOUR && loadsLegs(a)).pop()
     // Tomorrow is the next calendar day whatever the clock says: planned at 21:00 on a Thursday, a Saturday 08:00
     // game was inside the next 36 hours and was called "tomorrow", while the same plan at 08:00 kept legs in.
     const upcoming = sportBetween(state.gym, end, addDays(end, 1)).filter(loadsLegs)[0]
@@ -4585,7 +4588,7 @@ function assembleDay(
   if (covered) {
     const what = covered.scheduled ? cap(namedSport(covered)) : covered.kind === 'pe' ? 'PE' : cap(covered.kind)
     reasons.push(
-      `${what} on ${dayName(covered.at)} already loaded your legs — no leg work in the gym today.${covered.scheduled ? ' (Counted from your sport week; log it if it went differently.)' : ''}`,
+      `${what} on ${dayName(covered.at)} already loaded your legs. This recovery window ends ${legRecoveryEnds(covered)}.${covered.scheduled ? ' Log the session if it went differently from your sport week.' : ''}`,
     )
   }
   const onDay = d.sameDay

@@ -5,7 +5,7 @@ import { readyForBodyweight, type BodyweightCapacity } from './bodyweight'
 import { catchUpMuscles } from './catchUp'
 import { draftItemFromRemaining, remainingLift, type DraftItem, type DraftSet, type GymDraft } from './draft'
 import { replacementItem } from './draftItem'
-import { splitCoverage, type GymFocus } from './focus'
+import { fitsGymFocus, splitCoverage, type GymFocus } from './focus'
 import { lastWorkingSet, nextPairAt, partnerIndex, useStraightSets } from './pairedSets'
 import { countUnit, plyoGate } from './progression'
 import { gymWarmUp } from './warmUp'
@@ -168,6 +168,7 @@ export function adjustVisit(source: GymDraft, options: VisitOptions, unavailable
     const replacement = restore ? original : row.count && alternativesFor(ex.id, here, options.ratings, [...used], { ...options, now })
       .find((alt) => Boolean(ex.explosive) === Boolean(alt.explosive) && (!alt.technical || (!options.youth && !options.capacity?.introductory)) &&
         !jointsToRest(alt.id).some((j) => draft.avoidJoints?.includes(j)) && !alt.primary.some((m) => draft.musclesOff?.includes(m)) &&
+        (!options.focus || item.catchUp || !fitsGymFocus(options.focus, ex) || fitsGymFocus(options.focus, alt)) &&
         (!item.catchUp || catchUpMuscles(alt).includes(item.catchUp.muscle)))
     if (replacement) {
       row.replacement = replacementItem(item, replacement, here, options.sessions, options.youth,

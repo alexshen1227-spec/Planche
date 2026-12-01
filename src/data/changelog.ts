@@ -19,6 +19,19 @@ export interface ChangeEntry {
 export const CHANGELOG: ChangeEntry[] = [
   {
     date: '2026-11-30',
+    title: 'Resume an outside practice and keep the purpose of a busy lift',
+    area: 'training',
+    notes: [
+      'If you leave halfway through entering an outside practice, Train offers Resume outside practice. It remembers your unfinished set, side, band setup and practice time, even if you come back the next day.',
+      'At the gym or at home, planche practice uses the hand supports available there. Both sides must qualify on the same surface to unlock a step. The player starts with the weaker side for the surface you choose and remembers it if you resume.',
+      'When a station is busy, Pull keeps the row and the vertical pull as separate jobs. Push keeps overhead pressing and long-head triceps work where they were planned. If a suitable alternative is unavailable, the remaining sets wait for the station to open.',
+      'After a hard game, the coach shows the day and local time when its leg-recovery window ends. An evening game can still affect a workout two afternoons later.',
+      'A manual pin or unpin keeps its place in clip history. Your earliest saved hold still carries that label and later footage keeps its own date and reason.',
+      'When two tabs are open during a backup restore, older clips stay protected until the tabs catch up with your restored workout history.',
+    ],
+  },
+  {
+    date: '2026-11-30',
     title: 'Bring your own planche practice into the plan',
     area: 'coach',
     notes: [

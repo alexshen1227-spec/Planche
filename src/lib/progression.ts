@@ -1,4 +1,5 @@
 import { EXERCISE_BY_ID } from '../data/exercises'
+import { isSurfaceAware } from '../data/equipment'
 import { STEP_BY_ID } from '../data/progressions'
 import type { AppState, AutoForm, FormCheck, FormIssue, FormRating, Session, SetLog, StepId, TrainingSurface } from '../types'
 import { trustedCameraEvidence } from './formEvidence'
@@ -605,12 +606,15 @@ export function qualifyingProgress(
   state: Pick<AppState, 'sessions'>,
   stepId: StepId,
   extraSessions: Session[] = [],
+  surface?: TrainingSurface | null,
 ): Qualification {
   const step = STEP_BY_ID[stepId]
+  const exercise = EXERCISE_BY_ID[step.keyExerciseId]
   const sets = [...state.sessions, ...extraSessions]
     .filter((session) => session.workoutName !== 'Quick Log')
-    .flatMap((session) => session.sets.filter((set) => isQualifyingSet(set, step.keyExerciseId)))
-  if (!EXERCISE_BY_ID[step.keyExerciseId]?.perSide) {
+    .flatMap((session) => session.sets.filter((set) => isQualifyingSet(set, step.keyExerciseId) &&
+      (surface === undefined || !isSurfaceAware(exercise) || (set.surface ?? null) === surface)))
+  if (!exercise?.perSide) {
     return {
       value: sets.reduce(
         (best, set) => Math.max(best, progressionCredit(set, step.keyExerciseId)),
@@ -619,13 +623,22 @@ export function qualifyingProgress(
     }
   }
 
-  const left = sets
-    .filter((set) => set.side === 'left')
-    .reduce((best, set) => Math.max(best, progressionCredit(set, step.keyExerciseId)), 0)
-  const right = sets
-    .filter((set) => set.side === 'right')
-    .reduce((best, set) => Math.max(best, progressionCredit(set, step.keyExerciseId)), 0)
-  return { value: Math.min(left, right), left, right }
+  // Separate visits can demonstrate the two sides. A floor side and a parallette
+  // side cannot establish a pair. Historical unlabelled holds remain their own group.
+  const groups = new Map<TrainingSurface | undefined, { left: number; right: number }>()
+  for (const set of sets) {
+    if (!set.side) continue
+    const support = isSurfaceAware(exercise) ? set.surface : undefined
+    const pair = groups.get(support) ?? { left: 0, right: 0 }
+    pair[set.side] = Math.max(pair[set.side], progressionCredit(set, step.keyExerciseId))
+    groups.set(support, pair)
+  }
+  let best = { left: 0, right: 0, value: 0 }
+  for (const pair of groups.values()) {
+    const value = Math.min(pair.left, pair.right)
+    if (value > best.value || (value === best.value && pair.left + pair.right > best.left + best.right)) best = { ...pair, value }
+  }
+  return best
 }
 
 /** Clean progression value achieved inside one session. */
@@ -646,7 +659,7 @@ export function practiceHoldCredit(set: SetLog, exerciseId: string): number {
 }
 
 /** Clean-rated practice can be shown on each side before a paired best exists. */
-export function holdPracticeMarks(state: Pick<AppState, 'sessions'>, stepId: StepId) {
+export function holdPracticeMarks(state: Pick<AppState, 'sessions'>, stepId: StepId, surface?: TrainingSurface | null) {
   const id = STEP_BY_ID[stepId].keyExerciseId
   const sided = EXERCISE_BY_ID[id]?.perSide
   const best: Partial<Record<'left' | 'right' | 'both', { value: number; at: number; sessionId: string }>> = {}
@@ -654,7 +667,7 @@ export function holdPracticeMarks(state: Pick<AppState, 'sessions'>, stepId: Ste
     if (session.workoutName === 'Quick Log') continue
     for (const set of session.sets) {
       const side = sided ? set.side : 'both'
-      if (!side) continue
+      if (!side || (surface !== undefined && isSurfaceAware(EXERCISE_BY_ID[id]) && (set.surface ?? null) !== surface)) continue
       const value = practiceHoldCredit(set, id)
       const prior = best[side]
       if (value > 0 && (!prior || value > prior.value || (value === prior.value && set.at > prior.at))) {
@@ -667,8 +680,13 @@ export function holdPracticeMarks(state: Pick<AppState, 'sessions'>, stepId: Ste
 
 /** A two-sided practice mark uses the limiting set and the session where the athlete did it. */
 export function bestHoldPractice(state: Pick<AppState, 'sessions'>, stepId: StepId) {
-  const best = holdPracticeMarks(state, stepId)
-  return best.both ?? (best.left && best.right ? (best.left.value < best.right.value ? best.left : best.right) : undefined)
+  const exercise = EXERCISE_BY_ID[STEP_BY_ID[stepId].keyExerciseId]
+  const supports = exercise.perSide && isSurfaceAware(exercise) ? ['floor', 'parallettes', null] as const : [undefined]
+  return supports.flatMap((surface) => {
+    const best = holdPracticeMarks(state, stepId, surface)
+    const mark = best.both ?? (best.left && best.right ? (best.left.value < best.right.value ? best.left : best.right) : undefined)
+    return mark ? [mark] : []
+  }).sort((a, b) => b.value - a.value || b.at - a.at)[0]
 }
 
 export function isCameraFreePracticeSet(set: SetLog, now: number) {
@@ -693,7 +711,7 @@ export function cameraFreePractice(state: Pick<AppState, 'sessions'>, stepId: St
       best = Math.max(best, set.value)
       const side = sided ? set.side : 'both'
       if (!side || (session.checkIn && session.checkIn.joints !== 'good') || practiceHoldCredit(set, set.exerciseId) < step.unlockSec) continue
-      const day = dayKey(set.at)
+      const day = sided && isSurfaceAware(EXERCISE_BY_ID[step.keyExerciseId]) ? `${dayKey(set.at)}:${set.surface ?? 'unspecified'}` : dayKey(set.at)
       const trained = days.get(day) ?? new Map<Side, number>()
       trained.set(side, Math.min(trained.get(side) ?? Infinity, set.at))
       days.set(day, trained)
@@ -894,15 +912,17 @@ export function unfinishedHoldSample(session: Session, stepId: StepId): boolean 
 }
 
 /** A timer record stays in History even when its source set cannot establish a working target. */
-export function capacityTimerBest(state: Pick<AppState, 'sessions' | 'prs'>, stepId: StepId, now = Infinity): number | undefined {
+export function capacityTimerBest(state: Pick<AppState, 'sessions' | 'prs'>, stepId: StepId, now = Infinity, surface?: TrainingSurface): number | undefined {
   const key = STEP_BY_ID[stepId].keyExerciseId
-  const mark = state.prs[key]
+  const record = state.prs[key]
+  const scoped = surface && isSurfaceAware(EXERCISE_BY_ID[key])
+  const mark = scoped && record?.bySurface && Object.keys(record.bySurface).length ? record.bySurface[surface] : record
   // Older aggregate records contain the longest hold on either side. They cannot
   // establish the matched capacity used for a two-sided prescription.
   if (!mark || mark.at > now || EXERCISE_BY_ID[key]?.perSide) return undefined
   const source = state.sessions.find((s) => s.endedAt === mark.at && s.sets.some((x) => x.exerciseId === key && x.value === mark.value))
   if (source && (unfinishedHoldSample(source, stepId) || !source.sets.some((x) => x.exerciseId === key && x.value === mark.value &&
-    x.kind === 'hold' && comparableSupportSet(x, now) && cleanOrUnrated(x)))) return undefined
+    (!scoped || !x.surface || x.surface === surface) && x.kind === 'hold' && comparableSupportSet(x, now) && cleanOrUnrated(x)))) return undefined
   return mark.value
 }
 

@@ -18,15 +18,16 @@ function clipLabel(c: ProgressClip) {
     set?.assist && ASSIST_LABEL[set.assist], set?.assistNote].filter(Boolean).join(' · ')
 }
 function reasonFor(c: ProgressClip) {
-  if (c.pinned && (!c.reason || c.pinSource === 'manual')) return 'Pinned reference'
+  if (c.pinned && !c.reason) return 'Pinned reference'
   switch (c.reason) {
-    case 'first hold': return 'First filmed hold'
+    case 'first hold': return 'Earliest saved hold'
+    case 'starting reference': return 'Starting hold reference'
     case 'first free hold': return 'First free hold you confirmed'
     case 'best verified hold': return `Best verified hold · ${fmtHold(c.credited!)}`
-    case 'first rep set': return 'First filmed rep set'
+    case 'first rep set': return 'Earliest saved rep set'
     case 'best reviewed reps': return `Best reviewed set · ${c.credited} reps`
     case 'timeline': return 'Timeline reference'
-    case 'latest': return 'Latest filmed practice'
+    case 'latest': return 'Latest saved practice'
     default: return 'Saved recording'
   }
 }

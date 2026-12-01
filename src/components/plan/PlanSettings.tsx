@@ -3,7 +3,7 @@ import { MUSCLE_GROUPS, MUSCLES, type Muscle } from '../../data/gym/catalog'
 import { ALL_STEPS } from '../../data/progressions'
 import { cycleMuscleState, defaultPrefs, setLiftingWeekday, setWeekdayFocus } from '../../lib/gym/state'
 import type { GoalWeights, GymLocation, SkillGoal, SportSlot, TrainingPrefs } from '../../lib/gym/types'
-import { SPORT_KINDS } from '../../lib/plan/sport'
+import { LEG_SPORT_RECOVERY_HOURS, SPORT_KINDS } from '../../lib/plan/sport'
 import { FOCUS_LABEL, type GymFocus } from '../../lib/gym/focus'
 import { SportAreas } from './SportAreas'
 import { OPENER_MINUTES } from '../../lib/sessionRoom'
@@ -56,9 +56,9 @@ export function SportWeekEditor({ prefs, setPrefs }: Edit) {
     <section>
       <h3 className="font-display text-title3 font-semibold">Your sport week</h3>
       <p className="mt-1 text-caption text-ink3">
-        Your regular sessions, entered once. Each one is counted as done (a log on the same day replaces it), legs stay
-        out of the gym on the day of a hard one and the day after, and stay fresh the day before. Rules of thumb from
-        coaching practice, not measured limits.
+        Your regular sessions repeat automatically. Logging a matching session replaces it for that day.
+        For hard sport that loads your legs, the break from leg lifting begins the day before the session
+        and ends {LEG_SPORT_RECOVERY_HOURS} hours after its start. This is a coaching rule of thumb.
       </p>
       <ul className="mt-2 space-y-2">
         {FULL_DAYS.map((name, d) => {

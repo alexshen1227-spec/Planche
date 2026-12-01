@@ -56,6 +56,11 @@ for (const entry of DATES) {
   if (!ok) failed += 1
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${entry}  ${summary}`)
   for (const line of broken.slice(0, 10)) console.log(`        ${line}`)
+  if (!ok && broken.length) {
+    const causes = out.split(/\r?\n/).map((line) => line.trim())
+      .filter((line) => /^(?:AssertionError|Error|TypeError|RangeError|ReferenceError|TestingLibraryElementError):/.test(line))
+    for (const cause of [...new Set(causes)].slice(0, 6)) console.log(`        ${cause.slice(0, 450)}`)
+  }
   if (!ok && !broken.length) {
     const lines = out.split(/\r?\n/)
     const error = lines.findIndex((line) => /\bFAIL\b|Unhandled Error|Error:|Failed Suites|FATAL ERROR/i.test(line))

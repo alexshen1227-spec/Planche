@@ -4,6 +4,8 @@ import type { SkillId, StepDef, StepId, WorkoutRequest } from '../types'
 import { useStore } from '../lib/store'
 import { STEP_BY_ID, stepAfter, stepBefore, stepsOf } from '../data/progressions'
 import { EXERCISE_BY_ID } from '../data/exercises'
+import { isSurfaceAware, surfaceLabel } from '../data/equipment'
+import { skillWorkoutSurface } from '../lib/plan/trainingPlace'
 import { SKILL_LIST, SKILLS } from '../data/skills'
 import { kitStatusLine } from '../components/weekPlanCopy'
 import { activeSkills, skillView, viewForStep } from '../lib/skills'
@@ -12,7 +14,7 @@ import { pikePreparationCue } from '../lib/pikeProgression'
 import { goalChoices } from '../lib/placement'
 import { atPlanPlace, GOAL_HERE_TEXT, goalStanding } from '../lib/plan/screens'
 import { AddSkill } from '../components/AddSkill'
-import { barMet, cameraFreePractice, daysAtBar, holdPracticeMarks, qualifyingProgress } from '../lib/progression'
+import { barMet, cameraFreePractice, daysAtBar, holdPracticeMarks, learningSeries, qualifyingProgress } from '../lib/progression'
 import { maximalHoldBlockedReason } from '../data/workouts'
 import { conservative } from '../lib/gym/draft'
 import { usePlanClock } from '../lib/plan/usePlanClock'
@@ -131,7 +133,12 @@ export function Path({ startWorkout, initialSkill }: { startWorkout: (request: W
   const [pickedSkill, setPickedSkill] = useState<SkillId | null>(initialSkill ?? null)
   const viewSkill: SkillId = pickedSkill && skills.includes(pickedSkill) ? pickedSkill : skills[0]
   const state = useMemo(() => skillView(whole, viewSkill), [whole, viewSkill])
-  const sidePractice = useMemo(() => unilateralPractice(whole.sessions, Date.now()), [whole.sessions])
+  const practiceClock = usePlanClock()
+  const practiceAt = useMemo(() => Date.now(), [practiceClock])
+  const [choice] = useTodayChoice(useToday())
+  const support = useMemo(() => skillWorkoutSurface(whole, atPlanPlace(whole, { source: 'auto' }, choice.placeId, practiceAt), practiceAt),
+    [whole, choice.placeId, practiceAt])
+  const sidePractice = useMemo(() => unilateralPractice(whole.sessions, practiceAt, support), [whole.sessions, practiceAt, support])
   const skillDef = SKILLS[viewSkill]
   const STEPS = stepsOf(viewSkill)
   const notTraining = SKILL_LIST.filter((def) => !skills.includes(def.id))
@@ -149,7 +156,6 @@ export function Path({ startWorkout, initialSkill }: { startWorkout: (request: W
   const ladder = useMemo(() => ladderStatus(whole, viewSkill), [whole, viewSkill])
   const goalStep = STEP_BY_ID[goalStepId]
   const currentStep = STEP_BY_ID[state.stepId]
-  const practiceClock = usePlanClock()
   const practice = useMemo(() => cameraFreePractice(state, state.stepId, Date.now()), [state, practiceClock])
   const next = stepAfter(state.stepId)
   const practiceReady = Boolean(practice && practice.days >= practice.needed && next && !state.unlocked.includes(next.id))
@@ -311,13 +317,16 @@ export function Path({ startWorkout, initialSkill }: { startWorkout: (request: W
           const isCurrent = state.stepId === step.id
           const verified = qualifyingProgress(state, step.id)
           const best = verified.value
-          const practice = isCurrent ? holdPracticeMarks(state, step.id) : undefined
+          const keyEx = EXERCISE_BY_ID[step.keyExerciseId]
+          const scoped = isCurrent && keyEx.perSide && isSurfaceAware(keyEx)
+          const supportShown = scoped ? (learningSeries(state, step.id, support, practiceAt).surface === null ? null : support) : undefined
+          const sideVerified = scoped ? qualifyingProgress(state, step.id, [], supportShown) : verified
+          const practice = isCurrent ? holdPracticeMarks(state, step.id, supportShown) : undefined
           const done = unlocked && step.order < currentOrder && best >= step.unlockSec && barMet(state, step.id)
           const available = unlocked && step.order < currentOrder && !done
           const pct = Math.min(1, best / step.unlockSec)
-          const keyEx = EXERCISE_BY_ID[step.keyExerciseId]
           const sidePlan = isCurrent && keyEx.perSide ? sidePractice.get(keyEx.id) : undefined
-          const showSides = isCurrent && keyEx.perSide && Boolean(verified.left || verified.right || practice?.left || practice?.right || sidePlan)
+          const showSides = isCurrent && keyEx.perSide && Boolean(sideVerified.left || sideVerified.right || practice?.left || practice?.right || sidePlan)
           const first = index === 0
           const last = index === STEPS.length - 1
           return (
@@ -408,8 +417,9 @@ export function Path({ startWorkout, initialSkill }: { startWorkout: (request: W
                       <span className="hidden sm:inline">· {keyEx.name.toLowerCase()}</span>
                     </div>
                     {showSides && <div className="space-y-1 text-caption text-ink2 tnum">
+                      {scoped && <div>{supportShown ? surfaceLabel(supportShown) : 'Hand support unrecorded'}</div>}
                       {(['left', 'right'] as const).map((side) => {
-                        const result = verified[side] ?? 0
+                        const result = sideVerified[side] ?? 0
                         const mark = practice?.[side]?.value ?? 0
                         return <div key={side}>{side === 'left' ? 'Left' : 'Right'} · {result ? `${fmtHold(result)} verified` : mark ? `${fmtHold(mark)} in clean-rated practice` : 'awaiting a checked hold'}
                           {result > 0 && mark > result ? ` · ${fmtHold(mark)} in clean-rated practice` : ''}</div>

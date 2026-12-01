@@ -1,4 +1,4 @@
-import type { AppState, CheckIn, SetLog, Settings, Workout } from '../types'
+import type { AppState, CheckIn, SetLog, Settings, TrainingSurface, Workout } from '../types'
 import { readinessTimeline } from './signals'
 import { pushToast } from './toast'
 import { calendarDaysBetween } from './time'
@@ -60,6 +60,8 @@ export interface SessionDraft {
   walkedBack?: boolean
   /** Session camera choice; may differ from the profile default. */
   cameraOn?: boolean
+  /** Also restore a support chosen before the first completed hold. */
+  surface?: TrainingSurface
   rpe?: number
   notes?: string
   /**

@@ -19,6 +19,8 @@ export interface SportEvent extends OutsideActivity {
 }
 
 const DEFAULT_HOUR = 17
+/** Calendar days protect the lead-up. Recovery after a leg-heavy sport is measured from its start. */
+export const LEG_SPORT_RECOVERY_HOURS = 48
 
 export const SPORT_KINDS: ({ id: ActivityKind; label: string } & SportLoadAreas)[] = [
   { id: 'sprint', label: 'Sprinting', legs: true },

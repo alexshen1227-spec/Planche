@@ -986,7 +986,7 @@ export function GymPlayer({
               <ExercisePicker
                 key={`${sh.item}-${sheetExercise.id}`}
                 title={`Swap ${sheetExercise.name}`}
-                intro="Recommended first: the same movement, then the same muscles. Search to use anything else."
+                intro="Recommended swaps keep the purpose of this exercise. Search the full list to choose a different movement."
                 pickLabel="Swap to this"
                 location={here}
                 ratings={gym.ratings}

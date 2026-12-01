@@ -361,35 +361,44 @@ export async function setPinned(key: string, pinned: boolean, pinSource: 'auto' 
   }
 }
 
-/** Make the pin decisions against one library snapshot. A failed write also rolls back the expiry sweep. */
+/** Reconcile one library snapshot. Resolve true only if the requested expiry sweep committed. */
 export async function maintainClipPins(
   decide: (library: ClipMeta[]) => { pin: string[]; unpin: string[] },
   sweepExpired: boolean,
-): Promise<void> {
-  const { changed, removed } = await withTx(sweepExpired ? [META, BLOBS] : [META], 'readwrite', async (tx) => {
+  canRelease: () => boolean,
+): Promise<boolean> {
+  const { changed, removed, swept } = await withTx(sweepExpired ? [META, BLOBS] : [META], 'readwrite', async (tx) => {
     const store = tx.objectStore(META)
     const rows = await reqAsPromise(store.getAll() as IDBRequest<StoredClipMeta[]>)
-    if (!rows.length) return { changed: 0, removed: 0 }
     const legacy = legacyPins()
     const plan = decide(rows.map((row) => portableMeta(row, legacy)))
     const byKey = new Map(rows.map((row) => [row.key, row]))
-    for (const [pinned, keys] of [[true, plan.pin], [false, plan.unpin]] as const) {
+    // The log may change while this transaction waits. A lagging tab can add
+    // protection. Only current history can release a pin or expire its bytes.
+    const current = canRelease()
+    const swept = sweepExpired && current
+    let changed = 0
+    for (const [pinned, keys] of [[true, plan.pin], [false, current ? plan.unpin : []]] as const) {
       for (const key of keys) {
         const row = byKey.get(key)
-        if (row && resolvePin(row, legacy).pinSource !== 'manual') store.put({ ...row, pinned, pinSource: 'auto' })
+        if (!row || resolvePin(row, legacy).pinSource === 'manual') continue
+        const next = { ...row, pinned, pinSource: 'auto' as const }
+        store.put(next)
+        byKey.set(key, next)
+        changed++
       }
     }
-    return { changed: plan.pin.length + plan.unpin.length, removed: sweepExpired ? await evictOldClips(tx, Date.now()) : 0 }
+    return { changed, removed: swept ? evictOldClips(tx, [...byKey.values()], Date.now()) : 0, swept }
   })
   if (removed) notifyClipLibrary()
   else if (changed) notifyClipLibrary('auto-pins')
+  return swept
 }
 
 /** Make room inside the same transaction that will commit the replacement recording. */
-async function evictOldClips(tx: IDBTransaction, now: number, exerciseId?: string, incoming = false): Promise<number> {
+function evictOldClips(tx: IDBTransaction, all: ClipMeta[], now: number, exerciseId?: string, incoming = false): number {
   const metas = tx.objectStore(META)
   const blobs = tx.objectStore(BLOBS)
-  const all: ClipMeta[] = await reqAsPromise(metas.getAll())
   const kept = new Map<string, number>()
   if (incoming && exerciseId) kept.set(exerciseId, 1)
   const cutoff = now - CLIP_RETENTION_DAYS * 86_400_000
@@ -417,7 +426,8 @@ export async function saveClip(exerciseId: string, blob: Blob, seconds: number, 
   const key = `${exerciseId}:${at}:${localMediaId}`
   try {
     await withTx([BLOBS, META], 'readwrite', async (tx) => {
-      await evictOldClips(tx, at, exerciseId, true)
+      const rows = await reqAsPromise<ClipMeta[]>(tx.objectStore(META).getAll())
+      evictOldClips(tx, rows, at, exerciseId, true)
       tx.objectStore(BLOBS).add(blob, key)
       tx.objectStore(META).add({
         key,

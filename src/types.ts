@@ -533,6 +533,8 @@ export interface WorkoutRequest {
    */
   kit?: EquipmentId[]
   placeId?: string
+  /** Hand support selected for this practice. */
+  surface?: TrainingSurface
   /** Continue the saved prescription and append the new work to this session. */
   resumeSessionId?: string
   /**
@@ -783,6 +785,7 @@ export interface SkillRemainder {
   skills?: SkillId[]
   lineup?: Workout['lineup']
   placeId?: string
+  surface?: TrainingSurface
   gymAfter?: WorkoutRequest['gymAfter']
   focus?: 'ladder'
 }

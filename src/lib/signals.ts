@@ -5,7 +5,7 @@ import { EXERCISE_BY_ID } from '../data/exercises'
 import { skillOfExercise } from '../data/skills'
 import { isSkillWork, straightArmFamily } from './skills'
 import { workSets } from './volume'
-import { defaultSurface } from '../data/equipment'
+import { defaultSurface, isSurfaceAware } from '../data/equipment'
 import { addDays, CLOCK_SKEW_MS, dayKey, weekStart } from './time'
 import type { ActivityKind } from './gym/types'
 import { isHardSport, sportBetween, type SportEvent } from './plan/sport'
@@ -277,7 +277,7 @@ export interface SideGap {
 
 /** A later visit can finish the other side. Only a matched exercise, surface and target
  * can compare sides, and one longer hold cannot decide which side is stronger. */
-export function unilateralPractice(sessions: readonly Session[], now: number) {
+export function unilateralPractice(sessions: readonly Session[], now: number, surface?: TrainingSurface) {
   type Side = NonNullable<SetLog['side']>
   type Pair = { left: SetLog[]; right: SetLog[] }
   const readings = new Map<string, { at: number; sides: Set<Side>; balance: number; pairs: { left: SetLog; right: SetLog }[] }>()
@@ -288,14 +288,17 @@ export function unilateralPractice(sessions: readonly Session[], now: number) {
     for (const set of session.sets) {
       if (!set.side || set.kind !== 'hold' || !EXERCISE_BY_ID[set.exerciseId]?.perSide || set.at < since ||
           !comparableSupportSet(set, now) || !cleanOrUnrated(set) || (set.value <= 0 && set.endReason !== 'effort' && set.endReason !== 'technique' && set.endReason !== 'balance')) continue
-      const visit = visits.get(set.exerciseId) ?? { at: 0, sides: new Set<Side>(), setups: new Map<string, Pair>() }
+      const scoped = surface && isSurfaceAware(EXERCISE_BY_ID[set.exerciseId])
+      if (scoped && set.surface && set.surface !== surface) continue
+      const group = scoped ? `${set.exerciseId}@${set.surface ?? 'unspecified'}` : set.exerciseId
+      const visit = visits.get(group) ?? { at: 0, sides: new Set<Side>(), setups: new Map<string, Pair>() }
       visit.at = Math.max(visit.at, set.at)
       visit.sides.add(set.side)
       const key = `${set.section}:${set.surface ?? ''}:${set.target}`
       const pair = visit.setups.get(key) ?? { left: [], right: [] }
       pair[set.side].push(set)
       visit.setups.set(key, pair)
-      visits.set(set.exerciseId, visit)
+      visits.set(group, visit)
     }
     for (const [exerciseId, visit] of visits) {
       const history = readings.get(exerciseId) ?? { at: 0, sides: new Set<Side>(), balance: 0, pairs: [] }
@@ -312,7 +315,9 @@ export function unilateralPractice(sessions: readonly Session[], now: number) {
     }
   }
   const guidance = new Map<string, { firstSide: Side; reason: 'unpaired' | 'rounds' | 'gap'; gap?: SideGap }>()
-  for (const [exerciseId, history] of readings) {
+  for (const [group, history] of readings) {
+    const [exerciseId, support] = group.split('@')
+    if (support === 'unspecified' && readings.has(`${exerciseId}@${surface}`)) continue
     const pairs = history.pairs.sort((a, b) => Math.max(b.left.at, b.right.at) - Math.max(a.left.at, a.right.at)).slice(0, 3)
     const left = median(pairs.map((pair) => capacityReading(pair.left)))
     const right = median(pairs.map((pair) => capacityReading(pair.right)))
@@ -672,7 +677,8 @@ export function readSignals(state: AppState, now = Date.now(), freshCheckIn?: Ch
     chronicDailyStrain !== null && chronicDailyStrain > 5 ? acute / (chronicDailyStrain * 2.5) : null
 
   // ——— Left/right balance on unilateral work ———
-  const sidePractice = EXERCISE_BY_ID[keyId]?.perSide ? unilateralPractice(sessions, now).get(keyId) : undefined
+  const preferred = defaultSurface(state.profile.equipment, state.profile.preferredSurface)
+  const sidePractice = EXERCISE_BY_ID[keyId]?.perSide ? unilateralPractice(sessions, now, preferred).get(keyId) : undefined
   const sideGap = sidePractice?.gap ?? null
 
   // ——— Key-hold training performance, measured robustly ———
@@ -681,7 +687,6 @@ export function readSignals(state: AppState, now = Date.now(), freshCheckIn?: Ch
   // logged timer result unless trusted camera evidence says to cap it. It is
   // read from ONE comparable surface: pooling floor and parallette holds
   // manufactured trends out of two flat series.
-  const preferred = defaultSurface(state.profile.equipment, state.profile.preferredSurface)
   const series = learningSeries({ sessions }, state.stepId, preferred)
   // Measurements only, from the eight weeks before the latest one. A session
   // whose best hold stopped at its target call logged whatever was prescribed

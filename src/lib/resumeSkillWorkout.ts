@@ -1,7 +1,9 @@
 import type { AppState, CheckIn, Workout, WorkoutRequest } from '../types'
 import { estimateMinutes, finalizeWorkoutWithPlan, hasEquipmentFor, isPainSafe, restrictTemplate } from '../data/workouts'
 import { stepForKeyExercise } from '../data/progressions'
-import { kitAt } from './plan/trainingPlace'
+import { hereKit, skillWorkoutSurface } from './plan/trainingPlace'
+import { defaultSurface } from '../data/equipment'
+import { rebaseSurfaceHolds } from './skillSurface'
 import { readTodayChoice } from './plan/todayChoice'
 import { latestSkillPartial, skillPlanVersion } from './skillSession'
 import { conservative } from './gym/draft'
@@ -15,8 +17,7 @@ export function resumeSkillWorkout(state: AppState, id: string, checkIn?: CheckI
   if (!left || !session || session.id !== id) return undefined
   const placeId = readTodayChoice(now).placeId ?? left.placeId ?? state.gym?.activeLocationId
   const location = state.gym?.locations.find((place) => place.id === placeId)
-  const here = location ? kitAt(state, location) : state.profile.equipment
-  const kit = location?.id === 'home' ? [...new Set([...state.profile.equipment, ...here])] : here
+  const kit = location ? hereKit(state, location) : state.profile.equipment
   const youth = conservative(state.profile, now)
   const practice = youth ? left.blocks.filter((b) => !isMaximumRound(b)) : left.blocks
   const maximumOnly = practice.length !== left.blocks.length && !practice.some((b) => b.section !== 'warmup' && b.section !== 'cooldown')
@@ -25,6 +26,12 @@ export function resumeSkillWorkout(state: AppState, id: string, checkIn?: CheckI
   const request: WorkoutRequest = { source: maximumOnly ? 'test' : session.workoutKind, resumeSessionId: id, skills: left.skills,
     ...(step ? { stepId: step.id } : {}),
     kit, ...(location ? { placeId: location.id } : {}), ...(left.focus ? { focus: left.focus } : {}) }
+  const samePlace = placeId === left.placeId
+  // Older remainders did not record an explicit choice. Only a log from their actual
+  // venue supplies one; an unlabelled set stays unlabelled.
+  const priorSurface = left.surface ?? session.sets.slice().reverse().find((s) => s.surface && (s.placeId ?? session.placeId) === left.placeId)?.surface
+  const surface = samePlace && priorSurface ? defaultSurface(kit, priorSurface) : skillWorkoutSurface(state, request, now)
+  if (priorSurface) request.surface = surface
   const current = finalizeWorkoutWithPlan(state, request, checkIn, now)
   const restrictedTest = session.workoutKind === 'test' && current.workout.kind !== 'test'
   const recovery = isPainSafe(current.workout)
@@ -46,7 +53,8 @@ export function resumeSkillWorkout(state: AppState, id: string, checkIn?: CheckI
     focus: 'Continue the rounds left in your saved workout.', minutes, blocks, request: preset,
     skills: left.skills, lineup: left.lineup, strategy: session.strategy, baseTargetSec: session.baseTargetSec,
     continuation: { id, endedAt: session.endedAt, version: skillPlanVersion(session) }, ...(deferred.length ? { deferredBlocks: deferred } : {}) }
-  const workout = recovery ? saved : restrictTemplate(saved, current.plan)
+  const adjusted = priorSurface && priorSurface !== surface ? rebaseSurfaceHolds(saved, current.workout) : saved
+  const workout = recovery ? adjusted : restrictTemplate(adjusted, current.plan)
   const adjustments = ['Your earlier sets are saved. These rounds continue the same session.']
   if (deferred.length) adjustments.push('Rounds that need different equipment or load an area you are resting stay in your saved workout.')
   return { workout: { ...workout, adjustments }, plan: current.plan }

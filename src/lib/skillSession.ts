@@ -145,7 +145,7 @@ export function remainingSkillWork(workout: Workout, logs: SetLog[], byBlock: Re
   const recovery = workout.id.startsWith('pain-safe-recovery')
   return { blocks, ...(workout.skills?.length ? { skills: workout.skills } : {}), ...(workout.lineup?.length ? { lineup: workout.lineup } : {}),
     ...(recovery ? { recovery: true } : {}), ...(req?.placeId ? { placeId: req.placeId } : {}), ...(req?.gymAfter && !recovery ? { gymAfter: req.gymAfter } : {}),
-    ...(req?.focus ? { focus: req.focus } : {}) }
+    ...(req?.surface ? { surface: req.surface } : {}), ...(req?.focus ? { focus: req.focus } : {}) }
 }
 
 /** Keep the original denominator even after an athlete skips a block or
@@ -200,7 +200,8 @@ export function readSkillRemainder(raw: unknown): SkillRemainder | undefined {
   const gymAfter = readLifts(r.gymAfter)
   return { blocks, ...(skills.length ? { skills } : {}), ...(lineup.length ? { lineup } : {}),
     ...(r.recovery === true ? { recovery: true } : gymAfter ? { gymAfter } : {}),
-    ...(typeof r.placeId === 'string' ? { placeId: r.placeId } : {}), ...(r.focus === 'ladder' ? { focus: r.focus } : {}) }
+    ...(typeof r.placeId === 'string' ? { placeId: r.placeId } : {}), ...(r.surface === 'floor' || r.surface === 'parallettes' ? { surface: r.surface } : {}),
+    ...(r.focus === 'ladder' ? { focus: r.focus } : {}) }
 }
 
 /** Keep corrections and clips on the old sets. Time away from the workout stays out of active duration. */

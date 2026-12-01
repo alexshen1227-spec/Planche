@@ -92,7 +92,6 @@ function requestKey(request: WorkoutRequest): string {
 function SkillsTrain({ startWorkout }: { startWorkout: (request: WorkoutRequest) => void }) {
   const { state } = useStore()
   const [previewRequest, setPreviewRequest] = useState<WorkoutRequest | null>(null)
-  const [quickLog, setQuickLog] = useState(false)
   const todayKey = useToday()
   // The coarse clock re-plans a screen left open: pain, joints and the rest rule run in hours.
   const clock = usePlanClock()
@@ -226,12 +225,7 @@ function SkillsTrain({ startWorkout }: { startWorkout: (request: WorkoutRequest)
           <h1 className="font-display text-[28px] font-bold text-ink">Train</h1>
           <p className="mt-0.5 text-body text-ink2">Guided sessions with timers, rest and automatic logging.</p>
         </div>
-        <button
-          onClick={() => setQuickLog(true)}
-          className="inline-flex items-center gap-1.5 rounded-control border border-line bg-surface px-4 py-2.5 text-body font-medium text-ink2 transition hover:border-line-strong hover:text-ink"
-        >
-          <Icon name="plus" size={15} /> Log outside practice
-        </button>
+        <OutsideSkillLog key={state.epoch} />
       </div>
 
       {/* Recommended */}
@@ -527,7 +521,6 @@ function SkillsTrain({ startWorkout }: { startWorkout: (request: WorkoutRequest)
         ) : null}
       </Modal>
 
-      <OutsideSkillLog key={state.epoch} open={quickLog} onClose={() => setQuickLog(false)} />
       <div className="mt-8 rounded-inner border border-line bg-surface/60 p-4 text-footnote leading-relaxed text-ink3">
         <span className="font-semibold text-ink2">Safety note:</span> prepare before loading, keep most holds a little
         shy of failure, and back off at the first sign of elbow or wrist pain — coaching conventions rather than tested

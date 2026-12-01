@@ -30,12 +30,13 @@ import type {
   SessionEvents,
   SetLog,
   SetTiming,
-  TrainingSurface,
   Workout,
 } from '../types'
 import { EXERCISE_BY_ID } from '../data/exercises'
 import { STEP_BY_ID } from '../data/progressions'
-import { describeBlock, describeTarget, primaryTargetBlock, isPainSafe } from '../data/workouts'
+import { describeBlock, describeTarget, finalizeWorkout, primaryTargetBlock, isPainSafe, withRequestKit } from '../data/workouts'
+import { skillWorkoutKit, skillWorkoutSurface } from '../lib/plan/trainingPlace'
+import { rebaseSurfaceHolds } from '../lib/skillSurface'
 import { debriefSession, type CoachDecision } from '../lib/coach'
 import { ACHIEVEMENT_BY_ID } from '../data/achievements'
 import { newId, useStore } from '../lib/store'
@@ -368,9 +369,31 @@ export function SkillWorkoutGate(props: SessionPlayerProps) {
 }
 
 export function SessionPlayer({
-  workout, onExit, resumeFrom, askCheckIn = false, checkInContext, onCheckInAnswered, onViewSession, onViewPractice, canEdit = editable,
+  workout: supplied, onExit, resumeFrom, askCheckIn = false, checkInContext, onCheckInAnswered, onViewSession, onViewPractice, canEdit = editable,
 }: SessionPlayerProps & { canEdit?: () => boolean }) {
   const { state, dispatch, persist, getState } = useStore()
+  const [openedAt] = useState(() => resumeFrom?.startedAt || Date.now())
+  const [checkIn, setCheckIn] = useState<CheckIn | null>(resumeFrom?.checkIn ?? null)
+  const [supportChoice, chooseSupport] = useState(() => ({
+    surface: resumeFrom?.surface ?? resumeFrom?.logs.slice().reverse().find((log) => log.surface)?.surface,
+    index: resumeFrom?.blockIndex ?? 0, started: Boolean(resumeFrom), inBlock: Boolean(resumeFrom?.setIndex),
+    firstSide: undefined as Block['firstSide'],
+  }))
+  const kit = useMemo(() => skillWorkoutKit(state, supplied.request), [state, supplied.request])
+  const plannedSurface = useMemo(() => skillWorkoutSurface(state, supplied.request, openedAt), [state, supplied.request, openedAt])
+  const surface = defaultSurface(kit, supportChoice.surface ?? plannedSurface)
+  const workout = useMemo(() => {
+    if (surface === plannedSurface || !supplied.request || supplied.kind === 'template' || isPainSafe(supplied)) return supplied
+    const request = { ...supplied.request, surface }
+    const fresh = finalizeWorkout(state, request, checkIn ?? undefined, openedAt)
+    if (!supportChoice.started && !supplied.continuation) return fresh
+    const adjusted = rebaseSurfaceHolds(supplied, fresh, supportChoice.index, supportChoice.inBlock)
+    if (supportChoice.inBlock && supportChoice.firstSide && adjusted.blocks[supportChoice.index]) {
+      const blocks = adjusted.blocks.map((b, i) => i === supportChoice.index ? { ...b, firstSide: supportChoice.firstSide } : b)
+      return { ...adjusted, request, blocks }
+    }
+    return { ...adjusted, request }
+  }, [supplied, surface, plannedSurface, state, checkIn, openedAt, supportChoice])
   // A pre-update or adult-authored draft may contain a true maximum. The review screen can recover
   // even an interrupted stopwatch reading without asking a younger athlete to repeat that effort.
   const reviewOlderMaximum = Boolean(resumeFrom && conservative(state.profile) && (workout.kind === 'test' ||
@@ -420,10 +443,6 @@ export function SessionPlayer({
   const [now, setNow] = useState(() => Date.now())
   const [leadEnd, setLeadEnd] = useState(0)
   const [holdStart, setHoldStart] = useState(0)
-  const [surface, setSurface] = useState<TrainingSurface>(() => {
-    const resumedSurface = [...(resumeFrom?.logs ?? [])].reverse().find((log) => log.surface)?.surface
-    return resumedSurface ?? defaultSurface(state.profile.equipment, state.profile.preferredSurface)
-  })
   const [restEnd, setRestEnd] = useState(resumeFrom?.restEndsAt ?? 0)
   /** Duration the current rest was started with — the ring's denominator. */
   const [restTotal, setRestTotal] = useState(resumeFrom?.restTotal ?? 0)
@@ -466,7 +485,6 @@ export function SessionPlayer({
    * clip back, so the "turn the phone" prompt stands down.
    */
   const [previewOnItsSide, setPreviewOnItsSide] = useState(false)
-  const [checkIn, setCheckIn] = useState<CheckIn | null>(resumeFrom?.checkIn ?? null)
   const [cameraOn, setCameraOn] = useState(restoredSetup.cameraOn)
   /**
    * Whether the athlete had to climb out of the position and walk to the phone
@@ -596,7 +614,8 @@ export function SessionPlayer({
       if (!ats.length) return null
       const done: SetOutcome[] = ats
         .map((at) => current.find((log) => log.at === at))
-        .filter((log): log is SetLog => log !== undefined)
+        .filter((log): log is SetLog => log !== undefined && (!isSurfaceAware(EXERCISE_BY_ID[planned.exerciseId]) ||
+          log.surface === surface || (!log.surface && !supportChoice.surface)))
         .map((log) => ({
           value: log.value,
           target: log.target,
@@ -614,7 +633,7 @@ export function SessionPlayer({
       }
       return adviseNextReps(planned.target.reps, done)
     },
-    [workout, blockLogAts, state],
+    [workout, blockLogAts, state, surface, supportChoice.surface],
   )
   /** A block as it stands now: the plan, with the target the session has moved it to. */
   const blockAt = useCallback(
@@ -642,7 +661,7 @@ export function SessionPlayer({
    * still shows real rounds.
    */
   const perSide = Boolean(exercise?.perSide)
-  const practiceBySide = useMemo(() => unilateralPractice(state.sessions, startedAtRef.current || Date.now()), [state.sessions])
+  const practiceBySide = useMemo(() => unilateralPractice(state.sessions, openedAt, surface), [state.sessions, openedAt, surface])
   const sidePractice = block ? practiceBySide.get(block.exerciseId) : undefined
   const sideFor = useCallback(
     (setIndex: number, b?: Block): 'left' | 'right' => {
@@ -776,6 +795,7 @@ export function SessionPlayer({
         // athlete explicitly switched off.
         walkedBack,
         cameraOn,
+        surface,
         phase: phase === 'rest' || phase === 'summary' ? phase : 'ready',
         ...(interrupted !== null && interruptedAt.current
           ? {
@@ -898,6 +918,7 @@ export function SessionPlayer({
     checkIn,
     walkedBack,
     cameraOn,
+    surface,
     finishedEarly,
     attemptReport,
     blockLogAts,
@@ -1618,7 +1639,8 @@ export function SessionPlayer({
     const endedAt = endedAtRef.current || savedAt
     const partial = finishedEarly || logs.length < totalSets || Boolean(workout.deferredBlocks?.length)
     let remaining = partial && !attemptReport && workout.kind !== 'micro' && !(reviewOlderMaximum && workout.kind === 'test')
-      ? remainingSkillWork({ ...workout, blocks: workout.blocks.map((b, i) => blockAt(i, logs) ?? b) }, logs, blockLogAts, skippedByBlock,
+      ? remainingSkillWork({ ...workout, request: { source: workout.kind, ...workout.request, surface },
+        blocks: workout.blocks.map((b, i) => blockAt(i, logs) ?? b) }, logs, blockLogAts, skippedByBlock,
         (b) => practiceBySide.get(b.exerciseId)?.firstSide ?? 'left')
       : undefined
     if (remaining && reviewOlderMaximum) {
@@ -1717,8 +1739,9 @@ export function SessionPlayer({
     session = next.sessions.find((s) => s.id === session.id) ?? session
     // The coach reacts to every finished session, whatever kind it was — read
     // as the skill that led it, so a front lever day is debriefed as one.
-    const before = skillView(current, lead)
-    const after = skillView(next, lead)
+    const atSupport = { source: workout.kind, ...workout.request, surface }
+    const before = skillView(withRequestKit(current, atSupport, savedAt), lead)
+    const after = skillView(withRequestKit(next, atSupport, savedAt), lead)
     const viewed = after.sessions.find((s) => s.id === session.id) ?? session
     const prescribed = workout.blocks.find((b) => b.section === 'main' && b.exerciseId === STEP_BY_ID[before.stepId]?.keyExerciseId && b.role === 'skill')?.target
     const targets = prescribed?.kind === 'hold' && after.stepId === before.stepId && !session.remaining
@@ -1767,7 +1790,7 @@ export function SessionPlayer({
     if (attemptReport || painReportedIn(next, session)) return
     if (ev.unlockedStep) confetti(2)
     else if (ev.prs.length > 0 || rungs.length > 0) confetti(1)
-  }, [workout, state, logs, rpe, notes, dispatch, getState, onExit, checkIn, finishedEarly, totalSets, blockLogAts, blockAt, attemptReport, skippedByBlock, skippedRounds, practiceBySide, canEdit, sessionId, openedEpoch, revisingOnly, recorder, reviewOlderMaximum])
+  }, [workout, state, logs, rpe, notes, dispatch, getState, onExit, checkIn, finishedEarly, totalSets, blockLogAts, blockAt, attemptReport, skippedByBlock, skippedRounds, practiceBySide, canEdit, sessionId, openedEpoch, revisingOnly, recorder, reviewOlderMaximum, surface])
 
   // Keyboard shortcuts.
   useEffect(() => {
@@ -1998,6 +2021,22 @@ export function SessionPlayer({
     )
   }
 
+  const supportPlace = state.gym?.locations.find((place) => place.id === workout.request?.placeId)
+  const handSupport = <div className="mt-3 text-footnote text-ink2">
+    <span className="font-semibold">Hand support{supportPlace ? ` at ${supportPlace.name}` : ''}</span>
+    {kit.includes('parallettes') ? <div className="mt-1 flex justify-center">
+      <div className="inline-flex overflow-hidden rounded-control border border-line" role="group" aria-label="Training surface">
+        {TRAINING_SURFACES.filter((option) => option.id === 'parallettes' || kit.includes('floor')).map((option) => <button
+          key={option.id} aria-pressed={surface === option.id} disabled={pendingHere}
+          onClick={() => chooseSupport({ surface: option.id, index: bi, started: phase !== 'intro', inBlock: si > 0,
+            firstSide: perSide && si > 0 ? sideFor(0, block) : undefined })}
+          className={`min-h-11 px-3.5 py-1.5 font-semibold transition ${surface === option.id ? 'bg-accent text-on-accent' : 'bg-surface text-ink2 hover:text-ink'}`}>
+          {option.label}
+        </button>)}
+      </div>
+    </div> : <span> · {surfaceLabel(surface)}</span>}
+  </div>
+
   function body() {
     if (phase === 'intro') {
       const sections = [...new Set(workout.blocks.map((b) => b.section))]
@@ -2112,6 +2151,7 @@ export function SessionPlayer({
                 detail={describeBlock(primaryTarget)}
               />
             ) : null}
+            {workout.blocks.some((b) => b.section === 'main' && isSurfaceAware(EXERCISE_BY_ID[b.exerciseId])) && handSupport}
             {willFilm ? (
               <div className="mt-3 flex items-start gap-2.5 rounded-inner border border-line bg-raised px-4 py-3 text-left">
                 <Icon name="monitor" size={16} className="mt-0.5 shrink-0 text-accent-text" />
@@ -2261,26 +2301,7 @@ export function SessionPlayer({
             </div>
           ) : null}
           {assistedReference && <p className="mt-1.5 text-footnote text-ink3">Last hold with this setup · {fmtHold(assistedReference.value)}</p>}
-          {isSurfaceAware(exercise) && state.profile.equipment.includes('parallettes') ? (
-            <div
-              className="mt-2 inline-flex overflow-hidden rounded-control border border-line"
-              role="group"
-              aria-label="Training surface"
-            >
-              {TRAINING_SURFACES.map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => setSurface(item.id)}
-                  aria-pressed={surface === item.id}
-                  className={`min-h-11 px-3.5 py-1.5 text-footnote font-semibold transition ${
-                    surface === item.id ? 'bg-accent text-on-accent' : 'bg-surface text-ink2 hover:text-ink'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          ) : null}
+          {isSurfaceAware(exercise) && handSupport}
           {assistApplies(exercise) ? (
             <SetupRow
               key={exercise.id}

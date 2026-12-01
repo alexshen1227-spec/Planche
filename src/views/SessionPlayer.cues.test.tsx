@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AppState, Session, StepId, Workout } from '../types'
+import type { AppState, Session, StepId, TrainingSurface, Workout } from '../types'
 import { initialState, StoreProvider } from '../lib/store'
 import { STEPS, STEP_BY_ID } from '../data/progressions'
 import { SessionPlayer, SkillWorkoutGate } from './SessionPlayer'
@@ -15,6 +15,8 @@ import { buildPlan } from '../lib/coach'
 import { finalizeWorkoutWithPlan } from '../data/workouts'
 import { barMet, cameraFreePractice, qualifyingProgress } from '../lib/progression'
 import { addDays } from '../lib/time'
+import { atPlanPlace, skillWorkoutSurface } from '../lib/plan/trainingPlace'
+import { writeTodayChoice } from '../lib/plan/todayChoice'
 import { Path } from './Path'
 
 /**
@@ -97,6 +99,93 @@ function holdFor(sec: number) {
     })
   }
 }
+
+describe('hand support at the selected venue', () => {
+  const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+  function athlete(inverse = false) {
+    const now = new Date(2026, 10, 27, 12).getTime() // Friday
+    vi.setSystemTime(now)
+    const state = makeAthlete({ skills: ['planche'], steps: { planche: 'advtuck' }, birthYear: 2010,
+      kit: inverse ? ['floor', 'parallettes'] : ['floor'], active: 'home', prefs: { placeByDay: { 5: 'gym' } } })
+    state.profile.preferredSurface = inverse ? 'parallettes' : 'floor'
+    const school = state.gym!.locations.find((p) => p.id === 'gym')!
+    school.name = 'School weights'
+    school.equipment = inverse ? ['floor'] : ['floor', 'parallettes']
+    for (const [surface, value, ago] of [['floor', 4, 10], ['parallettes', 15, 6]] as const) {
+      const at = addDays(now, -ago)
+      state.sessions.push({ id: surface, startedAt: at, endedAt: at + 300_000, stepId: 'advtuck', workoutName: 'Planche', workoutKind: 'auto',
+        sets: [1, 2, 3].map((n) => ({ exerciseId: 'adv-tuck-planche', kind: 'hold', section: 'main', target: 3,
+          value, surface, at: at + n * 40_000, endReason: 'effort' })) })
+    }
+    localStorage.setItem('planchelab.v1', JSON.stringify(state))
+    return state
+  }
+  it('takes a school form check from support selection through an interrupted first hold, reload, and a correctly attributed save', () => {
+    const state = athlete()
+    const now = Date.now()
+    const request = atPlanPlace(state, { source: 'test', stepId: 'advtuck', skills: ['planche'] }, undefined, now)
+    expect(request).toMatchObject({ placeId: 'gym', kit: ['floor', 'parallettes'] })
+    const form = (support: TrainingSurface) => finalizeWorkoutWithPlan(state, { ...request, surface: support }, undefined, now).workout
+    const floor = form('floor').blocks.find((b) => b.role === 'skill')!
+    const bars = form('parallettes').blocks.find((b) => b.role === 'skill')!
+    expect(floor.target.kind === 'hold' && bars.target.kind === 'hold' && bars.target.sec > floor.target.sec).toBe(true)
+    const workout = finalizeWorkoutWithPlan(state, request, undefined, now).workout
+    expect(workout.id).toBe('form-check-advtuck')
+    render(<StoreProvider><SessionPlayer workout={workout} onExit={() => {}} /></StoreProvider>)
+    expect(screen.getByText('Hand support at School weights')).toBeTruthy()
+    click('Begin session')
+    for (let i = 0; i < workout.blocks.findIndex((b) => b.role === 'skill'); i++) click('Skip exercise')
+    expect(screen.getByRole('button', { name: 'Floor' }).getAttribute('aria-pressed')).toBe('true')
+    click('Parallettes')
+    expect(screen.getByRole('button', { name: 'Parallettes' }).getAttribute('aria-pressed')).toBe('true')
+    click(/lead-in$/)
+    click('Skip lead-in')
+    act(() => vi.advanceTimersByTime(6000))
+    act(() => window.dispatchEvent(new Event('pagehide')))
+    const draft = loadDraft()!
+    expect(draft).toMatchObject({ surface: 'parallettes', wasHolding: true, logs: [], workout: { request: { surface: 'parallettes', placeId: 'gym' } } })
+    expect(draft.workout.blocks[draft.blockIndex].target).toEqual(bars.target)
+    cleanup()
+    render(<StoreProvider><SessionPlayer workout={draft.workout} resumeFrom={draft} onExit={() => {}} /></StoreProvider>)
+    expect((screen.getByRole('button', { name: 'Floor' }) as HTMLButtonElement).disabled).toBe(true)
+    click(/^Log [\d.]+s$/)
+    if (!screen.queryByRole('button', { name: 'Save session' })) { click('Exit session'); click(/Finish early/) }
+    click('Save session')
+    const saved = JSON.parse(localStorage.getItem('planchelab.v1')!) as AppState
+    const visit = saved.sessions.find((session) => session.id === draft.sessionId)!
+    expect(visit).toMatchObject({ placeId: 'gym', sets: [{ exerciseId: 'adv-tuck-planche', surface: 'parallettes',
+      target: bars.target.kind === 'hold' ? bars.target.sec : 0, timing: { method: 'interrupted' } }] })
+    expect(saved.profile).toMatchObject({ preferredSurface: 'floor', equipment: ['floor'] })
+    expect(skillWorkoutSurface(saved, request, Date.now())).toBe('parallettes')
+  })
+
+  it('keeps a floor-only venue on the floor, including when continuing saved parallette rounds from home', () => {
+    const state = athlete(true)
+    const now = Date.now()
+    const request = atPlanPlace(state, { source: 'auto', skills: ['planche'] }, 'gym', now)
+    expect(request.kit).toEqual(['floor'])
+    const workout = finalizeWorkoutWithPlan(state, request, undefined, now).workout
+    render(<StoreProvider><SessionPlayer workout={workout} onExit={() => {}} /></StoreProvider>)
+    expect(screen.queryByRole('button', { name: 'Parallettes' })).toBeNull()
+    expect(screen.getByText('Hand support at School weights').parentElement?.textContent).toContain('Floor')
+    const schoolTarget = workout.blocks.find((b) => b.role === 'skill' && b.exerciseId === 'adv-tuck-planche')!.target
+    const at = now - 60_000
+    state.sessions.push({ id: 'unfinished', startedAt: at - 600_000, endedAt: at, savedAt: at, stepId: 'advtuck',
+      placeId: 'home', workoutKind: 'auto', workoutName: 'At home', completion: 'partial', sets: [
+        { exerciseId: 'adv-tuck-planche', kind: 'hold', section: 'main', target: 9, value: 9, surface: 'parallettes', at }],
+      remaining: { placeId: 'home', surface: 'parallettes', skills: ['planche'], blocks: [
+        { exerciseId: 'adv-tuck-planche', role: 'skill', section: 'main', sets: 2, target: { kind: 'hold', sec: 9 }, restSec: 90 }] } })
+    writeTodayChoice({ placeId: 'home' }, now)
+    const same = resumeSkillWorkout(state, 'unfinished', undefined, now)!.workout
+    expect(same.request?.surface).toBe('parallettes')
+    expect(same.blocks[0].target).toEqual({ kind: 'hold', sec: 9 })
+    writeTodayChoice({ placeId: 'gym' }, now)
+    const moved = resumeSkillWorkout(state, 'unfinished', undefined, now)!.workout
+    expect(moved.request).toMatchObject({ placeId: 'gym', surface: 'floor' })
+    expect(moved.blocks[0].target).toEqual(schoolTarget)
+    expect(state.sessions.at(-1)!.sets[0].surface).toBe('parallettes')
+  })
+})
 
 it('lets only the active tab save a restored hold, preserving its id and its unfinished rounds', () => {
   const workout: Workout = { id: 'wall', name: 'Wall practice', focus: '', minutes: 15, kind: 'auto', skills: ['handstand'],

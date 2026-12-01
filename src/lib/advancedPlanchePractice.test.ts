@@ -3,10 +3,10 @@ import type { AppState, Session, SetLog, StepId, TrainingSurface } from '../type
 import { STEPS, STEP_BY_ID } from '../data/progressions'
 import { finalizeWorkoutWithPlan } from '../data/workouts'
 import { ASSESSMENT_ITEMS, ASSESSMENT_BY_ID, placeFromAssessment, type AssessmentItemId } from './assessment'
-import { capacityOn, bridgeStatus } from './bridge'
+import { capacityOn, bridgeStatus, earlyPromotionEarned } from './bridge'
 import { placeSkill, placementRecord } from './placement'
 import { makeAthlete } from './plan/wholeAthleteLoop'
-import { barMet, capacityTimerBest, recentSideCapacity } from './progression'
+import { barMet, bestHoldPractice, cameraFreePractice, capacityTimerBest, qualifyingProgress, recentSideCapacity } from './progression'
 import { reducer } from './store'
 import { addDays } from './time'
 
@@ -26,6 +26,47 @@ const left = () => save(base(), 12, [['left', 14], ['left', 13]])
 const rightRounds: ['right', number][] = [['right', 2], ['right', 1.6]]
 
 describe('advanced planche trained on separate sides and days', () => {
+  const checked = (value: number): SetLog['form'] => ({ rating: 'clean', confirmed: true, flightConfirmed: true, variantConfirmed: true,
+    auto: { issues: [], heldIssues: [], confidence: 0.95, cleanSeconds: value, cleanRatio: 1 } })
+
+  it.each(['floor', 'parallettes', undefined] as const)('requires the second verified side on the same hand support (%s)', (surface) => {
+    const leftFloor = save(base(), 8, [['left', 12.2]], { form: checked(12.2), surface })
+    const other = surface === 'parallettes' ? 'floor' : 'parallettes'
+    const split = save(leftFloor, 4, [['right', 13]], { form: checked(13), surface: other })
+    expect(split.stepId).toBe('oneleg')
+    expect(qualifyingProgress(split, 'oneleg').value).toBe(0)
+    expect(barMet(split, 'oneleg')).toBe(false)
+    expect(bestHoldPractice(split, 'oneleg')).toBeUndefined()
+    const nextShape = save(split, 3, [['left', 5]], { exerciseId: 'straddle-planche', side: undefined, form: checked(5), surface: 'floor' })
+    expect(earlyPromotionEarned(nextShape, 'oneleg')).toBe(false)
+    const paired = save(split, 2, [['right', 12.1]], { form: checked(12.1), surface })
+    expect(paired.stepId).toBe('straddle')
+    expect(qualifyingProgress(paired, 'oneleg')).toMatchObject({ left: 12.2, right: 12.1, value: 12.1 })
+  })
+
+  it('keeps a camera-free left and right on different supports out of the two-sided readiness check', () => {
+    const s = save(base(), 4, [['left', 13], ['right', 13]], { form: { rating: 'clean', confirmed: true } })
+    const split = { ...s, sessions: s.sessions.map((session) => ({ ...session, sets: session.sets.map((set) =>
+      set.side === 'right' ? { ...set, surface: 'parallettes' as const } : set) })) }
+    expect(cameraFreePractice(split, 'oneleg', now)).toMatchObject({ sets: 2, days: 0 })
+    expect(cameraFreePractice(s, 'oneleg', now)?.days).toBe(1)
+  })
+
+  it('starts with the weaker side of the actual support on ordinary visits', () => {
+    const floor = save(base(), 8, [['left', 3], ['right', 10], ['left', 3], ['right', 11], ['left', 3], ['right', 10]])
+    const both = save(floor, 4, [['left', 10], ['right', 3], ['left', 11], ['right', 3], ['left', 10], ['right', 3]], { surface: 'parallettes' })
+    for (const [surface, side] of [['floor', 'left'], ['parallettes', 'right']] as const) {
+      const { workout, plan } = finalizeWorkoutWithPlan(both, { source: 'auto', skills: ['planche'], minutes: 35, kit: ['floor', surface], surface }, undefined, now)
+      expect(plan.signals.sideGap?.weakSide).toBe(side)
+      expect(workout.blocks.find((b) => b.exerciseId === one && b.role === 'skill')).toMatchObject({ firstSide: side, target: { kind: 'hold', sec: 2 } })
+    }
+  })
+
+  it('uses another hand support as a cautious start rather than opening advanced bridge attempts', () => {
+    const bars = save(base('advtuck'), 6, [['left', 19], ['right', 18]], { exerciseId: STEP_BY_ID.advtuck.keyExerciseId, side: undefined, surface: 'parallettes' })
+    expect(bridgeStatus(bars, 'advtuck', now)?.open).toBe(false)
+    expect(bridgeStatus({ ...bars, profile: { ...bars.profile, equipment: ['floor', 'parallettes'], preferredSurface: 'parallettes' } }, 'advtuck', now)?.open).toBe(true)
+  })
   it('prescribes the same work for the same two sides when the right side was finished on another visit', () => {
     const separate = save(left(), 6, rightRounds)
     const together = save(base(), 6, [['left', 14], ['right', 2], ['left', 13], ['right', 1.6]])

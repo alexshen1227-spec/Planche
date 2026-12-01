@@ -33,7 +33,7 @@ import { leadInSecondsFor, stopLatencySecondsFor } from '../lib/sessionTiming'
 import { adaptiveTarget, workingTargetSec } from '../lib/workingTarget'
 import { skillView, wholeState } from '../lib/skills'
 import { lineupFor, type LineupEntry } from '../lib/lineup'
-import { atPlanPlace } from '../lib/plan/trainingPlace'
+import { atPlanPlace, skillWorkoutKit, skillWorkoutSurface } from '../lib/plan/trainingPlace'
 import { holdRestWindow, recentGymWork } from '../lib/plan/restWindow'
 import { equivalentGymExercise } from './gym/exercises'
 
@@ -2418,7 +2418,7 @@ export function finalizeWorkoutWithPlan(
   freshCheckIn?: CheckIn,
   now = Date.now(),
 ): { workout: Workout; plan: CoachPlan; lineup: LineupEntry[] } {
-  const built = withRequestKit(wholeState(state), request)
+  const built = withRequestKit(wholeState(state), request, now)
   return finalizeFromPlan(state, request, planForToday(built, now, freshCheckIn, request), now, freshCheckIn)
 }
 
@@ -2430,10 +2430,11 @@ export function finalizeWorkoutWithPlan(
  * A request without kit (absent or empty) returns the very same state, so it
  * builds exactly what it always built.
  */
-export function withRequestKit(state: AppState, request: WorkoutRequest): AppState {
-  if (!request.kit?.length) return state
-  const equipment = [...new Set<EquipmentId>(['floor', ...request.kit])]
-  return { ...state, profile: { ...state.profile, equipment } }
+export function withRequestKit(state: AppState, request: WorkoutRequest, now = Date.now()): AppState {
+  if (!request.kit?.length && !request.placeId && !request.surface) return state
+  const equipment = skillWorkoutKit(state, request)
+  const preferredSurface = skillWorkoutSurface(state, request, now)
+  return { ...state, profile: { ...state.profile, equipment, preferredSurface } }
 }
 
 /** What a request tells the plan beyond the log: a pick made inside the rest rule. */
@@ -2525,7 +2526,7 @@ export function finalizeFromPlan(
   const original = wholeState(stateIn)
   const maximal = request.source === 'test' || request.source === 'micro'
   if (maximal) request = maximalRequestAt(original, request, now)
-  const whole = withRequestKit(original, request)
+  const whole = withRequestKit(original, request, now)
   const lineup = lineupFor(whole, request, now, freshCheckIn)
   const lead = lineup[0].skill
   if (maximal) {
@@ -2537,7 +2538,9 @@ export function finalizeFromPlan(
   // A plan built without the request's rest-rule note is rebuilt with it: the
   // screens preview many requests from one plan, and a picked day inside the
   // rest rule must not borrow an ordinary day's.
-  const plan = planIn.skill === lead && sameInsideRest(planIn, context) ? planIn : buildPlan(state, now, freshCheckIn, context)
+  const surface = defaultSurface(whole.profile.equipment, whole.profile.preferredSurface)
+  const plan = planIn.skill === lead && planIn.trainingSurface === surface && sameInsideRest(planIn, context)
+    ? planIn : buildPlan(state, now, freshCheckIn, context)
   /** Today's coach-built session: one skill, or the line-up mixed. */
   const coachSession = (): Workout => {
     if (lineup.length === 1) return todaysSession(state, plan, request.minutes, { now, deferPressing: request.deferPressing, deferPulling: request.deferPulling, ...(request.focus ? { focus: request.focus } : {}) })
@@ -2645,7 +2648,7 @@ export function finalizeFromPlan(
   // A template is not any one skill's session; everything else is the lead's.
   let recorded = workout.kind === 'template' ? workout : recordFor(workout, lead)
   if (recorded.blocks.some((block) => EXERCISE_BY_ID[block.exerciseId]?.perSide)) {
-    const sides = unilateralPractice(whole.sessions, now)
+    const sides = unilateralPractice(whole.sessions, now, surface)
     if (sides.size) recorded = { ...recorded, blocks: recorded.blocks.map((block) => {
       const practice = sides.get(block.exerciseId)
       return practice && !block.firstSide ? { ...block, firstSide: practice.firstSide } : block

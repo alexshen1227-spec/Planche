@@ -8,6 +8,7 @@ import type {
   StepId,
   StrategyId,
   SymptomEvent,
+  TrainingSurface,
 } from '../types'
 import { STEP_BY_ID, stepAfter } from '../data/progressions'
 import { SKILLS } from '../data/skills'
@@ -638,6 +639,7 @@ export interface CoachPlan {
   /** The skill this plan is for: the skill of the state it was built from. */
   skill: SkillId
   dayType: DayType
+  trainingSurface: TrainingSurface
   dayReason: string
   strategy: StrategyId
   strategyReason: string
@@ -2221,6 +2223,7 @@ export function buildPlan(state: AppState, now = Date.now(), freshCheckIn?: Chec
   return {
     skill: step.skill,
     dayType,
+    trainingSurface: defaultSurface(state.profile.equipment, state.profile.preferredSurface),
     dayReason,
     strategy,
     strategyReason,

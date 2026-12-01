@@ -2,6 +2,7 @@ import type { BodyRegion, EquipmentId, SkillId, StepId, Weekday } from '../types
 import { kitNeedsPhrase } from '../data/equipment'
 import { missingKit, SKILLS } from '../data/skills'
 import { roomIn } from '../lib/lineup'
+import { PORTABLE_KIT } from '../lib/plan/trainingPlace'
 import { describeDay, WEEKDAY_NAMES, type DayReading, type PlanCoverage } from '../lib/weekPlan'
 
 /**
@@ -147,9 +148,6 @@ export function todayLine({ today, next, hasPlan, active, minutes, sessionSkills
   return lines.join(' ')
 }
 
-/** Kit an athlete brings from place to place; a doorway bar or a wall at home is not at the gym (the planner's `PORTABLE_KIT`). */
-const CARRIED_KIT: EquipmentId[] = ['floor', 'parallettes', 'band', 'rings']
-
 export interface KitPlace {
   name: string
   equipment: readonly string[]
@@ -157,7 +155,7 @@ export interface KitPlace {
 
 /** The places where a skill the athlete's own list cannot train has what it needs: their portable kit and the place's own list together. */
 export function placesWithKit(skill: SkillId, own: EquipmentId[], places: readonly KitPlace[], step?: StepId): string[] {
-  const carried = own.filter((id) => CARRIED_KIT.includes(id))
+  const carried = own.filter((id) => PORTABLE_KIT.includes(id))
   return places
     .filter((place) => missingKit(skill, [...new Set([...carried, ...(place.equipment as EquipmentId[])])], step).length === 0)
     .map((place) => place.name)

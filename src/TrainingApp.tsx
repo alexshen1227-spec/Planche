@@ -76,7 +76,7 @@ function checkInContextFor(plan: CoachPlan): CheckInContext {
 }
 
 export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNode; onWorkoutChange: (open: boolean) => void }) {
-  const { state, dispatch } = useStore()
+  const { state, dispatch, isHistoryCurrent } = useStore()
   const [tab, setTabNow] = useState<Tab>('home')
   const [gymEntry, setGymEntry] = useState<GymEntry | null>(null)
   // A transition keeps the current screen on show while a lazy one loads,
@@ -137,15 +137,16 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
 
   // Keep each step's milestone clips pinned (lib/highlights), then sweep
   // expired footage once per launch so storage does not creep up over months.
-  // Only once saved history is loaded: a sync against a still-empty state would
-  // unpin every milestone, and the sweep straight after would delete them.
+  // A stale tab can protect the footage it knows about. Retry expiry once its
+  // copy of the training log catches up with other tabs and the boot mirror.
   const swept = useRef(false)
   useEffect(() => {
     let current = true
     const refreshPins = async () => {
       try {
-        await syncMilestonePins({ sessions: state.sessions }, !swept.current)
-        if (current) swept.current = true
+        const completedSweep = await syncMilestonePins({ sessions: state.sessions }, !swept.current,
+          () => current && isHistoryCurrent(state.sessions))
+        if (current && completedSweep) swept.current = true
       } catch { /* Keep the clips and retry on focus, a library change or the next saved practice. */ }
     }
     void refreshPins()
@@ -159,7 +160,7 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
       window.removeEventListener(CLIP_LIBRARY_CHANGED, libraryChanged)
       window.removeEventListener('focus', refreshPins)
     }
-  }, [state.sessions])
+  }, [state.sessions, isHistoryCurrent])
   // Asked once on open when it comes due, never mid-workout.
   const [showMeasure, setShowMeasure] = useState(false)
   useEffect(() => {

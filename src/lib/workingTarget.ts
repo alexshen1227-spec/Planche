@@ -90,7 +90,7 @@ export function adaptiveTarget(state: AppState, stepId: StepId, now = Date.now()
     // but it is still useful as a safety ceiling. A beginner with a real 3s
     // tuck should not receive generic 5s working sets merely because the clip
     // failed.
-    const timerBest = capacityTimerBest(state, stepId, now) ?? 0
+    const timerBest = capacityTimerBest(state, stepId, now, surface) ?? 0
     if (timerBest > 0) return clamp(Math.round(timerBest * 0.6), 1, step.startSec)
     const freshAnswer = !perSide || (state.assessment && state.assessment.at <= now && now - state.assessment.at <= MEASUREMENT_FRESH_DAYS * 86_400_000)
     const answered = freshAnswer ? reportedHold(state.assessment?.answers, step.keyExerciseId) : undefined
@@ -104,7 +104,7 @@ export function adaptiveTarget(state: AppState, stepId: StepId, now = Date.now()
     return step.startSec
   }
 
-  const verifiedBest = qualifyingProgress(state, stepId).value
+  const verifiedBest = qualifyingProgress(state, stepId, [], series.surface).value
   const typical = median(recentBests)
   // Blend: mostly what you can repeat, with a nod to your peak. A verified best
   // on another surface is not this task's peak.

@@ -13,7 +13,8 @@ import { capacityOn } from './bridge'
 import { adaptiveTarget } from './workingTarget'
 import { lastAssistedPractice, reconcileAssistedRecords, sideRecord } from './records'
 import { applySession } from './engine'
-import { STORAGE_KEY } from './storageKeys'
+import { OUTSIDE_DRAFT_KEY, STORAGE_KEY } from './storageKeys'
+import { readOutsideDraft } from './outsidePracticeDraft'
 
 const now = new Date(2026, 10, 23, 12).getTime()
 const yesterday = new Date(2026, 10, 22, 18, 30).getTime()
@@ -101,6 +102,62 @@ it('lets the athlete correct an earlier row and remove a row before saving one u
   click('Save set')
   expect(stored().sessions[0].sets).toMatchObject([{ value: 2.4 }])
   expect(stored().sessions).toHaveLength(1)
+})
+
+it('recovers an unfinished outside log on the next visit and credits the original day after midnight', () => {
+  const late = new Date(2026, 10, 23, 23, 52).getTime()
+  vi.setSystemTime(late)
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(athlete()))
+  const mount = () => render(<StoreProvider><Train startWorkout={() => {}} /></StoreProvider>)
+  mount()
+  let editor = open()
+  fireEvent.change(editor.getByLabelText('Hold (seconds)'), { target: { value: '3.2' } })
+  fireEvent.click(editor.getByRole('button', { name: 'Add another set' }))
+  fireEvent.change(editor.getByLabelText('Exercise'), { target: { value: 'one-leg-planche' } })
+  fireEvent.click(editor.getByRole('button', { name: 'Left' }))
+  fireEvent.change(editor.getByLabelText('Assistance'), { target: { value: 'band' } })
+  fireEvent.change(editor.getByLabelText('Support setup (optional)'), { target: { value: 'Blue over the bar' } })
+  const draft = readOutsideDraft(stored())!
+  expect(draft).toMatchObject({ openedAt: late, selected: 1, rows: [{ value: '3.2' }, { value: '', side: 'left', assistNote: 'Blue over the bar' }] })
+  expect(stored().sessions).toHaveLength(0)
+  cleanup()
+
+  vi.setSystemTime(late + 20 * 60_000)
+  mount()
+  fireEvent.click(screen.getByRole('button', { name: 'Resume outside practice' }))
+  editor = within(screen.getByRole('dialog', { name: 'Log outside practice' }))
+  expect((editor.getByLabelText('Support setup (optional)') as HTMLInputElement).value).toBe('Blue over the bar')
+  fireEvent.change(editor.getByLabelText('Hold (seconds)'), { target: { value: '4.7' } })
+  fireEvent.click(editor.getByRole('button', { name: 'Save 2 sets' }))
+  const [session] = stored().sessions
+  expect(session).toMatchObject({ id: draft.id, startedAt: late, endedAt: late + 1, savedAt: Date.now(),
+    sets: [{ value: 3.2 }, { value: 4.7, side: 'left', assist: 'band' }] })
+  expect(stored().sessions).toHaveLength(1)
+  expect(localStorage.getItem(OUTSIDE_DRAFT_KEY)).toBeNull()
+  expect(screen.getByRole('button', { name: 'Log outside practice' })).toBeTruthy()
+
+  // A crash after the history write and before draft removal must never re-open or duplicate the visit.
+  localStorage.setItem(OUTSIDE_DRAFT_KEY, JSON.stringify(draft))
+  expect(readOutsideDraft(stored())).toBeNull()
+})
+
+it('keeps a draft when dismissing the editor, discards only on confirmation, and isolates replaced profiles', () => {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(athlete()))
+  render(<StoreProvider><Train startWorkout={() => {}} /></StoreProvider>)
+  let editor = open()
+  fireEvent.change(editor.getByLabelText('Hold (seconds)'), { target: { value: '2' } })
+  fireEvent.click(editor.getByRole('button', { name: 'Close' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Resume outside practice' }))
+  editor = within(screen.getByRole('dialog', { name: 'Log outside practice' }))
+  fireEvent.click(editor.getByRole('button', { name: 'Discard unfinished log' }))
+  fireEvent.click(editor.getByRole('button', { name: 'Keep editing' }))
+  expect(readOutsideDraft(stored())?.rows[0].value).toBe('2')
+  expect(readOutsideDraft({ ...stored(), epoch: 'replacement-profile' })).toBeNull()
+  fireEvent.click(editor.getByRole('button', { name: 'Discard unfinished log' }))
+  fireEvent.click(editor.getByRole('button', { name: 'Discard draft' }))
+  expect(readOutsideDraft(stored())).toBeNull()
+  expect(stored().sessions).toHaveLength(0)
+  expect(screen.getByRole('button', { name: 'Log outside practice' })).toBeTruthy()
 })
 
 it('keeps long assisted holds out of free records, capacity and next-shape practice on save and reload', () => {

@@ -78,7 +78,10 @@ describe('milestone clips', () => {
       expect(chosen.find((c) => c.key === 'first')?.reason).toBe('first hold')
       expect(chosen.find((c) => c.key === 'later')?.reason).toBe('best verified hold')
       const manuallyUnpinned = stored.map((c) => c.key === 'first' ? { ...c, pinned: false, pinSource: 'manual' as const } : c)
-      expect(progressClips({ sessions }, manuallyUnpinned).find((c) => c.key === 'first')?.reason).toBeUndefined()
+      const afterChoice = progressClips({ sessions }, manuallyUnpinned)
+      expect(afterChoice.find((c) => c.key === 'first')).toMatchObject({ reason: 'first hold', pinned: false, pinSource: 'manual' })
+      expect(afterChoice.find((c) => c.key === 'first')?.autoPin).toBeUndefined()
+      expect(afterChoice.find((c) => c.key === 'later')).toMatchObject({ reason: 'best verified hold', autoPin: true })
     }
   })
 })
@@ -132,7 +135,7 @@ describe('the local progress library', () => {
     expect(progressClips({ sessions }, library).map((c) => [c.key, c.reason])).toEqual([
       ['best', 'best verified hold'], ['first-free', 'first free hold'], ['camera', undefined], ['timer', undefined], ['with-band', 'first hold'],
     ])
-    const needed = progressClips({ sessions }, library, ['first-free']).filter((c) => c.reason).map((c) => c.key)
+    const needed = progressClips({ sessions }, library, ['first-free']).filter((c) => c.autoPin).map((c) => c.key)
     expect(needed).not.toContain('first-free')
     expect(needed).toContain('best')
     const repeated = milestoneClips({ sessions: sessions.slice(0, -1) })
@@ -148,8 +151,9 @@ describe('the local progress library', () => {
       const sets = ['gone', 'unpin', 'exists'].map((key, i) => ({ ...tuck(3, 20 - i, undefined, false), exerciseId: step.keyExerciseId,
         form: { rating: 'slipped' as const, clipKey: key } }))
       const library = progressClips({ sessions: [session(sets)] }, sets.slice(1).map(meta), ['unpin'])
-      expect(library.find((c) => c.reason === 'first hold')).toMatchObject({ key: 'exists', skill })
-      expect(library.find((c) => c.key === 'unpin')?.reason).toBeUndefined()
+      expect(library.find((c) => c.reason === 'first hold')).toMatchObject({ key: 'unpin', skill })
+      expect(library.find((c) => c.key === 'unpin')?.autoPin).toBeUndefined()
+      expect(library.find((c) => c.key === 'exists')).toMatchObject({ reason: 'latest', autoPin: true })
     }
   })
   it('keeps a prescribed band straddle as the starting clip and credits only the free exercise on the straddle path', () => {
@@ -170,6 +174,18 @@ describe('the local progress library', () => {
     // Later band work cannot turn an already established free hold into a new first.
     expect(milestoneClips({ sessions: [session([first]), session([{ ...band, at: first.at + DAY }]), session([best])] })
       .map((m) => m.kind)).toEqual(['first', 'best'])
+  })
+  it('keeps the dated left and right practice labels stable when an athlete pins or unpins the earlier clip', () => {
+    const left: SetLog = { ...tuck(3, 1, 'left', false), exerciseId: 'one-leg-planche', side: 'left' }
+    const right: SetLog = { ...left, at: left.at + 120_000, side: 'right', clipKey: 'right' }
+    const state = { sessions: [session([left, right])] }
+    for (const pinned of [true, false]) {
+      const library = progressClips(state, [{ ...meta(left), pinSource: 'manual', pinned }, meta(right)])
+      expect(library.map((c) => [c.key, c.reason, Boolean(c.autoPin)])).toEqual([
+        ['right', 'latest', true], ['left', 'first hold', false],
+      ])
+    }
+    expect(progressClips(state, [meta(right)])[0]).toMatchObject({ key: 'right', reason: 'first hold', autoPin: true })
   })
   it('shows one recording on its actual movement when an imported set reuses its clip key', () => {
     const filmed = tuck(5, 4, 'same-file', false)

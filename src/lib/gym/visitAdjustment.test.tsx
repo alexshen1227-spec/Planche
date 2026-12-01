@@ -5,7 +5,9 @@ import { GymPlayer } from '../../components/gym/GymPlayer'
 import { PartialWorkout } from '../../components/gym/PartialWorkout'
 import { GYM_EXERCISE_BY_ID } from '../../data/gym/exercises'
 import { initialState, StoreProvider } from '../store'
-import { loadDraft, resumePartial, sessionFromDraft, type DraftItem, type GymDraft } from './draft'
+import { bodyweightCapacity } from './bodyweight'
+import { buildGymSession } from './builder'
+import { draftItemFromPlan, loadDraft, resumePartial, sessionFromDraft, type DraftItem, type GymDraft } from './draft'
 import { replacementItem } from './draftItem'
 import { defaultGym, sanitizeGym } from './state'
 import { adjustVisit, remainingSeconds, type VisitOptions } from './visitAdjustment'
@@ -24,6 +26,47 @@ const scheduled = (d: GymDraft) => d.items.filter((i) => !i.held && i.sets.some(
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals() })
 
 describe('adjusting the rest of an open visit', () => {
+  it('keeps a full-range vertical pull, a row and any direct curl after a busy pulldown on Pull, Upper and Full', () => {
+    const school: GymLocation = { ...location, equipment: ['floor', 'lat-pulldown', 'rings', 'dumbbells'] }
+    const capacity = bodyweightCapacity(initialState(), at)
+    for (const focus of ['pull', 'upper', 'full'] as const) {
+      const visit = { ...options, location: school, ratings: {}, capacity, focus }
+      const plan = buildGymSession({ ...visit, minutes: 45, now: at })
+      const draft = workout(plan.items.map((lift) => draftItemFromPlan(lift, school, [])))
+      const first = draft.items.find((it) => it.exerciseId === 'lat-pulldown')!
+      first.sets[0] = { done: true, reps: 8, load: 18, rpe: 7, at }
+      const result = adjustVisit(draft, visit, ['lat-pulldown'], 15, at)
+      expect(result.seconds).toBeLessThanOrEqual(900)
+      const pending = scheduled(result.draft)
+      expect(pending).toContain('foot-assisted-ring-pull-up')
+      expect(pending.some((id) => GYM_EXERCISE_BY_ID[id].pattern === 'horizontal-pull')).toBe(true)
+      if (focus === 'pull') expect(pending.some((id) => GYM_EXERCISE_BY_ID[id].pattern === 'biceps')).toBe(true)
+      const saved = sessionFromDraft(result.draft, at + 1000)
+      expect(saved.exercises).toMatchObject([{ exerciseId: 'lat-pulldown', sets: [{ reps: 8, kg: 18, rpe: 7, at }] }])
+      const reopened = resumePartial(saved, [], school, at + 120_000)!
+      expect(scheduled(reopened)).toContain('foot-assisted-ring-pull-up')
+      expect(scheduled(adjustVisit(reopened, { ...visit, sessions: [saved] }, [], undefined, at + 120_000).draft)).toContain('lat-pulldown')
+    }
+  })
+
+  it('holds an unavailable direction and keeps long-head work even when the athlete loves another triceps exercise', () => {
+    const kit: GymLocation = { ...location, equipment: ['floor', 'cable', 'dumbbells', 'bench'] }
+    const pull = adjustVisit(workout([item('single-arm-pulldown', 2), item('seated-high-cable-row', 2), item('db-curl', 2)]),
+      { ...options, location: kit }, ['cable'], undefined, at)
+    expect(pull.changes).toContainEqual({ from: 'single-arm-pulldown', held: true, sets: 2 })
+    expect(scheduled(pull.draft)).toEqual(['db-row', 'db-curl'])
+    const push = adjustVisit(workout([item('hands-elevated-pike-press', 2), item('overhead-cable-extension', 2)]),
+      { ...options, focus: 'push', capacity: bodyweightCapacity(initialState(), at), location: kit, ratings: { 'db-kickback': 'love' } },
+      ['cable', 'bench'], undefined, at)
+    expect(scheduled(push.draft)).toContain('db-overhead-extension')
+    expect(GYM_EXERCISE_BY_ID[scheduled(push.draft)[0]].pattern).toBe('vertical-press')
+    const noOverheadKit: GymLocation = { ...kit, equipment: ['floor', 'cable', 'bench'] }
+    const limited = adjustVisit(workout([item('hands-elevated-pike-press', 2), item('cable-chest-press', 2)]),
+      { ...options, focus: 'push', location: noOverheadKit, capacity: bodyweightCapacity(initialState(), at) }, ['bench'], undefined, at)
+    expect(scheduled(limited.draft)).toEqual(['cable-chest-press'])
+    expect(limited.changes).toContainEqual({ from: 'hands-elevated-pike-press', held: true, sets: 2 })
+  })
+
   it('fits fifteen minutes from now, prioritises untouched patterns and anchors and preserves the original log', () => {
     const first = item('pull-up', 5, 3)
     first.sets[1].originalTarget = { rpe: 8, count: 8 }
@@ -218,6 +261,32 @@ describe('adjusting the rest of an open visit', () => {
     expect(restored[0].exercises).toEqual(previous.exercises)
     expect(restored[0].remaining.unavailableEquipment).toBeUndefined()
     expect(scheduled(resumePartial(restored[0], [], location)!)).toContain('seated-high-cable-row')
+  })
+
+  it('shows the assisted ring pull in both the manual swap recommendations and the busy-station preview', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    const school: GymLocation = { ...location, equipment: ['floor', 'lat-pulldown', 'rings', 'dumbbells'] }
+    const gym = defaultGym(['floor'])
+    gym.locations = [school]
+    localStorage.setItem('planchelab.v1', JSON.stringify({ ...initialState(), onboarded: true, gym }))
+    const draft = workout([item('lat-pulldown', 2, 1), item('db-bent-over-row', 2), item('db-curl', 2)])
+    render(<StoreProvider><GymPlayer draft={draft} location={school} onClose={() => undefined} /></StoreProvider>)
+    const player = within(screen.getByRole('dialog', { name: 'Gym session' }))
+    fireEvent.click(player.getByRole('button', { name: 'Swap Lat pulldown' }))
+    const swaps = within(screen.getByRole('dialog', { name: 'Swap Lat pulldown' }))
+    const recommended = within(swaps.getAllByRole('list')[0])
+    expect(recommended.getByRole('button', { name: /^Foot-assisted ring pull-up/ })).toBeTruthy()
+    expect(recommended.queryByRole('button', { name: /^Scapular pull-up/ })).toBeNull()
+    fireEvent.change(swaps.getByRole('searchbox'), { target: { value: 'scapular pull-up' } })
+    expect(swaps.getByRole('button', { name: /^Scapular pull-up/ })).toBeTruthy()
+    fireEvent.click(swaps.getByRole('button', { name: 'Close' }))
+    fireEvent.click(player.getByRole('button', { name: 'Adjust remaining workout' }))
+    const adjust = within(screen.getByRole('dialog', { name: 'Adjust remaining workout' }))
+    fireEvent.click(adjust.getByRole('button', { name: 'Lat pulldown' }))
+    expect(adjust.getByText('Swap Lat pulldown for Foot-assisted ring pull-up.')).toBeTruthy()
+    fireEvent.click(adjust.getByRole('button', { name: 'Apply to this workout' }))
+    expect(scheduled(loadDraft()!)).toEqual(['foot-assisted-ring-pull-up', 'db-bent-over-row', 'db-curl'])
+    expect(loadDraft()!.items[0].sets).toEqual(draft.items[0].sets.slice(0, 1))
   })
 
   it('previews and cancels, applies the change, and keeps a busy station out of Add even with unlisted equipment enabled', () => {

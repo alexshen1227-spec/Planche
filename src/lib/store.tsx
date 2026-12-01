@@ -55,7 +55,7 @@ import { WALK_BACK_MAX_SEC, WALK_BACK_MIN_SEC } from './sessionTiming'
 import { goalHistoryOf, goalHistoryWith, mergeGoalHistory, sanitizeGoalHistory } from './stats'
 import { activeSkills, addTrack, trackOf, trackedSkills, withTrack } from './skills'
 
-import { SETUP_DRAFT_KEY, STORAGE_KEY } from './storageKeys'
+import { OUTSIDE_DRAFT_KEY, OUTSIDE_WRITER_KEY, SETUP_DRAFT_KEY, STORAGE_KEY } from './storageKeys'
 import { reconcileAssistedRecords } from './records'
 const THEME_KEY = 'planchelab.theme'
 /** Kept so a bad migration is recoverable rather than terminal. */
@@ -73,7 +73,7 @@ export { SETUP_DRAFT_KEY } from './storageKeys'
  * the gym session in progress, and the note of what follows today's opener.
  * Each belongs to one dataset, so a reset or an import takes them with it.
  */
-const UNFINISHED_WORK_KEYS = ['planchelab.skillWriter', 'planchelab.gymWriter', DRAFT_KEY, SETUP_DRAFT_KEY, 'planchelab.gymDraft', 'planchelab.nextBlock', 'planchelab.dayMarks', 'planchelab.todayChoice']
+const UNFINISHED_WORK_KEYS = ['planchelab.skillWriter', 'planchelab.gymWriter', OUTSIDE_WRITER_KEY, DRAFT_KEY, SETUP_DRAFT_KEY, OUTSIDE_DRAFT_KEY, 'planchelab.gymDraft', 'planchelab.nextBlock', 'planchelab.dayMarks', 'planchelab.todayChoice']
 /** How long a burst of changes waits before the mirror is written. */
 const MIRROR_DEBOUNCE_MS = 1500
 /** A birth year past this is not a year; before it, the stored year is kept whatever the clock says. */
@@ -2120,6 +2120,8 @@ interface StoreValue {
   dispatch: (action: Action) => void
   /** The latest state, readable from async code after its awaits. */
   getState: () => AppState
+  /** Check at the point of use before removing recordings based on this history. */
+  isHistoryCurrent: (sessions: AppState['sessions']) => boolean
   persist: PersistStatus
   boot: BootInfo
   /** Resolve an unreadable boot: start fresh (the original stays quarantined). */
@@ -2159,6 +2161,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, load.state)
   const stateRef = useRef(state)
   stateRef.current = state
+  const savedPrimary = useRef<{ sessions: AppState['sessions']; json: string } | null>(null)
   const mirrorTimer = useRef<number | undefined>(undefined)
   const pendingMirror = useRef<string | null>(null)
   // The mirror can hold work the primary copy never got (a full disk fails
@@ -2166,6 +2169,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // looked. The first write after a stale boot once replaced three sessions
   // with one.
   const mirrorOpen = useRef(false)
+  const [mirrorChecked, setMirrorChecked] = useState(false)
   // A failed save is said once a session, not on every write.
   const storageWarned = useRef(false)
   const completedSetupEpoch = useRef<string | null>(null)
@@ -2223,10 +2227,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       try {
         json = JSON.stringify(current)
       } catch {
+        savedPrimary.current = null
         return
       }
       try {
         localStorage.setItem(STORAGE_KEY, json)
+        savedPrimary.current = { sessions: current.sessions, json }
         if (current.onboarded && current.epoch && completedSetupEpoch.current !== current.epoch) {
           // Only retire the unfinished setup once the completed profile is on disk.
           try {
@@ -2236,6 +2242,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         setPersist((p) => (p.primary === 'ok' && !p.error ? p : { ...p, primary: 'ok', error: undefined }))
       } catch (err) {
+        savedPrimary.current = null
         // Storage full, evicted, or private mode. Keep going: the mirror is the
         // recovery copy for exactly this failure — but say so, because silence
         // here is how an athlete closes the app believing a session was saved.
@@ -2335,6 +2342,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (keepClosed || newerRef.current) return
       if (dropPending) pendingMirror.current = null
       mirrorOpen.current = true
+      setMirrorChecked(true)
       if (pendingMirror.current !== null) {
         window.clearTimeout(mirrorTimer.current)
         mirrorTimer.current = window.setTimeout(flushMirror, MIRROR_DEBOUNCE_MS)
@@ -2473,6 +2481,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [state.settings.sound, state.settings.voice, state.settings.volume, state.settings.soundThroughSilent])
 
   const getState = useCallback(() => stateRef.current, [])
+  const isHistoryCurrent = useCallback((sessions: AppState['sessions']) => {
+    const saved = savedPrimary.current
+    if (!mirrorChecked || holdRef.current || newerRef.current || persist.primary !== 'ok' ||
+        stateRef.current.sessions !== sessions || saved?.sessions !== sessions) return false
+    // Another tab can commit a restore before its storage event reaches React.
+    try { return localStorage.getItem(STORAGE_KEY) === saved.json } catch { return false }
+  }, [mirrorChecked, persist.primary])
   const startFresh = useCallback(() => setBoot({ phase: 'ready' }), [])
   const retrySave = useCallback(() => {
     writeNow(stateRef.current)
@@ -2480,8 +2495,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [writeNow, flushMirror])
 
   const value = useMemo(
-    () => ({ state, dispatch, getState, persist: newerHeld ? { ...persist, newer: true as const } : persist, boot, startFresh, retrySave }),
-    [state, getState, persist, newerHeld, boot, startFresh, retrySave],
+    () => ({ state, dispatch, getState, isHistoryCurrent, persist: newerHeld ? { ...persist, newer: true as const } : persist, boot, startFresh, retrySave }),
+    [state, getState, isHistoryCurrent, persist, newerHeld, boot, startFresh, retrySave],
   )
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>
 }

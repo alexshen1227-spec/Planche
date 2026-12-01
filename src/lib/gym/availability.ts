@@ -1,8 +1,9 @@
 import { GYM_EXERCISE_BY_ID, GYM_EXERCISES, type GymExercise, type LocationEquipment } from '../../data/gym/exercises'
 import { plyoGate } from './progression'
 import { readyForBodyweight, type BodyweightCapacity } from './bodyweight'
+import { isLongHeadExtension } from './focus'
 import type { GymLocation, GymSession, Rating } from './types'
-import { MUSCLE_BY_ID, PATTERN_LABEL, locationEquipmentLabel, type Muscle } from '../../data/gym/catalog'
+import { MUSCLE_BY_ID, PATTERN_LABEL, locationEquipmentLabel, type Muscle, type Pattern } from '../../data/gym/catalog'
 import { exerciseWords, matchesExercise } from '../exerciseSearch'
 
 /** The floor is everywhere. */
@@ -93,11 +94,17 @@ export function preferenceRank(
   return rating + hard
 }
 
-/**
- * Swaps for "this machine is taken": the same movement pattern first, then
- * anything whose main muscles include this one's main target, all doable here, best-liked first. An
- * avoided movement is never offered as a swap.
- */
+const distinctUpperMovements = new Set<Pattern>(['horizontal-pull', 'vertical-pull', 'straight-arm-pull', 'vertical-press', 'biceps', 'triceps'])
+const chestPress = (pattern: Pattern) => pattern === 'horizontal-press' || pattern === 'incline-press'
+
+function preservesMovement(original: GymExercise, candidate: GymExercise): boolean {
+  if (isLongHeadExtension(original)) return isLongHeadExtension(candidate)
+  if (distinctUpperMovements.has(original.pattern)) return candidate.pattern === original.pattern && candidate.compound === original.compound
+  if (chestPress(original.pattern)) return chestPress(candidate.pattern) && candidate.compound === original.compound
+  return true
+}
+
+/** Equivalent swaps for a busy station. A row, a full vertical pull and a scapular drill each do different work. */
 export function alternativesFor(
   exerciseId: string,
   location: GymLocation | undefined,
@@ -112,6 +119,7 @@ export function alternativesFor(
   const candidates = availableAt(location).filter(
     (c) =>
       !skip.has(c.id) &&
+      preservesMovement(ex, c) &&
       readyForBodyweight(c.id, athlete?.capacity) &&
       ratings[c.id] !== 'avoid' &&
       // An explosive movement is swapped for explosive ones only: a box jump is not a back squat.
