@@ -104,6 +104,7 @@ describe('the push-up version of every step', () => {
 
   it('steps a planche push-up down to the pseudo planche push-up on a joint-complaint day', () => {
     const strong = athlete('tuck', {
+      profile: { preferredSurface: 'parallettes' } as AppState['profile'],
       settings: { sessionMinutes: 90 } as AppState['settings'],
       sessions: [
         session([{ exerciseId: 'tuck-planche', kind: 'hold', value: 12, target: 8, section: 'main', surface: 'parallettes' }], 3),
@@ -111,6 +112,8 @@ describe('the push-up version of every step', () => {
     })
     const normal = sessionAt(strong, { ...buildPlan(strong, NOW), strategy: 'balanced' })
     expect(normal.blocks.find((b) => b.role === 'press')!.exerciseId).toBe('tuck-planche-pushup')
+    const floor = { ...strong, profile: { ...strong.profile, preferredSurface: 'floor' as const } }
+    expect(sessionAt(floor, { ...buildPlan(floor, NOW), strategy: 'balanced' }).blocks.find((b) => b.role === 'press')!.exerciseId).toBe('pppu')
     const niggle = buildPlan(strong, NOW, { joints: 'niggle', energy: 'ok', at: NOW, regions: ['wrist'] })
     expect(niggle.loadPermission).toBe('reduced')
     const eased = sessionAt(strong, niggle)
@@ -282,8 +285,9 @@ describe('a fatigue day keeps the session’s shape at a light dose', () => {
       ),
       rpe,
     })
-    const tired = athlete('tuck', { settings: { sessionMinutes: 90 } as AppState['settings'], sessions: [tucks(1, 9)] })
-    const fresh = athlete('tuck', { settings: { sessionMinutes: 90 } as AppState['settings'], sessions: [tucks(3, 7)] })
+    const sameSupport = { preferredSurface: 'parallettes' } as AppState['profile']
+    const tired = athlete('tuck', { profile: sameSupport, settings: { sessionMinutes: 90 } as AppState['settings'], sessions: [tucks(1, 9)] })
+    const fresh = athlete('tuck', { profile: sameSupport, settings: { sessionMinutes: 90 } as AppState['settings'], sessions: [tucks(3, 7)] })
     const tiredPlan = buildPlan(tired, NOW)
     const freshPlan = buildPlan(fresh, NOW)
     expect(tiredPlan.dayType).toBe('technique')

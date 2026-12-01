@@ -106,7 +106,7 @@ describe('hand support at the selected venue', () => {
     const now = new Date(2026, 10, 27, 12).getTime() // Friday
     vi.setSystemTime(now)
     const state = makeAthlete({ skills: ['planche'], steps: { planche: 'advtuck' }, birthYear: 2010,
-      kit: inverse ? ['floor', 'parallettes'] : ['floor'], active: 'home', prefs: { placeByDay: { 5: 'gym' } } })
+      kit: inverse ? ['floor', 'parallettes'] : ['floor'], active: 'home', prefs: { placeByDay: [null, null, null, null, null, 'gym', null] } })
     state.profile.preferredSurface = inverse ? 'parallettes' : 'floor'
     const school = state.gym!.locations.find((p) => p.id === 'gym')!
     school.name = 'School weights'
