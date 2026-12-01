@@ -36,6 +36,15 @@ export function dayKey(ts: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+/** Read local calendar input without accepting an invalid date or a missing hour at a clock change. */
+export function parseLocalDateTime(value: string): number | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return undefined
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime()) || dayKey(date.getTime()) !== value.slice(0, 10) ||
+      date.getHours() !== Number(value.slice(11, 13)) || date.getMinutes() !== Number(value.slice(14))) return undefined
+  return date.getTime()
+}
+
 /** Monday 00:00 local time for the week containing ts. */
 export function weekStart(ts: number): number {
   const d = new Date(ts)

@@ -6,6 +6,8 @@ import type { AppState, Category, Session, SetLog, SkillId } from '../../types'
 import type { GoalWeights, GymSession, GymSet, OutsideActivity, SportLoadAreas, TrainingPrefs } from '../gym/types'
 import { sportBetween } from './sport'
 import { catchUpMuscles } from '../gym/catchUp'
+import { performedAt } from '../gym/performedVisits'
+import { addDays, calendarDaysBetween } from '../time'
 
 /**
  * One count for everything an athlete does: gym sets, skill sets and outside
@@ -163,6 +165,27 @@ function skillVolumeCredit(set: SetLog): number {
 // Older entries without a recorded side keep their original whole-round interpretation.
 const sideCredit = (set: SetLog) => EXERCISE_BY_ID[set.exerciseId]?.perSide && set.side ? 0.5 : 1
 
+/** Before adding a missed muscle, look for a week of ongoing training. A
+ * whole week without any work restarts this clock for every muscle together. */
+export function trainedThroughWeek(sessions: Session[], gymVisits: { at: number; workingSets: number }[], now: number): boolean {
+  const earliest = addDays(new Date(now).setHours(0, 0, 0, 0), -14)
+  const dates = new Set(gymVisits.filter((visit) => visit.workingSets > 0 && visit.at <= now).map((visit) => visit.at))
+  for (const s of sessions) {
+    if ((s.endedAt ?? s.startedAt) < earliest || s.startedAt > now) continue
+    for (const set of s.sets) {
+      const at = performedAt(s, set)
+      if (at >= earliest && at <= now && skillVolumeCredit(set) > 0 && skillSetLoading(set.exerciseId, set.section)) dates.add(at)
+    }
+  }
+  let next = now
+  for (const at of [...dates].sort((a, b) => b - a)) {
+    if (calendarDaysBetween(at, next) > 7) return false
+    if (calendarDaysBetween(at, now) >= 7) return true
+    next = at
+  }
+  return false
+}
+
 /** Speed and impact sessions have their own records and recovery cost. Only resistance work enters the lifting volume target. */
 export function resistanceSetLoading(exerciseId: string): Loading | null {
   const ex = GYM_EXERCISE_BY_ID[exerciseId]
@@ -316,22 +339,24 @@ export function fatigueAt(state: Pick<AppState, 'sessions' | 'gym'>, now: number
   const out: Fatigue = { muscles: {} }
   const horizon = now - 5 * 86_400_000
   for (const s of state.sessions) {
-    if (s.startedAt < horizon || s.startedAt > now) continue
-    const age = decay((now - s.startedAt) / 3_600_000)
+    if ((s.endedAt ?? s.startedAt) < horizon || s.startedAt > now) continue
     for (const set of s.sets) {
+      const at = performedAt(s, set)
+      if (at < horizon || at > now) continue
       const l = skillSetLoading(set.exerciseId, set.section)
-      if (l) add(out.muscles, l.muscles, age * effort(set.rpe ?? s.rpe) * sideCredit(set))
+      if (l) add(out.muscles, l.muscles, decay((now - at) / 3_600_000) * effort(set.rpe ?? s.rpe) * sideCredit(set))
     }
   }
   for (const s of state.gym?.sessions ?? []) {
-    if (s.startedAt < horizon || s.startedAt > now) continue
-    const age = decay((now - s.startedAt) / 3_600_000)
+    if (s.endedAt < horizon || s.startedAt > now) continue
     for (const log of s.exercises) {
       const l = gymSetLoading(log.exerciseId)
       if (!l) continue
       for (const set of log.sets) {
         if (set.warmup || !(set.reps > 0)) continue
-        add(out.muscles, l.muscles, age * effort(set.rpe))
+        const at = performedAt(s, set)
+        if (at < horizon || at > now) continue
+        add(out.muscles, l.muscles, decay((now - at) / 3_600_000) * effort(set.rpe))
       }
     }
   }
@@ -348,19 +373,13 @@ export function activityLoad(a: Pick<OutsideActivity, 'minutes' | 'rpe' | 'kind'
   return (a.minutes / 10) * (a.rpe / 7) * sprintFactor
 }
 
-/** When each straight-arm family was last trained hard: three or more main sets of it in a skill session. */
+/** When each straight-arm family last accumulated three substantive hold sets. */
 export function lastHardStraightArm(sessions: Session[], now: number): { push?: number; pull?: number } {
   const out: { push?: number; pull?: number } = {}
-  for (const s of sessions) {
-    if (s.startedAt > now) continue
-    const count = { push: 0, pull: 0 }
-    for (const set of s.sets) {
-      if (set.section !== 'main' && set.section !== 'strength') continue
-      const family = skillSetLoading(set.exerciseId, set.section)?.straightArm
-      if (family) count[family]++
-    }
-    for (const family of ['push', 'pull'] as const) {
-      if (count[family] >= 3 && (out[family] ?? 0) < s.startedAt) out[family] = s.startedAt
+  const visits = skillFamilyVisits(sessions, now)
+  for (const family of FAMILIES) {
+    for (const visit of visits[family].values()) {
+      if (visit.holds >= 3 && visit.at > (out[family] ?? 0)) out[family] = visit.at
     }
   }
   return out
@@ -370,6 +389,84 @@ export function lastHardStraightArm(sessions: Session[], now: number): { push?: 
 const FAMILY_PATTERNS: Record<'push' | 'pull', ReadonlySet<Pattern>> = {
   push: new Set<Pattern>(['horizontal-press', 'incline-press', 'vertical-press', 'dip']),
   pull: new Set<Pattern>(['vertical-pull', 'horizontal-pull', 'straight-arm-pull']),
+}
+
+const FAMILIES = ['push', 'pull'] as const
+type Family = typeof FAMILIES[number]
+interface FamilyDose { at: number; sets: number; holds: number }
+const familyDays = () => ({ push: new Map<number, FamilyDose>(), pull: new Map<number, FamilyDose>() })
+
+/**
+ * Each day's recovery clock starts with that family's visit. On the opening date
+ * that is the workout start; after a midnight or a resumed draft it is the first
+ * relevant set. A later separate visit adds its sets and moves the clock forward.
+ */
+function collectFamilyVisit(
+  days: ReturnType<typeof familyDays>, opened: number,
+  collect: (record: (family: Family, at: number, hold?: boolean) => void) => void,
+) {
+  const midnight = new Date(opened)
+  const openingDay = midnight.setHours(0, 0, 0, 0)
+  const nextDay = midnight.setDate(midnight.getDate() + 1)
+  const visit = familyDays()
+  collect((family, at, hold = false) => {
+    const date = at < nextDay ? openingDay : new Date(at).setHours(0, 0, 0, 0)
+    const start = date === openingDay ? opened : at
+    const prior = visit[family].get(date)
+    if (prior) {
+      prior.at = Math.min(prior.at, start)
+      prior.sets++
+      if (hold) prior.holds++
+    } else visit[family].set(date, { at: start, sets: 1, holds: Number(hold) })
+  })
+  for (const family of FAMILIES) for (const [date, dose] of visit[family]) {
+    const prior = days[family].get(date)
+    if (prior) {
+      prior.at = Math.max(prior.at, dose.at)
+      prior.sets += dose.sets
+      prior.holds += dose.holds
+    } else days[family].set(date, dose)
+  }
+}
+
+function skillFamilyVisits(sessions: Session[], now: number) {
+  const days = familyDays()
+  for (const s of sessions) {
+    if (s.startedAt > now) continue
+    collectFamilyVisit(days, s.startedAt, (record) => {
+      for (const set of s.sets) {
+        const family = restFamilyOf(set)
+        if (!family) continue
+        const at = performedAt(s, set)
+        if (at > now) continue
+        // Outside practice can be saved one set at a time. An explicitly easy
+        // rehearsal still enters fatigue and volume but does not start a hard-day clock.
+        if (s.workoutName === 'Quick Log' && (!(set.value > 0) || set.light || (set.rpe ?? s.rpe ?? 7) <= 6)) continue
+        record(family, at, Boolean(skillSetLoading(set.exerciseId, set.section)?.straightArm))
+      }
+    })
+  }
+  return days
+}
+
+export function gymFamilyVisits(sessions: GymSession[], now: number) {
+  const days = familyDays()
+  for (const s of sessions) {
+    if (s.startedAt > now) continue
+    collectFamilyVisit(days, s.startedAt, (record) => {
+      for (const log of s.exercises) {
+        const pattern = GYM_EXERCISE_BY_ID[log.exerciseId]?.pattern
+        const family = pattern && FAMILIES.find((f) => FAMILY_PATTERNS[f].has(pattern))
+        if (!family) continue
+        for (const set of log.sets) {
+          if (set.warmup || !(set.reps > 0)) continue
+          const at = performedAt(s, set)
+          if (at <= now) record(family, at)
+        }
+      }
+    })
+  }
+  return days
 }
 
 /**
@@ -432,24 +529,17 @@ export interface FamilyEvent {
  */
 export function familyEvents(state: Pick<AppState, 'sessions' | 'gym'>, now: number): Record<'push' | 'pull', FamilyEvent[]> {
   const out: Record<'push' | 'pull', FamilyEvent[]> = { push: [], pull: [] }
-  for (const s of state.sessions) {
-    if (s.startedAt > now) continue
-    const count = { push: 0, pull: 0 }
-    const holds = { push: 0, pull: 0 }
-    for (const set of s.sets) {
-      const family = restFamilyOf(set)
-      if (!family) continue
-      count[family]++
-      if (skillSetLoading(set.exerciseId, set.section)?.straightArm) holds[family]++
+  const skills = skillFamilyVisits(state.sessions, now)
+  const gym = gymFamilyVisits(state.gym?.sessions ?? [], now)
+  for (const f of FAMILIES) {
+    for (const dose of skills[f].values()) {
+      if (dose.sets >= 3) out[f].push({ at: dose.at, gym: false, ...(dose.holds < 3 ? { press: true } : {}) })
     }
-    for (const f of ['push', 'pull'] as const) if (count[f] >= 3) out[f].push({ at: s.startedAt, gym: false, ...(holds[f] < 3 ? { press: true as const } : {}) })
+    for (const dose of gym[f].values()) {
+      if (dose.sets >= HARD_GYM_FAMILY_SETS) out[f].push({ at: dose.at, gym: true })
+    }
+    out[f].sort((a, b) => a.at - b.at)
   }
-  for (const s of state.gym?.sessions ?? []) {
-    if (s.startedAt > now) continue
-    const count = familyWorkingSets(s.exercises, now)
-    for (const f of ['push', 'pull'] as const) if (count[f] >= HARD_GYM_FAMILY_SETS) out[f].push({ at: s.startedAt, gym: true })
-  }
-  for (const f of ['push', 'pull'] as const) out[f].sort((a, b) => a.at - b.at)
   return out
 }
 

@@ -173,6 +173,7 @@ export function GymHub({
             focus: resolvedFocus,
             routine,
             musclesOff: limits.musclesOff,
+            athleteMusclesOff: gym.prefs?.musclesOff ?? [],
             avoidJoints: [...new Set([...(limits.avoidJoints ?? []), ...sore.joints])],
             volumeFactor: limits.volumeFactor,
             // Straight after the opener, the lifts need only a short warm-up of their own.
@@ -214,6 +215,7 @@ export function GymHub({
       focus: day,
       routine: open.routine,
       musclesOff: open.musclesOff ?? limits?.musclesOff ?? gym.prefs?.musclesOff ?? [],
+      athleteMusclesOff: gym.prefs?.musclesOff ?? [],
       avoidJoints: [...new Set([...(open.avoidJoints ?? []), ...sore.joints])],
       volumeFactor: open.volumeFactor ?? 1,
       ...(warm !== undefined ? { warmUpMin: warm } : {}),
@@ -412,6 +414,7 @@ export function GymHub({
           focus: g.focus,
           routine: g.focus === routine?.focus ? routine : undefined,
           musclesOff: g.musclesOff,
+          athleteMusclesOff: gym.prefs?.musclesOff ?? [],
           avoidJoints: [...new Set([...g.avoidJoints, ...joints])],
           volumeFactor: kind === 'pain' ? Math.min(g.volumeFactor, 0.6) : g.volumeFactor,
           ...steerInput(g, gym.prefs?.musclesPriority),
@@ -469,6 +472,7 @@ export function GymHub({
           volumeFactor,
           warmUpMin,
           musclesOff,
+          athleteMusclesOff: gym.prefs?.musclesOff ?? [],
           ...(gym.prefs ? { goals: gym.prefs.goals } : {}),
           ...steerInput(replanned ?? (p ? p : (coach ?? {})), gym.prefs?.musclesPriority),
           catchUp: kind === 'none' && !avoidJoints.length && !previous ? currentCatchUp : undefined,
@@ -623,7 +627,7 @@ export function GymHub({
             dispatch({ type: 'GYM', op: { op: 'setPrefs', prefs: { ...(gym.prefs ?? defaultPrefs()), pullupStartingSet } } })} />}
         {remaining ? (
           <div className="mt-3 flex items-center justify-between gap-2 rounded-inner bg-raised px-3">
-            <span className="text-footnote font-semibold">{remaining.routine?.name ?? FOCUS_LABEL[remaining.focus]} · {remaining.minutes} min</span>
+            <span className="text-footnote font-semibold">{remaining.routine?.name ?? FOCUS_LABEL[remaining.focus]} · {remaining.minutes} min available</span>
             <Button variant="ghost" onClick={() => {
               setChoice({ ...choice, kind: 'gym', minutes: remaining.minutes, gymFocus: remaining.focus, skipOpener: true })
               setEditingLifts(true)
@@ -711,6 +715,11 @@ export function GymHub({
             {n}
           </p>
         ))}
+        {plan && !plan.items.length && !remaining && resolvedFocus && autoFocus && autoFocus !== resolvedFocus && (
+          <Button variant="secondary" className="mt-3" onClick={() => setChoice({ ...chooseGymRoutine(choice, undefined, selectedRoutine?.defaultMinutes), gymFocus: undefined })}>
+            See {FOCUS_LABEL[autoFocus]} instead
+          </Button>
+        )}
         {plan && plan.items.length ? <p className="mt-1 text-caption text-ink3">About {plan.estimatedMin} minutes with warm-up and rests.</p> : null}
         <Button variant="ghost" className="mt-2" onClick={regenerateToday}
           aria-label="Regenerate today’s plan with the current workout builder. Logged sets are never changed.">

@@ -26,8 +26,9 @@ import { partnerIndex, restoreSetRest } from './pairedSets'
  * 10: short starter Upper and Full workouts fit a second pulling direction when possible and use logged work
  * and the week's rear-delt needs to choose a row or vertical pull when only one fits.
  * 11: a split with a recent-volume ceiling keeps direct arm work and can fund a modest overdue movement.
+ * 12: resumed and outside practice dates guide recovery, limited kit has more lifts, and Lower requires leg work.
  */
-export const GYM_PLAN_REVISION = 11
+export const GYM_PLAN_REVISION = 12
 
 export function untouchedGymPlan(draft: GymDraft): boolean {
   return !!(draft.routine?.focus ?? focusFromName(draft.name)) && !draft.edited && draft.resumeFrom === undefined && !draft.stopReport &&

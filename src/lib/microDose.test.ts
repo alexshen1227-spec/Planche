@@ -18,7 +18,7 @@ import {
 import { STEPS, STEP_BY_ID } from '../data/progressions'
 
 /**
- * The minimum dose: a few short maximal holds for a day a full session will
+ * The adult minimum dose: a few short maximal holds for a day a full session will
  * not happen. Decisions asserted: what it prescribes, every reason it is
  * withheld, and that it never feeds the coach's reading of capacity, the
  * frequency signal or the weekly goal.
@@ -39,7 +39,7 @@ function athlete(stepId: StepId, sessions: Session[] = [], symptoms: AppState['s
     unlocked: STEPS.filter((s) => s.order <= STEP_BY_ID[stepId].order).map((s) => s.id),
     sessions,
     symptoms,
-    profile: { ...base.profile, equipment: ['floor', 'parallettes'], preferredSurface: 'parallettes' },
+    profile: { ...base.profile, birthYear: 1990, equipment: ['floor', 'parallettes'], preferredSurface: 'parallettes' },
     settings: { ...base.settings, sessionMinutes: 45 },
   }
 }

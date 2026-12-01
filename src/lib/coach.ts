@@ -20,7 +20,7 @@ import { settled, toldHold } from './bridge'
 import { emphasisFromGaps } from './assessment'
 import { conservative } from './gym/draft'
 import { sportName } from './plan/sport'
-import { dayKey } from './time'
+import { dayKey, fmtHold } from './time'
 import {
   MAX_WEEKLY_LOAD_RAMP,
   readCapabilityJump,
@@ -55,6 +55,7 @@ import {
   qualifyingSessionValue,
   learningSeries,
   measuredLevel,
+  recentSideCapacity,
   sessionLearningPoint,
   sessionLearningValue,
   sessionSurface,
@@ -1288,6 +1289,13 @@ export function buildPlan(state: AppState, now = Date.now(), freshCheckIn?: Chec
   }
 
   // ——— Left/right balance on unilateral work ———
+  const sided = recentSideCapacity(state, step.id, defaultSurface(state.profile.equipment, state.profile.preferredSurface), now)
+  if (sided?.split && !sided.transferred) {
+    decisions.push({ text: `Your ${step.name.toLowerCase()} practice on separate visits puts the left at ${fmtHold(sided.left!)} and the right at ${fmtHold(sided.right!)}. The shorter side sets the target for both.`, kind: 'info', source: 'loaded-session' })
+  } else if (sided && !sided.paired && !sided.transferred) {
+    const missing = sided.left === undefined ? 'left' : 'right'
+    decisions.push({ text: `Log the ${missing} side of your ${step.name.toLowerCase()} on the same setup. Both sides count when planning the next shape.`, kind: 'info', source: 'loaded-session' })
+  }
   if (sig.owedSide) {
     const hold = EXERCISE_BY_ID_COACH[step.keyExerciseId].name.toLowerCase()
     decisions.push({
@@ -1464,8 +1472,9 @@ export function buildPlan(state: AppState, now = Date.now(), freshCheckIn?: Chec
   // The youth rule the whole app uses (`conservative`: only the birth year is
   // known, so a year difference of 18 may still be a 17-year-old, and an
   // unknown age is treated as young). The note is worded as a condition.
+  const youth = conservative(state.profile, now)
   const youthNote =
-    conservative(state.profile, now)
+    youth
       ? ' If you are under 18, tell a parent, guardian or coach as well.'
       : ''
   if (checkInFresh && joints === 'pain') {
@@ -1964,7 +1973,8 @@ export function buildPlan(state: AppState, now = Date.now(), freshCheckIn?: Chec
           : today.heldByCapacity
             ? // Every set stopped at its call, so the longest hold on record is
               // the last target — and a target never goes past that.
-              `You hit nearly every set last time. The target stays ${todaySec}s: it never goes past the longest hold on record, and every set stopped at the call — your next max clean hold is what lifts it.`
+              youth ? `You hit nearly every set last time. Keep the ${todaySec}s target and come down with time in reserve. Your target calls show consistent practice.`
+                : `You hit nearly every set last time. The target stays ${todaySec}s: it never goes past the longest hold on record, and every set stopped at the call — your next max clean hold is what lifts it.`
             : shape.targetFactor < 1
               ? `You hit nearly every set last time. ${shape.name} works at an easier hold on purpose, so today's is ${todaySec}s.`
               : todaySec === lastSec
@@ -2051,8 +2061,8 @@ export function buildPlan(state: AppState, now = Date.now(), freshCheckIn?: Chec
     dayType !== 'technique' &&
     dayType !== 'deload' &&
     dayType !== 'recovery'
-  queueUnlockAttempt = queueUnlockAttempt && challengeAllowed
-  suggestMaxTest = suggestMaxTest && challengeAllowed
+  queueUnlockAttempt = queueUnlockAttempt && challengeAllowed && !youth
+  suggestMaxTest = suggestMaxTest && challengeAllowed && !youth
   // A failed attempt at the bar is not repeated at every session. Decided
   // here, after every rail, so the line below is only written on a day an
   // attempt would otherwise have been queued — and so the session's one
@@ -2159,7 +2169,7 @@ export function buildPlan(state: AppState, now = Date.now(), freshCheckIn?: Chec
       stopwatchLevel >= step.unlockSec ? 'past' : 'close to'
     } the ${step.unlockSec}s bar.`
     decisions.push({
-      text: filmedMaxFailed
+      text: youth ? `${where} ${opens}. Keep your working holds comfortable and stop at the call. You can review a recording or log your own form rating.` : filmedMaxFailed
         ? `${where} ${opens}, and your filmed max holds have not passed ${frog ? 'that review' : 'the check'} yet — ${
             frog ? 'the checklist on each replay' : 'each one’s form check'
           } says what it is missing.`

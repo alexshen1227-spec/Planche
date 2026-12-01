@@ -1,6 +1,7 @@
 import { skillVisitsBetween } from './skillSession'
 import { skillHoldSecOf } from './progressTotals'
 import { gymVisitsBetween } from './gym/performedVisits'
+import { isRecordSet } from './records'
 import type { AppState, Session, Settings, TrainingSurface } from '../types'
 import { EXERCISE_BY_ID } from '../data/exercises'
 import { addDays, CLOCK_SKEW_MS, dayKey, weekStart } from './time'
@@ -254,7 +255,7 @@ export function weeklyVolume(state: AppState, weeks = 12, now = Date.now()): Wee
 export function sessionHighlight(session: Session): { exerciseId: string; value: number } | undefined {
   let best: { exerciseId: string; value: number } | undefined
   for (const set of session.sets) {
-    if (set.kind !== 'hold') continue
+    if (set.kind !== 'hold' || !isRecordSet(set)) continue
     const ex = EXERCISE_BY_ID[set.exerciseId]
     if (!isSkillHold(ex)) continue
     if (!best || set.value > best.value) best = { exerciseId: set.exerciseId, value: set.value }

@@ -48,8 +48,10 @@ const at = (daysAgo: number) => NOW - daysAgo * DAY
 
 function athlete(stepId: StepId = 'tuck', overrides: Partial<AppState> = {}): AppState {
   const order = STEP_BY_ID[stepId].order
+  const base = initialState()
   return {
-    ...initialState(),
+    ...base,
+    profile: { ...base.profile, birthYear: 1990 }, // Includes adult max tests and automatic re-tests.
     onboarded: true,
     stepId,
     baseStepId: stepId,

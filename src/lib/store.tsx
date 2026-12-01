@@ -56,6 +56,7 @@ import { goalHistoryOf, goalHistoryWith, mergeGoalHistory, sanitizeGoalHistory }
 import { activeSkills, addTrack, trackOf, trackedSkills, withTrack } from './skills'
 
 import { SETUP_DRAFT_KEY, STORAGE_KEY } from './storageKeys'
+import { reconcileAssistedRecords } from './records'
 const THEME_KEY = 'planchelab.theme'
 /** Kept so a bad migration is recoverable rather than terminal. */
 const BACKUP_KEY = 'planchelab.prev'
@@ -598,6 +599,8 @@ function sanitizeSet(rawSet: unknown, sessionStart: number, report: NormalizeRep
       ? { endReason: x.endReason as EndReason }
       : {}),
     ...(assist ? { assist } : {}),
+    ...(assist && assist !== 'none' && typeof x.assistNote === 'string' && x.assistNote.trim()
+      ? { assistNote: x.assistNote.trim().slice(0, 60) } : {}),
     ...(typeof x.recordingOffsetSec === 'number' && Number.isFinite(x.recordingOffsetSec)
       ? { recordingOffsetSec: clampNum(x.recordingOffsetSec, 0, 600, 0) }
       : {}),
@@ -1080,6 +1083,7 @@ export function normalizeStateWithReport(
     ...(tracks ? { tracks } : {}),
     ...(gym ? { gym } : {}),
   }
+  state.prs = reconcileAssistedRecords(state.prs, sessions)
   return { state, report }
 }
 
@@ -1803,6 +1807,9 @@ function reduceAction(state: AppState, action: Action): AppState {
         if (JSON.stringify(existing) === JSON.stringify(incoming)) return state
         const sessions = state.sessions.map((s) => (s.id === incoming.id ? incoming : s))
         return rebuildDerivedState({ ...state, sessions }, sessions)
+      }
+      if (state.sessions.some((s) => s.startedAt > incoming.startedAt)) {
+        return rebuildDerivedState(state, [...state.sessions, incoming])
       }
       return applySession(state, incoming).next
     }

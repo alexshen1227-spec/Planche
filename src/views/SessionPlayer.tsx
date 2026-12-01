@@ -45,6 +45,8 @@ import { confetti } from '../lib/confetti'
 import { useWakeLock } from '../lib/wakeLock'
 import { clearDraft, loadDraft, restoredAttemptReport, restoredSessionSetup, saveDraft, type SessionDraft } from '../lib/draft'
 import { countsSkillDay, plannedMainRounds, remainingSkillWork, skillPlanVersion } from '../lib/skillSession'
+import { isMaximumRound } from '../lib/resumeSkillWorkout'
+import { conservative } from '../lib/gym/draft'
 import { endTheDay, rememberNextBlock } from '../lib/plan/nextBlock'
 import { useFormRecorder, type RecorderStatus } from '../lib/recorder'
 import { saveClip } from '../lib/clips'
@@ -65,7 +67,7 @@ import {
   stopSetupCredits,
 } from '../lib/sessionTiming'
 import { defaultSurface, surfaceLabel, TRAINING_SURFACES } from '../data/equipment'
-import { isRecordSet, recordForSurface, sideRecord } from '../lib/records'
+import { isRecordSet, lastAssistedPractice, recordForSurface, sideRecord } from '../lib/records'
 import { demoSearchUrl, movementVideo, youtubeId } from '../lib/video'
 import { MovementDemo } from '../components/MovementDemo'
 import { Icon } from '../components/Icon'
@@ -369,6 +371,10 @@ export function SessionPlayer({
   workout, onExit, resumeFrom, askCheckIn = false, checkInContext, onCheckInAnswered, onViewSession, onViewPractice, canEdit = editable,
 }: SessionPlayerProps & { canEdit?: () => boolean }) {
   const { state, dispatch, persist, getState } = useStore()
+  // A pre-update or adult-authored draft may contain a true maximum. The review screen can recover
+  // even an interrupted stopwatch reading without asking a younger athlete to repeat that effort.
+  const reviewOlderMaximum = Boolean(resumeFrom && conservative(state.profile) && (workout.kind === 'test' ||
+    (workout.kind === 'micro' && !workout.id.startsWith('micro-easy-')) || workout.blocks.some(isMaximumRound)))
   const [sessionId] = useState(() => resumeFrom ? restoredId(resumeFrom) : newId())
   const openedEpoch = useRef(state.epoch).current
   const [measuringWalk, setMeasuringWalk] = useState(false)
@@ -389,7 +395,7 @@ export function SessionPlayer({
   const [liveReportOpen, setLiveReportOpen] = useState(false)
   const [phase, setPhase] = useState<Phase>(
     resumeFrom
-      ? resumeFrom.phase === 'summary' || attemptReport
+      ? resumeFrom.phase === 'summary' || attemptReport || reviewOlderMaximum
         ? 'summary'
         : resumeFrom.phase === 'rest' && (resumeFrom.restEndsAt ?? 0) > Date.now()
           ? 'rest'
@@ -489,7 +495,8 @@ export function SessionPlayer({
   const [busyOps, setBusyOps] = useState<Set<string>>(() => new Set())
   /** The app is hidden; nothing that was running keeps running unseen. */
   const [suspended, setSuspended] = useState(false)
-  const [finishedEarly, setFinishedEarly] = useState(resumeFrom?.finishedEarly === true || Boolean(attemptReport?.returnTo))
+  const [finishedEarly, setFinishedEarly] = useState(resumeFrom?.finishedEarly === true || Boolean(attemptReport?.returnTo) ||
+    (reviewOlderMaximum && resumeFrom!.logs.length < workout.blocks.reduce((count, b) => count + b.sets, 0)))
   const recorder = useFormRecorder()
   const [showCheckIn, setShowCheckIn] = useState(askCheckIn && !resumeFrom)
   const [insight, setInsight] = useState<{ delta: number; label: string } | null>(null)
@@ -509,11 +516,11 @@ export function SessionPlayer({
    * reviewing clips, rating sets and writing notes is not training; saving
    * with Date.now() used to add all of it to the session's duration.
    */
-  const endedAtRef = useRef(resumeFrom?.endedAt ?? attemptReport?.at ?? 0)
+  const endedAtRef = useRef(resumeFrom?.endedAt ?? attemptReport?.at ?? (reviewOlderMaximum ? resumeFrom!.savedAt : 0))
   const restoredPausedMs =
     Math.max(0, resumeFrom?.pausedMs ?? 0) +
     (resumeFrom?.startedAt && resumeFrom.pausedAt
-      ? Math.max(0, (resumeFrom.endedAt || Date.now()) - resumeFrom.pausedAt)
+      ? Math.max(0, (endedAtRef.current || Date.now()) - resumeFrom.pausedAt)
       : 0)
   /** Completed time spent outside the app during training. */
   const pausedMsRef = useRef(restoredPausedMs)
@@ -645,6 +652,11 @@ export function SessionPlayer({
     [practiceBySide],
   )
   const side = sideFor(si, block)
+  const setup = exercise && assistApplies(exercise) ? state.setups?.[exercise.id] : undefined
+  const assistedReference = useMemo(() => exercise && setup && lastAssistedPractice(state.sessions, {
+    exerciseId: exercise.id, surface: isSurfaceAware(exercise) ? surface : undefined, side: perSide ? side : undefined,
+    assist: setup.assist, assistNote: setup.note, placeId: workout.request?.placeId,
+  }, startedAtRef.current || Date.now()), [exercise, setup, state.sessions, surface, perSide, side, workout.request?.placeId])
   const pendingHere = interrupted !== null && interruptedAt.current?.bi === bi && interruptedAt.current.si === si
   const roundsPerSet = perSide ? 2 : 1
   const displaySet = Math.floor(si / roundsPerSet) + 1
@@ -652,7 +664,7 @@ export function SessionPlayer({
   // The record to beat includes anything already set earlier in this session,
   // otherwise a second, weaker set would celebrate as a PR too.
   const bestBefore = useMemo(() => {
-    if (!exercise) return undefined
+    if (!exercise || (setup && setup.assist !== 'none')) return undefined
     const surfaceAware = isSurfaceAware(exercise)
     const stored = perSide ? sideRecord(state.sessions, exercise.id, side, surfaceAware ? surface : undefined) : surfaceAware
       ? recordForSurface(state.prs[exercise.id], surface)?.value
@@ -672,7 +684,7 @@ export function SessionPlayer({
     )
     if (stored === undefined && thisSession === 0) return undefined
     return Math.max(stored ?? 0, thisSession)
-  }, [exercise, state.prs, state.sessions, logs, surface, perSide, side])
+  }, [exercise, setup, state.prs, state.sessions, logs, surface, perSide, side])
   const leadSec = leadInSecondsFor(exercise?.id)
   // A warm-up drill or a cool-down stretch is done at its prescribed count:
   // nothing comes off it (a stretch once logged 2.1s of 4.4s held).
@@ -695,7 +707,6 @@ export function SessionPlayer({
   const cameraFailure = wantsFilm ? CAMERA_FAILURE[recorder.status] : undefined
   /** A filmed attempt waits for a live camera; a timer-only one never does. */
   const startWaitsForCamera = wantsFilm && (recorder.status === 'starting' || recorder.status === 'off')
-  const setup = exercise && assistApplies(exercise) ? state.setups?.[exercise.id] : undefined
 
   // Spin the pose model up while the athlete is still getting into position,
   // so an automatic check lands right after the clip instead of stalling on
@@ -1139,6 +1150,7 @@ export function SessionPlayer({
         ...(ex.type === 'hold' && leadInSec !== undefined && leadInSec !== null ? { leadInSec: round1(leadInSec) } : {}),
         ...(ex.type === 'hold' && timing ? { timing } : {}),
         ...(remembered ? { assist: remembered.assist } : {}),
+        ...(remembered?.assist && remembered.assist !== 'none' && remembered.note ? { assistNote: remembered.note } : {}),
         ...(recordingOffsetSec !== undefined && recordingOffsetSec > 0.25
           ? { recordingOffsetSec: round1(recordingOffsetSec) }
           : {}),
@@ -1432,7 +1444,7 @@ export function SessionPlayer({
         event: { at: Math.max(Date.now(), attemptReport.at), ...symptom, source: 'attempt', correction: true, correctsAt: attemptReport.at },
       })
       setAttemptReport(null)
-      if (attemptReport.returnTo) {
+      if (attemptReport.returnTo && !reviewOlderMaximum) {
         pausedMsRef.current += Math.max(0, Date.now() - endedAtRef.current)
         endedAtRef.current = 0
         setFinishedEarly(false)
@@ -1440,7 +1452,7 @@ export function SessionPlayer({
         setPhase(attemptReport.returnTo === 'rest' && restEnd > Date.now() ? 'rest' : 'ready')
       }
     },
-    [dispatch, attemptReport, restEnd],
+    [dispatch, attemptReport, restEnd, reviewOlderMaximum],
   )
 
   const adjustLastLog = useCallback((delta: number) => {
@@ -1605,10 +1617,14 @@ export function SessionPlayer({
     const savedAt = Date.now()
     const endedAt = endedAtRef.current || savedAt
     const partial = finishedEarly || logs.length < totalSets || Boolean(workout.deferredBlocks?.length)
-    const remaining = partial && !attemptReport && workout.kind !== 'micro'
+    let remaining = partial && !attemptReport && workout.kind !== 'micro' && !(reviewOlderMaximum && workout.kind === 'test')
       ? remainingSkillWork({ ...workout, blocks: workout.blocks.map((b, i) => blockAt(i, logs) ?? b) }, logs, blockLogAts, skippedByBlock,
         (b) => practiceBySide.get(b.exerciseId)?.firstSide ?? 'left')
       : undefined
+    if (remaining && reviewOlderMaximum) {
+      const practice = remaining.blocks.filter((b) => !isMaximumRound(b))
+      remaining = practice.some((b) => b.section !== 'warmup' && b.section !== 'cooldown') ? { ...remaining, blocks: practice } : undefined
+    }
     const current = getState()
     const original = workout.continuation && current.sessions.find((s) => s.id === workout.continuation!.id)
     const from = workout.continuation?.version ?? workout.continuation?.endedAt
@@ -1751,7 +1767,7 @@ export function SessionPlayer({
     if (attemptReport || painReportedIn(next, session)) return
     if (ev.unlockedStep) confetti(2)
     else if (ev.prs.length > 0 || rungs.length > 0) confetti(1)
-  }, [workout, state, logs, rpe, notes, dispatch, getState, onExit, checkIn, finishedEarly, totalSets, blockLogAts, blockAt, attemptReport, skippedByBlock, skippedRounds, practiceBySide, canEdit, sessionId, openedEpoch, revisingOnly, recorder])
+  }, [workout, state, logs, rpe, notes, dispatch, getState, onExit, checkIn, finishedEarly, totalSets, blockLogAts, blockAt, attemptReport, skippedByBlock, skippedRounds, practiceBySide, canEdit, sessionId, openedEpoch, revisingOnly, recorder, reviewOlderMaximum])
 
   // Keyboard shortcuts.
   useEffect(() => {
@@ -2244,6 +2260,7 @@ export function SessionPlayer({
               {exercise.type === 'hold' ? fmtHold(bestBefore) : `${bestBefore} reps`}
             </div>
           ) : null}
+          {assistedReference && <p className="mt-1.5 text-footnote text-ink3">Last hold with this setup · {fmtHold(assistedReference.value)}</p>}
           {isSurfaceAware(exercise) && state.profile.equipment.includes('parallettes') ? (
             <div
               className="mt-2 inline-flex overflow-hidden rounded-control border border-line"
@@ -2843,13 +2860,14 @@ export function SessionPlayer({
         </h1>
         <p className="mt-1 text-center text-footnote text-ink2">{attemptReport
           ? 'Your joint report is saved. Review and save the sets you completed.'
+          : reviewOlderMaximum ? 'Review the work you already did. Your next form check will use a comfortable working hold.'
           : revisingOnly ? 'Your earlier sets are saved. Review the rounds you skipped.' : logs.length ? 'Review your sets before saving.' : 'You can close this attempt without adding a session.'}</p>
         {attemptReport && attemptReport.setAt === undefined && <div className="mx-auto mt-3 max-w-sm">
           <JointReportNotice recorded={attemptReport} onUndo={undoAttemptSymptom} />
         </div>}
         {doneSets < totalSets ? (
           <p className="mx-auto mt-2 max-w-sm text-center text-footnote leading-relaxed text-ink3">
-            {doneSets} of {totalSets} planned rounds done. {skippedRounds > 0 && `${skippedRounds} explicitly skipped. `}{attemptReport
+            {doneSets} of {totalSets} planned rounds done. {skippedRounds > 0 && `${skippedRounds} explicitly skipped. `}{reviewOlderMaximum ? 'The maximum-effort rounds end here.' : attemptReport
               ? 'The remaining rounds have been dropped for this session.'
               : revisingOnly ? 'Your training time stays the same.' : !logs.length ? '' : doneSets + skippedRounds < totalSets ? 'Save the sets you logged. You can return to unfinished working rounds today.' : 'Save the sets you logged.'}
           </p>

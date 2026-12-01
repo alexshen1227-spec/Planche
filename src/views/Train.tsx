@@ -1,8 +1,10 @@
+import { OutsideSkillLog } from '../components/OutsideSkillLog'
 import { GymHub } from '../components/gym/GymHub'
+import { conservative } from '../lib/gym/draft'
 import { weekForChoice } from '../lib/plan/currentWeek'
 import { TodayPlanCard, type GymEntry } from '../components/plan/TodayPlanCard'
 import { useMemo, useState } from 'react'
-import type { AssistType, Section, Session, SetLog, SkillId, TrainingSurface, Workout, WorkoutRequest } from '../types'
+import type { Section, SkillId, Workout, WorkoutRequest } from '../types'
 import { useStore } from '../lib/store'
 import {
   TEMPLATES,
@@ -20,27 +22,16 @@ import {
 import { missingKit, SKILLS } from '../data/skills'
 import {
   activeSkills,
-  assistAppliesTo,
-  isSkillHold,
-  isSurfaceAware,
-  sessionSkillSteps,
   stepOfSkill,
 } from '../lib/skills'
-import { EXERCISES, EXERCISE_BY_ID, CATEGORY_LABEL } from '../data/exercises'
+import { EXERCISE_BY_ID } from '../data/exercises'
 import { STEP_BY_ID } from '../data/progressions'
-import { applySession } from '../lib/engine'
-import { pushToast } from '../lib/toast'
-import { confetti } from '../lib/confetti'
-import { sfx } from '../lib/audio'
-import { fmtHold } from '../lib/time'
 import { Icon } from '../components/Icon'
 import { MainTarget, Modal, SectionTitle } from '../components/ui'
-import { defaultSurface, kitNeedsPhrase, surfaceLabel, TRAINING_SURFACES } from '../data/equipment'
+import { kitNeedsPhrase } from '../data/equipment'
 import { ladderStatus } from '../lib/repLadder'
-import { recordForSurface } from '../lib/records'
 import { STRATEGY_BY_ID } from '../lib/coach'
 import { useToday } from '../lib/useToday'
-import { ASSIST_LABEL } from '../components/SetupRow'
 import { WeekPlanCard } from '../components/WeekPlanCard'
 import { skillDayKitNote } from '../components/weekPlanCopy'
 import type { TodayPlan } from '../lib/plan/planner'
@@ -118,7 +109,7 @@ function SkillsTrain({ startWorkout }: { startWorkout: (request: WorkoutRequest)
   const kit = atPlanPlace(state, { source: 'auto' }, choice.placeId).kit ?? state.profile.equipment
   const trainable = skills.filter((skill) => missingKit(skill, kit, stepOfSkill(state, skill)).length === 0)
   const [testPick, setTestPick] = useState<SkillId | null>(null)
-  const testable = trainable.filter((skill) => !maximalHoldBlockedReason(state, plan,
+  const testable = skills.filter((skill) => !maximalHoldBlockedReason(state, plan,
     atPlanPlace(state, { source: 'test', stepId: stepOfSkill(state, skill) }, choice.placeId)))
   const testSkill = testPick && testable.includes(testPick) ? testPick : (testable[0] ?? skills[0])
   const [mix, setMix] = useState<SkillId[]>([])
@@ -169,6 +160,7 @@ function SkillsTrain({ startWorkout }: { startWorkout: (request: WorkoutRequest)
   const step = STEP_BY_ID[stepOfSkill(state, testSkill)]
   const testRequest = atPlanPlace(state, { source: 'test', stepId: step.id }, choice.placeId)
   const showTest = testable.length > 0 && maxTestOffered(state, null)
+  const formCheck = showTest && conservative(state.profile) ? finalized.build(testRequest) : null
   const preview: Workout | null = useMemo(
     () =>
       previewRequest
@@ -238,7 +230,7 @@ function SkillsTrain({ startWorkout }: { startWorkout: (request: WorkoutRequest)
           onClick={() => setQuickLog(true)}
           className="inline-flex items-center gap-1.5 rounded-control border border-line bg-surface px-4 py-2.5 text-body font-medium text-ink2 transition hover:border-line-strong hover:text-ink"
         >
-          <Icon name="plus" size={15} /> Quick log a set
+          <Icon name="plus" size={15} /> Log outside practice
         </button>
       </div>
 
@@ -287,7 +279,7 @@ function SkillsTrain({ startWorkout }: { startWorkout: (request: WorkoutRequest)
         {showTest ? (
         <div className="card-int group rounded-card border border-line bg-surface p-6 text-left shadow-card">
           <div className="flex items-center gap-2 text-footnote font-semibold uppercase tracking-wider text-ink3">
-            <Icon name="target" size={14} /> Test day
+            <Icon name="target" size={14} /> {formCheck ? 'Skill practice' : 'Test day'}
           </div>
           {testable.length > 1 ? (
             <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Skill to test">
@@ -305,17 +297,17 @@ function SkillsTrain({ startWorkout }: { startWorkout: (request: WorkoutRequest)
               ))}
             </div>
           ) : null}
-          <div className="mt-1.5 font-display text-[22px] font-bold text-ink">Max Test</div>
+          <div className="mt-1.5 font-display text-[22px] font-bold text-ink">{formCheck ? 'Form check' : 'Max Test'}</div>
           <p className="mt-1 text-body leading-relaxed text-ink2">
-            {EXERCISE_BY_ID[step.keyExerciseId].perSide ? 'Two fresh attempts per side' : 'Three fresh attempts'} at
+            {formCheck ? formCheck.focus : <>{EXERCISE_BY_ID[step.keyExerciseId].perSide ? 'Two fresh attempts per side' : 'Three fresh attempts'} at
             the {EXERCISE_BY_ID[step.keyExerciseId].name.toLowerCase()}. A verified{' '}
-            <span className="font-semibold text-ink tnum">{step.unlockSec}s</span> unlocks the next step.
+            <span className="font-semibold text-ink tnum">{step.unlockSec}s</span> unlocks the next step.</>}
           </p>
           <button
             onClick={() => setPreviewRequest(testRequest)}
             className="mt-4 inline-flex min-h-11 items-center gap-1.5 rounded-control border border-line bg-raised px-3.5 py-2 text-body font-medium text-accent-text transition hover:border-line-strong"
           >
-            Test yourself <Icon name="arrowR" size={15} />
+            {formCheck ? 'Preview form check' : 'Test yourself'} <Icon name="arrowR" size={15} />
           </button>
         </div>
         ) : null}
@@ -535,235 +527,13 @@ function SkillsTrain({ startWorkout }: { startWorkout: (request: WorkoutRequest)
         ) : null}
       </Modal>
 
-      <QuickLogModal
-        key={state.stepId}
-        open={quickLog}
-        onClose={() => setQuickLog(false)}
-        onSaved={() => setQuickLog(false)}
-      />
+      <OutsideSkillLog key={state.epoch} open={quickLog} onClose={() => setQuickLog(false)} />
       <div className="mt-8 rounded-inner border border-line bg-surface/60 p-4 text-footnote leading-relaxed text-ink3">
         <span className="font-semibold text-ink2">Safety note:</span> prepare before loading, keep most holds a little
         shy of failure, and back off at the first sign of elbow or wrist pain — coaching conventions rather than tested
         rules. This app is a training log, not medical advice.
       </div>
     </div>
-  )
-}
-
-function QuickLogModal({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: () => void }) {
-  const { state, dispatch } = useStore()
-  // Training done away from the app is almost always the step's own hold, so
-  // that is where the picker starts, at the athlete's best rather than a
-  // number that fits a lean and nothing above it.
-  const startValue = (id: string) => {
-    const best = state.prs[id]?.value
-    return best !== undefined && best > 0 ? Math.max(1, Math.round(best)) : EXERCISE_BY_ID[id].type === 'hold' ? 10 : 8
-  }
-  const [exerciseId, setExerciseId] = useState(
-    () => STEP_BY_ID[stepOfSkill(state, activeSkills(state)[0])]?.keyExerciseId ?? 'planche-lean',
-  )
-  const [value, setValue] = useState(() => startValue(exerciseId))
-  const [surface, setSurface] = useState<TrainingSurface>(() =>
-    defaultSurface(state.profile.equipment, state.profile.preferredSurface),
-  )
-  const [side, setSide] = useState<'left' | 'right' | null>(null)
-  const [assist, setAssist] = useState<AssistType | null>(null)
-  const ex = EXERCISE_BY_ID[exerciseId]
-  const surfaceAware = isSurfaceAware(ex)
-  /** Assistance matters only where it changes what a hold proves. */
-  const assistAware = assistAppliesTo(ex)
-  // A one-sided value without a side cannot be compared with anything, and
-  // used to be filed as if it were both.
-  const needsSide = Boolean(ex.perSide)
-  const currentBest = surfaceAware
-    ? recordForSurface(state.prs[exerciseId], surface)?.value
-    : state.prs[exerciseId]?.value
-
-  const save = () => {
-    const now = Date.now()
-    const session: Session = {
-      id: crypto.randomUUID(),
-      startedAt: now,
-      endedAt: now,
-      workoutName: 'Quick Log',
-      workoutKind: 'auto',
-      stepId: state.stepId,
-      // The step every other skill was on, so the set is read on the right road.
-      ...(Object.keys(sessionSkillSteps(state)).length ? { skills: sessionSkillSteps(state) } : {}),
-      sets: [
-        {
-          exerciseId,
-          kind: ex.type,
-          value,
-          target: value,
-          section: 'main',
-          at: now,
-          ...(surfaceAware ? { surface } : {}),
-          ...(needsSide && side ? { side } : {}),
-          ...(assistAware && assist ? { assist } : {}),
-          // Typed in by hand: an estimate, not a timer reading.
-          ...(ex.type === 'hold' ? { timing: { method: 'edited' as const } } : {}),
-        } satisfies SetLog,
-      ],
-    }
-    const { events } = applySession(state, session)
-    dispatch({ type: 'SAVE_SESSION', session })
-    const pr = events.prs.find(
-      (record) =>
-        record.exerciseId === exerciseId &&
-        (record.previous !== undefined || isSkillHold(EXERCISE_BY_ID[record.exerciseId])),
-    )
-    if (pr) {
-      sfx.pr()
-      confetti(1)
-      pushToast(
-        `New PR — ${ex.name} ${ex.type === 'hold' ? fmtHold(value) : `${value} reps`}${
-          surfaceAware ? ` on ${surfaceLabel(surface).toLowerCase()}` : ''
-        }!`,
-        'pr',
-      )
-    } else {
-      pushToast('Set logged.', 'success')
-    }
-    if (events.unlockedStep) {
-      confetti(2)
-      pushToast(`Unlocked: ${STEP_BY_ID[events.unlockedStep].name}!`, 'pr', 5000)
-    }
-    onSaved()
-  }
-
-  return (
-    <Modal open={open} onClose={onClose} label="Quick log a set">
-      <div className="p-6">
-        <h2 className="font-display text-[20px] font-bold text-ink">Quick log</h2>
-        <p className="mt-1 text-footnote text-ink2">Trained outside the app? Log a single best set here.</p>
-        <label className="mt-4 block text-footnote font-medium text-ink2">
-          Exercise
-          <select
-            value={exerciseId}
-            onChange={(e) => {
-              setExerciseId(e.target.value)
-              setValue(startValue(e.target.value))
-              setSide(null)
-              setAssist(null)
-            }}
-            className="mt-1.5 w-full rounded-control border border-line bg-raised px-3.5 py-3 text-body text-ink outline-none focus:border-accent"
-          >
-            {Object.entries(CATEGORY_LABEL).map(([cat, label]) => (
-              <optgroup key={cat} label={label}>
-                {EXERCISES.filter((e) => e.category === cat).map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.name}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-        </label>
-        {surfaceAware ? (
-          <div className="mt-4">
-            <div className="text-footnote font-medium text-ink2">Surface</div>
-            <div className="mt-1.5 flex overflow-hidden rounded-control border border-line" role="group" aria-label="Surface">
-              {TRAINING_SURFACES.map((item) => {
-                const disabled = item.id === 'parallettes' && !state.profile.equipment.includes('parallettes')
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => setSurface(item.id)}
-                    disabled={disabled}
-                    aria-pressed={surface === item.id}
-                    className={`min-h-11 flex-1 px-3 py-2.5 text-footnote font-medium transition disabled:opacity-35 ${
-                      surface === item.id ? 'bg-accent text-on-accent' : 'bg-raised text-ink2'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        ) : null}
-        {needsSide ? (
-          <div className="mt-4">
-            <div className="text-footnote font-medium text-ink2" id="ql-side">
-              Which side?
-            </div>
-            <div className="mt-1.5 flex overflow-hidden rounded-control border border-line" role="group" aria-labelledby="ql-side">
-              {(['left', 'right'] as const).map((s) => (
-                <button
-                  key={s}
-                  onClick={() => setSide(s)}
-                  aria-pressed={side === s}
-                  className={`min-h-11 flex-1 px-3 py-2.5 text-footnote font-medium capitalize transition ${
-                    side === s ? 'bg-accent text-on-accent' : 'bg-raised text-ink2'
-                  }`}
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-        {assistAware ? (
-          <div className="mt-4">
-            <div className="text-footnote font-medium text-ink2" id="ql-assist">
-              Any assistance? <span className="font-normal text-ink3">(optional)</span>
-            </div>
-            <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-labelledby="ql-assist">
-              {(['none', 'band', 'feet', 'partner', 'other'] as AssistType[]).map((id) => (
-                <button
-                  key={id}
-                  onClick={() => setAssist(assist === id ? null : id)}
-                  aria-pressed={assist === id}
-                  className={`min-h-11 rounded-full border px-3 py-1.5 text-footnote font-medium transition ${
-                    assist === id ? 'border-transparent bg-accent text-on-accent' : 'border-line bg-raised text-ink2'
-                  }`}
-                >
-                  {ASSIST_LABEL[id]}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-        <div className="mt-4">
-          <div className="text-footnote font-medium text-ink2">{ex.type === 'hold' ? 'Hold (seconds)' : 'Reps'}</div>
-          <div className="mt-2 flex items-center justify-center gap-4">
-            <button
-              onClick={() => setValue((v) => Math.max(1, v - 1))}
-              aria-label="Decrease"
-              className="grid h-12 w-12 place-items-center rounded-control border border-line bg-surface text-ink hover:border-line-strong"
-            >
-              <Icon name="minus" size={18} />
-            </button>
-            <div className="w-24 text-center font-display text-[44px] font-bold text-ink tnum">{value}</div>
-            <button
-              onClick={() => setValue((v) => v + 1)}
-              aria-label="Increase"
-              className="grid h-12 w-12 place-items-center rounded-control border border-line bg-surface text-ink hover:border-line-strong"
-            >
-              <Icon name="plus" size={18} />
-            </button>
-          </div>
-          {currentBest !== undefined ? (
-            <div className="mt-1 text-center text-footnote text-ink3 tnum">
-              {surfaceAware ? `${surfaceLabel(surface)} best` : 'current best'}{' '}
-              {ex.type === 'hold' ? fmtHold(currentBest) : currentBest}
-            </div>
-          ) : null}
-        </div>
-        <p className="mt-3 text-caption leading-relaxed text-ink3">
-          A hand-logged value counts toward your records and history, but not toward unlocking a step — that needs a
-          filmed, confirmed hold.
-        </p>
-        <Button size="lg"
-          onClick={save}
-          disabled={needsSide && !side}
-          className="mt-3 w-full disabled:opacity-40"
-        >
-          {needsSide && !side ? 'Pick a side to save' : 'Save'}
-        </Button>
-      </div>
-    </Modal>
   )
 }
 

@@ -296,8 +296,10 @@ export function simulateSeason(
   const total = weeks * sessionsPerWeek
   const start = now - total * spacingMs
 
+  const base = initialState()
   let state: AppState = {
-    ...initialState(),
+    ...base,
+    profile: { ...base.profile, birthYear: 1990 }, // This simulation includes adult maximum re-tests.
     onboarded: true,
     stepId,
     baseStepId: stepId,

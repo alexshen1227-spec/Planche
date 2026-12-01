@@ -4,6 +4,7 @@ import { withKitArticles } from './equipment'
 import { EXERCISE_BY_ID } from './exercises'
 import { STEP_BY_ID, stepAfter, stepBefore } from './progressions'
 import { needsYouthWarmup, youthWarmup, YOUTH_WARMUP_NOTE } from './youthWarmup'
+import { conservative } from '../lib/gym/draft'
 import { pressingChoiceFor } from './pressing'
 import { isRepGoal, SKILLS, type BlockSpec, type SkillDef } from './skills'
 import { weekStart } from '../lib/time'
@@ -296,7 +297,7 @@ export function skillSession(
 
   // ——— The key hold's numbers (shared with the coach, so its copy matches) ———
   const baseTarget = cappedBase(adaptiveTarget(state, stepId, now), plan)
-  const capacity = observedCapacity(state, stepId)
+  const capacity = observedCapacity(state, stepId, now)
   const target = cappedTarget(workingTargetSec(state, stepId, plan.targetFactor, now), baseTarget, plan)
 
   // An extended warm-up is a coach safety rail and cannot be disabled by the
@@ -343,7 +344,7 @@ export function skillSession(
 
   // ——— 2. The bridge to the next step ———
   const easyDay = plan.strategy === 'technique' || plan.dayType === 'technique' || plan.dayType === 'deload'
-  const bridge = bridgeStatus(state, stepId)
+  const bridge = bridgeStatus(state, stepId, now)
   const bridging = Boolean(bridge?.open) && !easyDay && plan.challengeAllowed && !attemptQueued && !ladderDay
   // The next shape must be trainable with the athlete's kit to be bridged to.
   const bridgeNext = bridging && bridge && hasEquipmentFor(bridge.next.keyExerciseId, equipment) ? bridge.next : undefined
@@ -357,7 +358,8 @@ export function skillSession(
       restSec: restAfterHold(Math.max(rMain, 120), bridgeNext.startSec),
       section: 'main',
       role: 'bridge',
-      note: nextReview
+      note: conservative(state.profile, now)
+        ? `Practise a controlled entry into the ${nextExercise.name.toLowerCase()}. Come down by the ${bridgeNext.startSec}s target with time in reserve, or skip the entry if it feels too hard today.` : nextReview
         ? `Next shape: ${nextExercise.name.toLowerCase()} practice, first while you are fresh. Stay as long as it is controlled. Film one and review it against the checklist: ${bridgeNext.startSec}s reviewed opens the step early once your ${keyName} reaches ${Math.round(bridge.promotionCurrentSec)}s.`
         : `Next shape, first while you are fresh: hold the ${nextExercise.name.toLowerCase()} as long as it stays clean and come down at the first loss of shape — a one-second clean hold beats five ugly ones. ${bridgeNext.startSec}s${nextExercise.perSide ? ' each side' : ''} clean on camera opens the step early once your ${keyName} is verified past ${Math.round(bridge.promotionCurrentSec)}s; the call comes when it will count.`,
     })
@@ -389,7 +391,7 @@ export function skillSession(
   const placementNote =
     plan.signals.totalSessions === 0 && state.assessment?.answers[step.keyExerciseId] === 0
       ? prev && prev.order >= 1
-        ? ` You said you cannot hold this yet — every step starts there. Hold it for as long as it stays clean, even a second or two; if it will not hold at all, take a shape between your ${EXERCISE_BY_ID[prev.keyExerciseId].name.toLowerCase()} and this one, and open it up as it gets controlled.`
+        ? ` You said you cannot hold this yet. Start with your ${EXERCISE_BY_ID[prev.keyExerciseId].name.toLowerCase()} and open the shape only as far as feels controlled. Come down by the target call with time in reserve.`
         : ' You said you cannot hold this yet — every step starts there. Take the easiest version you can keep clean so the target is holdable, and build from there.'
       : ''
   const lockoutCue =

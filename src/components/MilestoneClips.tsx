@@ -43,10 +43,11 @@ export function MilestoneClips({ stepId }: { stepId: StepId }) {
 }
 
 function MilestoneTile({ clip }: { clip: MilestoneClip }) {
+  const title = clip.kind === 'first' ? 'Where you started' : clip.kind === 'first-free' ? 'First free hold' : 'Your best verified'
   return (
     <div className="rounded-2xl border border-line bg-raised p-3">
       <div className="mb-2 flex items-baseline justify-between gap-2 text-[13px]">
-        <span className="font-semibold text-ink">{clip.kind === 'first' ? 'Where you started' : 'Your best verified'}</span>
+        <span className="font-semibold text-ink">{title}</span>
         <span className="text-ink3 tnum">
           {fmtHold(clip.value)} · {fmtDate(clip.at)}
         </span>
@@ -54,7 +55,7 @@ function MilestoneTile({ clip }: { clip: MilestoneClip }) {
       <ClipPlayer
         clipKey={clip.clipKey}
         className="aspect-video w-full rounded-lg"
-        label={clip.kind === 'first' ? 'Your first filmed hold on this step' : 'Your best verified hold on this step'}
+        label={title + ' on this step'}
       />
     </div>
   )

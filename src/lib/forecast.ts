@@ -1,4 +1,5 @@
 import { countsSkillDay } from './skillSession'
+import { conservative } from './gym/draft'
 import type { AppState, SkillId, StepId } from '../types'
 import { roadOf, STEP_BY_ID } from '../data/progressions'
 import { EXERCISE_BY_ID } from '../data/exercises'
@@ -275,7 +276,7 @@ export function forecastUnlock(
       staleDays,
       need: `a recent measured ${EX_LABEL(step.keyExerciseId)} hold. Your last one was ${sinceText(
         staleDays,
-      )}, and a pace from before a break says little about where you are now — one filmed max hold that passes the form check measures it again.`,
+      )}. ${conservative(state.profile, now) ? 'Your earlier pace is out of date. Keep practising at your working target.' : 'A pace from before a break says little about where you are now. One filmed max hold that passes the form check measures it again.'}`,
     }
   }
   const series = forecastWindow(measured, now)
@@ -287,7 +288,7 @@ export function forecastUnlock(
       need: floors
         ? `${missing} more measured ${EX_LABEL(step.keyExerciseId)} hold${
             missing === 1 ? '' : 's'
-          }. A hold that ends at or just past its target call says "at least this much", not how far you could go — the re-tests and attempts the coach schedules are what measure it. A rate needs at least ${MIN_FORECAST_POINTS} measured points before it means anything.`
+          }. ${conservative(state.profile, now) ? 'Stopping at your working target records the time you can practise comfortably. Keep that stop cue even when a forecast is unavailable.' : 'A hold that ends at or just past its target call says "at least this much", not how far you could go. The re-tests and attempts the coach schedules are what measure it.'} A rate needs at least ${MIN_FORECAST_POINTS} measured points before it means anything.`
         : `${missing} more session${missing === 1 ? '' : 's'} with a filmed ${
             EX_LABEL(step.keyExerciseId)
           } hold that passes the form check (you rated it Clean and the camera agreed). A rate needs at least ${MIN_FORECAST_POINTS} of them before it means anything.`,

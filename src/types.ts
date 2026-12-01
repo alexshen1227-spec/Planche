@@ -665,6 +665,8 @@ export interface SetLog {
   endReason?: EndReason
   /** Assistance reported for this hold; absent means unknown. */
   assist?: AssistType
+  /** Setup used for this set, e.g. the band and anchor at the time it was performed. */
+  assistNote?: string
   /**
    * Seconds of the hold that passed before the camera was actually recording.
    * A late start means the clip's first frame is not the hold's first second.
@@ -680,9 +682,9 @@ export interface SetLog {
    */
   calledAtTarget?: boolean
   /**
-   * How hard the set felt, 6–10 (Fitness Lab): one optional tap on the rest
-   * screen. It feeds the shared fatigue count beside the gym; the skill
-   * coach's targets do not read it. Absent means not asked or skipped.
+   * Reported effort from 1–10. The workout player offers 6–10 on the rest
+   * screen. Outside practice can also capture an easy rehearsal. Absent
+   * means the athlete skipped the rating.
    */
   rpe?: number
   /**

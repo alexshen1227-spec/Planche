@@ -51,6 +51,7 @@ import {
   goalStanding,
   gymPlaceLine,
   gymPreset,
+  gymTimeLine,
   remainingLifts,
   homeToday,
   maxTestOffered,
@@ -64,7 +65,7 @@ import { usePlanClock } from '../lib/plan/usePlanClock'
 import { ladderStatus } from '../lib/repLadder'
 import { WeekPreview } from '../components/plan/WeekPreview'
 import { TodayPlanCard, type GymEntry, type GymPreset } from '../components/plan/TodayPlanCard'
-import { loadDraft as loadGymDraft, type GymDraft } from '../lib/gym/draft'
+import { conservative, loadDraft as loadGymDraft, type GymDraft } from '../lib/gym/draft'
 import { OpenGymWorkout, PartialWorkout } from '../components/gym/PartialWorkout'
 import { PartialSkillWorkout } from '../components/plan/PartialSkillWorkout'
 import { OvernightWorkout } from '../components/plan/OvernightWorkout'
@@ -220,6 +221,7 @@ export function Dashboard(props: DashboardProps) {
 
 function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: DashboardProps & { openGym: GymDraft | null }) {
   const { state: whole, dispatch } = useStore()
+  const youth = conservative(whole.profile)
   const totalSessions = whole.sessions.length + (whole.gym?.sessions.length ?? 0)
   // Everything date-dependent is keyed on today too: a screen left open
   // overnight used to offer yesterday's plan.
@@ -556,7 +558,7 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
           <div className="mt-4 rounded-inner border border-line bg-raised p-3">
             <p className="text-footnote text-ink2">
               <span className="font-semibold text-ink">Today: the lifts are next</span> — your skill session is saved. Continue with your lifts
-              {remainingGym ? ` (${remainingGym.routine?.name ?? FOCUS_LABEL[remainingGym.focus].toLowerCase()}, ${remainingGym.minutes} min)` : ''}.
+              {remainingGym ? ` (${remainingGym.routine?.name ?? FOCUS_LABEL[remainingGym.focus].toLowerCase()}, ${remainingGym.minutes} min available)` : ''}.
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <Button onClick={() => remainingGym && startGym ? startGym(remainingGym) : go('train')}>{remainingGym ? 'Go to the lifts' : 'Open the Gym side'}</Button>
@@ -570,7 +572,7 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-inner border border-line bg-raised p-3">
             <span className="text-footnote text-ink2">
               <span className="font-semibold text-ink">Today the coach recommends the gym</span> — {dayPlan.gym.routine?.name ?? FOCUS_LABEL[dayPlan.gym.focus].toLowerCase()},{' '}
-              {dayPlan.minutes} min
+              {gymTimeLine(dayPlan.gym, dayPlan.skill?.opener ? dayPlan.skill.minutes : undefined)}
               {dayPlan.skill?.opener ? `. ${openerLine(dayPlan.skill).replace(/\.$/, '')}` : ''}.
               {gymPlaceLine(gymWhere) ? ` ${gymPlaceLine(gymWhere)}${gymPlaceLine(gymWhere)!.endsWith('.') ? '' : '.'}` : ''}
             </span>
@@ -603,7 +605,7 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
           {/* The first session comes first: a max test is offered once there is one. */}
           {!maxTestOffered(whole, testBlocked) ? null : (
             <Button variant="secondary" onClick={() => startWorkout(testRequest)}>
-              <Icon name="target" size={16} /> Max test{several ? ` · ${skillDef.short}` : ''}
+              <Icon name="target" size={16} /> {youth ? 'Form check' : 'Max test'}{several ? ` · ${skillDef.short}` : ''}
             </Button>
           )}
           <Button variant="ghost" onClick={() => go('path')}>
@@ -615,7 +617,7 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
             skipped session teaches the coach nothing either. */}
         {testBlocked && state.sessions.length > 0 ? (
           <p className="mt-3 text-footnote leading-relaxed text-ink3">
-            No max test today — {testBlocked}.
+            {youth ? 'Your form check waits today' : 'No max test today'} — {testBlocked}.
           </p>
         ) : null}
         {/* Only on a calisthenics day: on a gym day it sat unlabelled under "the coach recommends the gym". */}
@@ -835,8 +837,7 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
               Minimum dose · {microMinutes} min
             </button>
             <span className="w-full text-caption leading-relaxed text-ink3">
-              A few short, maximal holds — it keeps the position trained on a busy day, and does not count as one of
-              your sessions.
+              {youth ? 'A short working hold with time in reserve. It is extra practice for a busy day.' : 'A few short, maximal holds — it keeps the position trained on a busy day, and does not count as one of your sessions.'}
             </span>
           </div>
         ) : null}
@@ -904,7 +905,7 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
               onClick={() => startWorkout(testRequest)}
               className="mt-3 inline-flex items-center gap-2 min-h-11 rounded-control border border-line-strong bg-raised px-4 text-footnote font-medium text-ink"
             >
-              <Icon name="target" size={15} /> Run a max test
+              <Icon name="target" size={15} /> {youth ? 'Do a form check' : 'Run a max test'}
             </button>
           ) : null}
         </div>
@@ -1274,7 +1275,7 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
             return (
               <div key={s.id} className="card-int rounded-inner border border-line bg-surface p-4 shadow-card">
                 <div className="flex items-baseline justify-between gap-2">
-                  <div className="truncate text-body font-semibold text-ink">{s.workoutName}</div>
+                  <div className="truncate text-body font-semibold text-ink">{s.workoutName === 'Quick Log' ? 'Outside practice' : s.workoutName}</div>
                   <div className="shrink-0 text-footnote text-ink3">{fmtDate(s.startedAt)}</div>
                 </div>
                 <div className="mt-1 text-footnote text-ink2 tnum">

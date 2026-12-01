@@ -1,8 +1,12 @@
 import type { AppState, CheckIn, Workout, WorkoutRequest } from '../types'
 import { estimateMinutes, finalizeWorkoutWithPlan, hasEquipmentFor, isPainSafe, restrictTemplate } from '../data/workouts'
+import { stepForKeyExercise } from '../data/progressions'
 import { kitAt } from './plan/trainingPlace'
 import { readTodayChoice } from './plan/todayChoice'
 import { latestSkillPartial, skillPlanVersion } from './skillSession'
+import { conservative } from './gym/draft'
+
+export const isMaximumRound = (block: Workout['blocks'][number]) => block.role === 'attempt' || block.retest === true
 
 /** Start, or recheck, the actual remaining rounds using the equipment and readiness available now. */
 export function resumeSkillWorkout(state: AppState, id: string, checkIn?: CheckIn, now = Date.now()) {
@@ -13,21 +17,29 @@ export function resumeSkillWorkout(state: AppState, id: string, checkIn?: CheckI
   const location = state.gym?.locations.find((place) => place.id === placeId)
   const here = location ? kitAt(state, location) : state.profile.equipment
   const kit = location?.id === 'home' ? [...new Set([...state.profile.equipment, ...here])] : here
-  const request: WorkoutRequest = { source: session.workoutKind, resumeSessionId: id, skills: left.skills,
+  const youth = conservative(state.profile, now)
+  const practice = youth ? left.blocks.filter((b) => !isMaximumRound(b)) : left.blocks
+  const maximumOnly = practice.length !== left.blocks.length && !practice.some((b) => b.section !== 'warmup' && b.section !== 'cooldown')
+  const originalHold = (maximumOnly || session.workoutKind === 'test') && left.blocks.find((b) => b.section === 'main')
+  const step = originalHold && stepForKeyExercise(originalHold.exerciseId)
+  const request: WorkoutRequest = { source: maximumOnly ? 'test' : session.workoutKind, resumeSessionId: id, skills: left.skills,
+    ...(step ? { stepId: step.id } : {}),
     kit, ...(location ? { placeId: location.id } : {}), ...(left.focus ? { focus: left.focus } : {}) }
   const current = finalizeWorkoutWithPlan(state, request, checkIn, now)
   const restrictedTest = session.workoutKind === 'test' && current.workout.kind !== 'test'
   const recovery = isPainSafe(current.workout)
-  if ((recovery && !left.recovery) || restrictedTest) {
+  if ((recovery && !left.recovery) || restrictedTest || maximumOnly) {
     const workout = { ...current.workout, request, adjustments: [...(current.workout.adjustments ?? []),
-      'Your saved session stays in history. Today’s check-in calls for a separate, lighter workout.'] }
+      youth && current.workout.id.startsWith('form-check-') ? 'Your earlier sets are saved. Today’s form check uses a comfortable working hold.'
+        : 'Your saved session stays in history. Today’s check-in calls for a separate, lighter workout.'] }
     return { workout, plan: current.plan }
   }
   const allowed = (b: Workout['blocks'][number]) => hasEquipmentFor(b.exerciseId, kit) &&
     (!recovery || current.workout.blocks.some((safe) => safe.exerciseId === b.exerciseId && safe.section === b.section))
-  const blocks = left.blocks.filter(allowed)
+  // Old automatic sessions can still carry an unperformed max re-test. Keep the other prescribed rounds.
+  const blocks = practice.filter(allowed)
   if (!blocks.some((b) => b.section !== 'warmup' && b.section !== 'cooldown')) return undefined
-  const deferred = left.blocks.filter((b) => !allowed(b))
+  const deferred = practice.filter((b) => !allowed(b))
   const preset = { ...request, ...(left.gymAfter ? { gymAfter: left.gymAfter } : {}) }
   const minutes = estimateMinutes(blocks, state.settings.stopLatencySec, state.settings.phoneWithinReach)
   const saved: Workout = { id: (left.recovery ? 'pain-safe-recovery-continue-' : 'continue-') + id, name: session.workoutName, kind: session.workoutKind,

@@ -18,6 +18,22 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    date: '2026-11-30',
+    title: 'Bring your own planche practice into the plan',
+    area: 'coach',
+    notes: [
+      'In Train, choose Log outside practice to enter a whole visit. Mix free holds, band work, different sides and rep exercises. Enter tenths of a second, add the effort for each set, and choose when and where you trained.',
+      'Your free-hold record now comes from sets without reported assistance. If a band or partner set replaced it before, the app restores the earlier record from your history. Log the band and anchor to see your last hold with the same setup.',
+      'After you film an assisted hold, Progress also pins the first free hold you confirm on video. Your first free hold stays available to compare after you beat it.',
+      'One-leg planche coaching uses what each side has held, including when you trained them on different days. The weaker side helps set the working target and when to introduce straddle practice. See both sides by surface in Path and Progress.',
+      'The starting assessment now distinguishes a 10–11 second one-leg hold from a hold of 12 seconds or longer. If you can hold one-leg but have never held a straddle, the first workout keeps your working sets on one-leg and offers a short straddle entry.',
+      'For teens and anyone who skips the age question, the skill check warms you up and uses a controlled working hold. Consistent, comfortable practice can move your working target forward. You can save a form check without a camera.',
+      'The coach counts outside planche sets and gym presses on the day you did them when scheduling your next hard session. After a break, the regular split rebuilds before catch-up work returns.',
+      'With a single kettlebell, Pull can use a one-arm row and a horn curl, and Push can use a two-hand overhead triceps extension. A ring setup now gives you a feet-grounded triceps option.',
+      'Home and Train show how long the planned lifting should take alongside the time you have. When a game protects your legs, choosing Lower explains the conflict and offers an available training day you can start.',
+    ],
+  },
+  {
     date: '2026-11-29',
     title: 'Pick up an interrupted hold and track lifts on the day you did them',
     area: 'training',

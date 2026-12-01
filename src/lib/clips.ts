@@ -361,6 +361,30 @@ export async function setPinned(key: string, pinned: boolean, pinSource: 'auto' 
   }
 }
 
+/** Make the pin decisions against one library snapshot. A failed write also rolls back the expiry sweep. */
+export async function maintainClipPins(
+  decide: (library: ClipMeta[]) => { pin: string[]; unpin: string[] },
+  sweepExpired: boolean,
+): Promise<void> {
+  const { changed, removed } = await withTx(sweepExpired ? [META, BLOBS] : [META], 'readwrite', async (tx) => {
+    const store = tx.objectStore(META)
+    const rows = await reqAsPromise(store.getAll() as IDBRequest<StoredClipMeta[]>)
+    if (!rows.length) return { changed: 0, removed: 0 }
+    const legacy = legacyPins()
+    const plan = decide(rows.map((row) => portableMeta(row, legacy)))
+    const byKey = new Map(rows.map((row) => [row.key, row]))
+    for (const [pinned, keys] of [[true, plan.pin], [false, plan.unpin]] as const) {
+      for (const key of keys) {
+        const row = byKey.get(key)
+        if (row && resolvePin(row, legacy).pinSource !== 'manual') store.put({ ...row, pinned, pinSource: 'auto' })
+      }
+    }
+    return { changed: plan.pin.length + plan.unpin.length, removed: sweepExpired ? await evictOldClips(tx, Date.now()) : 0 }
+  })
+  if (removed) notifyClipLibrary()
+  else if (changed) notifyClipLibrary('auto-pins')
+}
+
 /** Make room inside the same transaction that will commit the replacement recording. */
 async function evictOldClips(tx: IDBTransaction, now: number, exerciseId?: string, incoming = false): Promise<number> {
   const metas = tx.objectStore(META)
@@ -410,21 +434,6 @@ export async function saveClip(exerciseId: string, blob: Blob, seconds: number, 
   }
   notifyClipLibrary()
   return key
-}
-
-/**
- * Drop anything past the retention window, plus anything beyond the per-
- * exercise cap. Runs after each save and on app start so storage cannot creep
- * up over months of training.
- */
-export async function pruneClips(exerciseId?: string): Promise<number> {
-  try {
-    const removed = await withTx([META, BLOBS], 'readwrite', (tx) => evictOldClips(tx, Date.now(), exerciseId))
-    if (removed) notifyClipLibrary()
-    return removed
-  } catch {
-    return 0
-  }
 }
 
 export async function clipsTotalBytes(): Promise<number> {

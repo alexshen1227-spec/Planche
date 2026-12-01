@@ -44,6 +44,7 @@ import {
   restFamilyOf,
   setsPerMuscle,
   skillSetLoading,
+  trainedThroughWeek,
   volumeTarget,
   type Credit,
   type MuscleSetSources,
@@ -619,11 +620,8 @@ export function gymToday(state: AppState, opts: { now: number; minutes: number; 
     }
   }
   const notes: string[] = []
-  const sport = d.sameDay ?? d.legsCovered ?? d.upcoming
-  if (sport) {
-    const when = d.sameDay ? (sport.at > now ? 'later today' : 'today') : d.legsCovered ? `on ${dayName(sport.at)}` : 'tomorrow'
-    notes.push(`Legs out: ${namedSport(sport)} ${when}.`)
-  }
+  const sport = legSport(d, now)
+  if (sport) notes.push(`Legs out: ${sport}.`)
   // A picked focus that presses (or pulls) inside the rest rule still builds — it is the athlete's pick — and says so.
   for (const f of picked ? focusFamilies(picked) : []) {
     const names = familyNames(skills, f)
@@ -760,6 +758,12 @@ function pickPresses(state: AppState, skill: SkillId, now: number, request?: Pic
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const dayName = (t: number) => DAY_NAMES[new Date(t).getDay()]
+function legSport(d: DayCtx, now: number): string | undefined {
+  const sport = d.sameDay ?? d.legsCovered ?? d.upcoming
+  if (!sport) return undefined
+  const when = d.sameDay ? (sport.at > now ? 'later today' : 'today') : d.legsCovered ? `on ${dayName(sport.at)}` : 'tomorrow'
+  return `${namedSport(sport)} ${when}`
+}
 const skillName = (s: SkillId) => (s === 'frontlever' ? 'front lever' : s === 'ninety' ? '90° hold' : s)
 const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1)
 
@@ -823,6 +827,8 @@ export interface TodayPlan {
     routine?: GymRoutine
     catchUp?: CatchUpContext
     minutes: number
+    /** The actual lifts, warm-up and rests. The minutes field is the time available. */
+    estimatedMin?: number
     focus: GymFocus
     avoidJoints: Joint[]
     volumeFactor: number
@@ -3086,6 +3092,7 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
         youth,
         goals: prefs.goals,
         musclesOff: off,
+        athleteMusclesOff: prefs.musclesOff,
         ...(spared.length ? { spare: spared } : {}),
         priority,
         weeklyPriority: extra,
@@ -3904,7 +3911,8 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
   // an unlogged catch-up into the future or give one to a day that already ended.
   let catchUp: CatchUpContext | undefined
   const day = days[0]
-  if (final[0].kind === 'gym' && !gymDone && !day.pain && !day.niggle && !day.held && day.factor >= 1 && !capacity.introductory) {
+  if (final[0].kind === 'gym' && !gymDone && !day.pain && !day.niggle && !day.held && day.factor >= 1 && !capacity.introductory &&
+      trainedThroughWeek(state.sessions, recentGym, now)) {
     const reserved: Credit = { ...final[0].credit }
     for (const next of days.slice(1, 3)) {
       const slot = final[next.index]
@@ -4081,6 +4089,8 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
     const work = focus ? liftCredit(d, slot.gymMin, focus, spare, steerDay?.priority) : {}
     const selected = d.index === 0 && opts.todayFocus && focus && at
       ? buildAt(d, slot.gymMin, focus, spare, steerDay?.priority) : undefined
+    const estimatedMin = remainingLifts.find((lift) => lift.at === d.at)?.estimatedMin
+    const sport = focus === 'lower' ? legSport(d, now) : undefined
     const located = calPlace && (fixed || calPlace.id !== 'home') && !slot.placeId ? { ...slot, placeId: calPlace.id } : slot
     const plan = assembleDay(state, prefs, d, located, focus, d.index === 0 ? weekSets : null, ctx.lastHit, skills, {
       ...(d.index === 0 && catchUp ? { catchUp } : {}),
@@ -4089,8 +4099,11 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
       ...(calKit ? { calKit } : {}),
       notes: d.index === 0 && catchUpReason ? [...notes.long, catchUpReason] : notes.long,
       work,
+      estimatedMin,
       ...(selected && !selected.items.length && focus && at ? {
-        gymUnavailable: `No ${FOCUS_LABEL[focus]} exercises fit at ${at.name} with today’s equipment, time and settings. Choose another focus or place.`,
+        gymUnavailable: sport
+          ? `Lower body is unavailable today because of ${sport}. Choose another gym focus.`
+          : `No ${FOCUS_LABEL[focus]} exercises fit at ${at.name} with today’s equipment, time and settings. Choose another focus or place.`,
       } : {}),
       // Today picked as a gym day needs only the place: the athlete asked for it.
       wantsGym: (gymWanted || (d.index === 0 && (slot.why === 'picked' || slot.why === 'followed') && slot.kind === 'gym')) && Boolean(at),
@@ -4219,6 +4232,7 @@ interface DayExtra {
   catchUp?: CatchUpContext
   work: Credit
   gymUnavailable?: string
+  estimatedMin?: number
   sharedSkillDay: boolean
   place?: GymLocation
   notes: string[]
@@ -4619,6 +4633,7 @@ function assembleDay(
     ...(readiness ? { readiness } : {}),
     gym: {
       minutes: slot.gymMin,
+      ...(extra.estimatedMin !== undefined ? { estimatedMin: extra.estimatedMin } : {}),
       focus,
       ...(extra.catchUp ? { catchUp: extra.catchUp } : {}),
       ...(extra.routine ? { routine: extra.routine } : {}),

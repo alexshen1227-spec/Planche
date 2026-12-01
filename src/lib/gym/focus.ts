@@ -72,6 +72,10 @@ function exerciseFamily(ex: Pick<GymExercise, 'pattern' | 'primary'>): Family | 
   return ex.pattern === 'throw' && ex.primary.includes('chest') ? 'push' : families[ex.pattern]
 }
 
+export function lowerBodyMovement(ex: Pick<GymExercise, 'pattern' | 'primary'>): boolean {
+  return exerciseFamily(ex) === 'lower'
+}
+
 /** Membership in a split's normal exercise list. Free-weight pullovers can train the chest as well as the lats,
  * so they belong to Upper and Full. A separately labelled catch-up can use a movement outside this list. */
 export function fitsGymFocus(focus: GymFocus, ex: Pick<GymExercise, 'pattern' | 'primary' | 'explosive'> & Partial<Pick<GymExercise, 'secondary'>>): boolean {

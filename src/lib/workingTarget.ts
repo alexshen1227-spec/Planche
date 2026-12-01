@@ -1,7 +1,9 @@
 import type { AppState, StepDef, StepId } from '../types'
 import { STEP_BY_ID } from '../data/progressions'
+import { EXERCISE_BY_ID } from '../data/exercises'
 import { defaultSurface } from '../data/equipment'
-import { capacityTimerBest, completedBaseTarget, learningSeries, measuredLevel, qualifyingProgress } from './progression'
+import { capacityTimerBest, completedBaseTarget, learningSeries, measuredLevel, MEASUREMENT_FRESH_DAYS, qualifyingProgress, recentSideCapacity } from './progression'
+import { reportedHold } from './assessment'
 import { capacityOn, settled, toldHold } from './bridge'
 import { median } from './signals'
 
@@ -60,7 +62,14 @@ export function setToSetCeiling(step: StepDef | undefined, exerciseId: string): 
 export function adaptiveTarget(state: AppState, stepId: StepId, now = Date.now()): number {
   const step = STEP_BY_ID[stepId]
   const surface = defaultSurface(state.profile.equipment, state.profile.preferredSurface)
-  const series = learningSeries(state, stepId, surface, now)
+  const sides = recentSideCapacity(state, stepId, surface, now)
+  if (sides && (sides.split || !sides.paired || sides.transferred || sides.value === 0)) {
+    const ceiling = sides.paired && !sides.transferred ? workingCeiling(step) : step.startSec
+    return clamp(Math.round(Math.max(0.6 * sides.value, sides.floor)), 1, ceiling)
+  }
+  const perSide = EXERCISE_BY_ID[step.keyExerciseId]?.perSide
+  const comparable = perSide ? { sessions: state.sessions.filter((s) => s.endedAt >= now - MEASUREMENT_FRESH_DAYS * 86_400_000) } : state
+  const series = learningSeries(comparable, stepId, surface, now)
   // Sessions stopped at their targets are right-censored: they say "at least
   // this much". They may not pull the estimate below where the athlete was
   // last measured — a re-test, an attempt, a set that went past or fell short
@@ -81,13 +90,15 @@ export function adaptiveTarget(state: AppState, stepId: StepId, now = Date.now()
     // but it is still useful as a safety ceiling. A beginner with a real 3s
     // tuck should not receive generic 5s working sets merely because the clip
     // failed.
-    const timerBest = capacityTimerBest(state, stepId) ?? 0
+    const timerBest = capacityTimerBest(state, stepId, now) ?? 0
     if (timerBest > 0) return clamp(Math.round(timerBest * 0.6), 1, step.startSec)
-    const answered = state.assessment?.answers[step.keyExerciseId]
+    const freshAnswer = !perSide || (state.assessment && state.assessment.at <= now && now - state.assessment.at <= MEASUREMENT_FRESH_DAYS * 86_400_000)
+    const answered = freshAnswer ? reportedHold(state.assessment?.answers, step.keyExerciseId) : undefined
     if (answered !== undefined) {
       // "Can't hold it yet" is not a reason to prescribe the conventional
       // start anyway. A short hold at an easier lean is the honest dose; the
       // block note says how to make it easier.
+      if (answered === 0 && step.skill === 'planche' && step.order >= STEP_BY_ID.advtuck.order) return 1
       return answered > 0 ? clamp(Math.round(answered * 0.6), 1, step.startSec) : Math.min(step.startSec, 5)
     }
     return step.startSec
@@ -141,7 +152,7 @@ export function workingTarget(
   const step = STEP_BY_ID[stepId]
   const base = adaptiveTarget(state, stepId, now)
   const target = clamp(Math.round(base * targetFactor), 1, workingCeiling(step))
-  const capacity = capacityOn(state, stepId)
+  const capacity = capacityOn(state, stepId, now)
   const cap = capacity !== undefined ? Math.max(1, Math.floor(capacity)) : Infinity
   return { sec: Math.min(target, cap), heldByCapacity: cap < target }
 }

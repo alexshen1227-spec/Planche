@@ -6,17 +6,22 @@ import { EXERCISE_BY_ID } from '../data/exercises'
 import { fmtDate, fmtHold, fmtTime } from '../lib/time'
 import { ClipComparison } from './ClipComparison'
 import { ClipPlayer } from './ClipPlayer'
+import { ASSIST_LABEL } from './SetupRow'
+import { surfaceLabel } from '../data/equipment'
 
 const nameOf = (clip: ProgressClip) => EXERCISE_BY_ID[clip.exerciseId]?.name ?? clip.exerciseId
 function clipLabel(c: ProgressClip) {
   const reps = c.set?.kind === 'reps' ? c.set.value : c.reps
   const dose = reps === undefined ? fmtHold(c.set?.value ?? c.seconds) : `${reps} ${reps === 1 ? 'rep' : 'reps'}`
-  return `${fmtDate(c.at)} · ${fmtTime(c.at)} · ${dose}${c.set?.side ? ` · ${c.set.side}` : ''}`
+  const set = c.set
+  return [fmtDate(c.at), fmtTime(c.at), dose, set?.side, set?.surface && surfaceLabel(set.surface),
+    set?.assist && ASSIST_LABEL[set.assist], set?.assistNote].filter(Boolean).join(' · ')
 }
 function reasonFor(c: ProgressClip) {
   if (c.pinned && (!c.reason || c.pinSource === 'manual')) return 'Pinned reference'
   switch (c.reason) {
     case 'first hold': return 'First filmed hold'
+    case 'first free hold': return 'First free hold you confirmed'
     case 'best verified hold': return `Best verified hold · ${fmtHold(c.credited!)}`
     case 'first rep set': return 'First filmed rep set'
     case 'best reviewed reps': return `Best reviewed set · ${c.credited} reps`
@@ -81,7 +86,7 @@ export function ProgressClips({ hideWhenEmpty = false }: { hideWhenEmpty?: boole
     <h3 id="clip-history-heading" className="font-display text-title3 font-semibold text-ink">Skill clips over time</h3>
     {library === null ? <p className="mt-2 text-footnote text-ink2" role="status">Loading recordings…</p> :
       !right ? <p className="mt-2 text-footnote text-ink2">Saved recordings appear here on this device. With two clips, you can replay and scrub them together.</p> : <>
-        <p className="mt-1 text-footnote text-ink2">The app pins firsts, reviewed bests and a few recordings between them on this device.
+        <p className="mt-1 text-footnote text-ink2">The app pins firsts, reviewed bests and a few recordings between them. After assisted practice, it also keeps your first confirmed free hold.
           Unpinned clips clear after {CLIP_RETENTION_DAYS} days or when a movement’s clip limit is reached.</p>
         <label className="mt-3 block text-footnote font-semibold text-ink2">Movement
           <select className="mt-1 block min-h-11 w-full rounded-control border border-line bg-raised px-2 text-body font-normal text-ink"

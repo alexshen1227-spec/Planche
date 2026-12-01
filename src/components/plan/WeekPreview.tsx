@@ -13,7 +13,7 @@ import type { SkillId } from '../../types'
 import { usePlanClock } from '../../lib/plan/usePlanClock'
 import { recordedTrainingDay, skillDayWords, skillWeekLines } from '../../lib/plan/skillWeek'
 import { useDayMarks, useNextBlock } from '../../lib/plan/nextBlock'
-import { dayStage, remainingLifts, type GymPreset } from '../../lib/plan/screens'
+import { dayStage, gymTimeLine, remainingLifts, type GymPreset } from '../../lib/plan/screens'
 import { latestSkillPartial } from '../../lib/skillSession'
 
 const SHORT: Record<SkillId, string> = {
@@ -120,7 +120,9 @@ export function WeekPreview({ week: given, hideTitle = false }: { week?: WeekAhe
                 {sportLabel ? (
                   <span className="rounded-md border border-line px-1 py-0.5 text-caption leading-tight text-ink2">{sportLabel}</span>
                 ) : null}
-                {!logged && !plan.rest ? <span className="mt-auto text-caption tnum text-ink3">{plan.minutes}′</span> : null}
+                {!logged && !plan.rest && (plan.gym || plan.skill) ? <span className="mt-auto text-caption tnum text-ink3">
+                  {plan.gym ? plan.gym.estimatedMin === undefined ? `≤${plan.minutes}′` : `~${plan.gym.estimatedMin + (opener ? plan.skill!.minutes : 0)}′` : `${plan.minutes}′`}
+                </span> : null}
                 {!logged && movedFrom && <span className="sr-only">Takes over {movedFrom}’s missed work.</span>}
               </button>
             </li>
@@ -136,7 +138,7 @@ export function WeekPreview({ week: given, hideTitle = false }: { week?: WeekAhe
                 {v.name}{v.places.length > 0 && ` at ${v.places.join(' / ')}`} · {v.sets} working {v.sets === 1 ? 'set' : 'sets'}{v.partial && ' · partial workout'}
               </li>)}
             </ul> : <p className="text-caption text-ink2">No workout logged today.</p>}
-            {stage === 'lifts-next' && <p className="mt-2 text-caption font-semibold text-ink">Lifts still to do{nextLifts ? ` · ${nextLifts.routine?.name ?? FOCUS_LABEL[nextLifts.focus]} · ${nextLifts.minutes} min` : ''}</p>}
+            {stage === 'lifts-next' && <p className="mt-2 text-caption font-semibold text-ink">Lifts still to do{nextLifts ? ` · ${nextLifts.routine?.name ?? FOCUS_LABEL[nextLifts.focus]} · ${nextLifts.minutes} min available` : ''}</p>}
             {partialRounds !== undefined && <p className="mt-2 text-caption font-semibold text-ink">{partialRounds} skill {partialRounds === 1 ? 'set' : 'sets'} left in the saved workout.</p>}
           </> : <>
           <p className="text-caption font-semibold text-ink2">
@@ -144,6 +146,7 @@ export function WeekPreview({ week: given, hideTitle = false }: { week?: WeekAhe
             {location ? ` · ${location.name}` : ''}
             {selected.movedFrom ? ` · takes over ${selected.movedFrom}’s missed work` : ''}
           </p>
+          {selected.plan.gym && <p className="mt-1 text-caption text-ink2">{gymTimeLine(selected.plan.gym, selected.plan.skill?.opener ? selected.plan.skill.minutes : undefined)}</p>}
           <ul className="mt-1 space-y-1">
             {selected.why.map((w) => (
               <li key={w} className="text-caption leading-snug text-ink2">

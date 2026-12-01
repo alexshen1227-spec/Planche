@@ -20,6 +20,42 @@ function newDevice(legacy: Record<string, string> = {}) {
 beforeEach(() => newDevice())
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
+it('keeps the original band practice and first confirmed free hold through clip expiry and later records', async () => {
+  const day = 86_400_000
+  const today = Date.now()
+  const clips = ['band', 'first-free', 'best', 'ordinary'].map((key, i) => {
+    const { meta, blob } = recording(key, i)
+    return { meta: { ...meta, at: today - (100 - i) * day }, blob }
+  })
+  await restoreClipBackup(clips, () => true)
+  const sessions: Session[] = clips.slice(0, 3).map(({ meta }, i) => ({
+    id: 's-' + meta.key, workoutName: 'Training', workoutKind: 'auto', stepId: 'tuck', startedAt: meta.at, endedAt: meta.at,
+    sets: [{ exerciseId: meta.exerciseId, at: meta.at, target: 3, value: [18, 2, 9][i], section: 'main', kind: 'hold',
+      ...(i === 0 ? { assist: 'band' as const } : {}), clipKey: meta.key,
+      form: { rating: 'clean', confirmed: true, flightConfirmed: i > 0, auto: { confidence: 0.9, issues: [], cleanRatio: 1, cleanSeconds: [18, 2, 9][i] } } }],
+  }))
+  // An archived library can be over its retention age on the first open.
+  // Even a failure after its first pin write must keep every original byte for retry.
+  const before = await listClips()
+  const put = IDBObjectStore.prototype.put
+  let writes = 0
+  const full = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+    if (++writes === 2) throw new DOMException('Storage full', 'QuotaExceededError')
+    return put.call(this, value, key)
+  })
+  await expect(syncMilestonePins({ sessions }, true)).rejects.toThrow()
+  full.mockRestore()
+  expect(await listClips()).toEqual(before)
+  for (const c of clips) expect(await (await getClipBlob(c.meta.key))?.text()).toBe(await c.blob.text())
+  await syncMilestonePins({ sessions }, true)
+  expect((await listClips()).map((c) => [c.key, c.pinSource]).sort()).toEqual([
+    ['band', 'auto'], ['best', 'auto'], ['first-free', 'auto'],
+  ])
+  expect(await chooseClipPin('first-free', false)).toBe(true)
+  await syncMilestonePins({ sessions })
+  expect((await listClips()).find((c) => c.key === 'first-free')).toMatchObject({ pinned: false, pinSource: 'manual' })
+})
+
 it('refreshes a sibling window after an added or deleted clip and receives automatic pin updates', async () => {
   const opened: BroadcastChannel[] = []
   const tab = Object.assign(new EventTarget(), { BroadcastChannel: class extends BroadcastChannel {

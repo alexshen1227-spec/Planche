@@ -7,7 +7,7 @@ export interface PerformedSetVisit {
 }
 
 /** Older logs with a missing or pre-workout clock belong to their saved workout. */
-export function performedAt(session: GymSession, set: GymSet): number {
+export function performedAt(session: { startedAt: number }, set: { at?: number }): number {
   return Math.max(session.startedAt, set.at ?? session.startedAt)
 }
 

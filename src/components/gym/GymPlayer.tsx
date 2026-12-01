@@ -319,18 +319,21 @@ export function GymPlayer({
     const rested = (e: GymExercise) => jointsToRest(e.id).filter((j) => draft.avoidJoints?.includes(j))
     const byJoint = hidden.filter((e) => rested(e).length > 0)
     const byMuscle = hidden.filter((e) => !rested(e).length && e.primary.some((m) => draft.musclesOff?.includes(m)))
+    const switched = byMuscle.filter((e) => e.primary.some((m) => gym.prefs?.musclesOff.includes(m))).length
+    const protectedMuscles = byMuscle.length - switched
     const byKit = hidden.filter((e) => !rested(e).length && !e.primary.some((m) => draft.musclesOff?.includes(m)) && needsUnavailableGear(e, location, blockedGear))
     const byGate = hidden.length - byJoint.length - byMuscle.length - byKit.length
     const joints = [...new Set(byJoint.flatMap(rested))].map((j) => j.replace('-', ' '))
     const parts = [
       ...(byJoint.length ? [`${byJoint.length} that ${byJoint.length === 1 ? 'loads' : 'load'} your ${joinWords(joints)}`] : []),
-      ...(byMuscle.length ? [`${byMuscle.length} that ${byMuscle.length === 1 ? 'works' : 'work'} a muscle you switched off`] : []),
+      ...(switched ? [`${switched} that ${switched === 1 ? 'works' : 'work'} a muscle you switched off`] : []),
+      ...(protectedMuscles ? [`${protectedMuscles} using muscles resting today`] : []),
       ...(byKit.length ? [`${byKit.length} using equipment unavailable this visit`] : []),
       ...(byGate > 0 ? [`${byGate} speed and power ${byGate === 1 ? 'movement' : 'movements'} you have not built up to yet`] : []),
     ]
     return parts.length ? `Kept out today: ${joinWords(parts)}.` : undefined
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [avoidKey, offKey, location, blockedGear])
+  }, [avoidKey, offKey, location, blockedGear, gym.prefs?.musclesOff])
   const inSessionKey = draft.items.filter((it) => !it.held).map((it) => it.exerciseId).join(' ')
   const inSession = useMemo(() => (inSessionKey ? inSessionKey.split(' ') : []), [inSessionKey])
   const swapId = sh?.kind === 'swap' && sh.item !== undefined ? draft.items[sh.item]?.exerciseId : undefined

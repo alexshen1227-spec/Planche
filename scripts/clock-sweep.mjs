@@ -49,13 +49,19 @@ for (const entry of DATES) {
     encoding: 'utf8',
     shell: true,
   })
-  const out = `${run.stdout ?? ''}${run.stderr ?? ''}`
+  const out = `${run.stdout ?? ''}${run.stderr ?? ''}`.replace(/\x1b\[[0-9;]*m/g, '')
   const summary = out.split('\n').filter((line) => /^\s*Tests\s/.test(line)).pop()?.trim() ?? 'no summary'
   const broken = out.split('\n').filter((line) => /^\s*[×✗]/.test(line)).map((line) => line.trim())
   const ok = run.status === 0
   if (!ok) failed += 1
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${entry}  ${summary}`)
   for (const line of broken.slice(0, 10)) console.log(`        ${line}`)
+  if (!ok && !broken.length) {
+    const lines = out.split(/\r?\n/)
+    const error = lines.findIndex((line) => /\bFAIL\b|Unhandled Error|Error:|Failed Suites|FATAL ERROR/i.test(line))
+    const details = error >= 0 ? lines.slice(error, error + 16) : lines.filter((line) => line.trim()).slice(-12)
+    console.log(run.error?.message ?? (details.join('\n') || `Exited with ${run.status ?? run.signal}`))
+  }
 }
 console.log(failed ? `\n${failed} of ${DATES.length} dates failed.` : `\nAll ${DATES.length} dates passed.`)
 process.exit(failed ? 1 : 0)

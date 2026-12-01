@@ -2,6 +2,8 @@ import { EXERCISE_BY_ID } from '../data/exercises'
 import { STEP_BY_ID } from '../data/progressions'
 import type { AppState, AutoForm, FormCheck, FormIssue, FormRating, Session, SetLog, StepId, TrainingSurface } from '../types'
 import { trustedCameraEvidence } from './formEvidence'
+import { isAssisted } from './records'
+export { isAssisted } from './records'
 import { addDays, dayKey } from './time'
 import { PROGRESSION_STOP_LATENCY_SEC, WALK_BACK_MAX_SEC } from './sessionTiming'
 
@@ -443,11 +445,6 @@ export function humanRating(form: FormCheck | undefined): FormRating | undefined
   if (form.confirmed === true) return form.rating
   if (form.confirmed === undefined && !form.auto) return form.rating
   return undefined
-}
-
-/** Reported assistance makes it a different task; unknown (older records) does not block. */
-export function isAssisted(set: Pick<SetLog, 'assist'>): boolean {
-  return set.assist !== undefined && set.assist !== 'none'
 }
 
 /**
@@ -897,12 +894,15 @@ export function unfinishedHoldSample(session: Session, stepId: StepId): boolean 
 }
 
 /** A timer record stays in History even when its source set cannot establish a working target. */
-export function capacityTimerBest(state: Pick<AppState, 'sessions' | 'prs'>, stepId: StepId): number | undefined {
+export function capacityTimerBest(state: Pick<AppState, 'sessions' | 'prs'>, stepId: StepId, now = Infinity): number | undefined {
   const key = STEP_BY_ID[stepId].keyExerciseId
   const mark = state.prs[key]
-  if (!mark) return undefined
+  // Older aggregate records contain the longest hold on either side. They cannot
+  // establish the matched capacity used for a two-sided prescription.
+  if (!mark || mark.at > now || EXERCISE_BY_ID[key]?.perSide) return undefined
   const source = state.sessions.find((s) => s.endedAt === mark.at && s.sets.some((x) => x.exerciseId === key && x.value === mark.value))
-  if (source && (unfinishedHoldSample(source, stepId) || source.sets.filter((x) => x.exerciseId === key && x.value === mark.value).every(endedForNonCapacityReason))) return undefined
+  if (source && (unfinishedHoldSample(source, stepId) || !source.sets.some((x) => x.exerciseId === key && x.value === mark.value &&
+    x.kind === 'hold' && comparableSupportSet(x, now) && cleanOrUnrated(x)))) return undefined
   return mark.value
 }
 
@@ -1284,6 +1284,66 @@ export function learningValueFromCamera(session: Session, stepId: StepId, value:
  * that would have measured them again.
  */
 export const MEASUREMENT_FRESH_DAYS = 42
+
+/** Working capacity is limited by the less capable side, even when it trained on a different day.
+ * Keep the underlying visits independent for form verification, trends and strategy comparisons. */
+export function recentSideCapacity(state: Pick<AppState, 'sessions'>, stepId: StepId, preferred: TrainingSurface, now: number) {
+  const key = STEP_BY_ID[stepId].keyExerciseId
+  if (!EXERCISE_BY_ID[key]?.perSide) return undefined
+  type Side = NonNullable<SetLog['side']>
+  const history = new Map<TrainingSurface | null, Record<Side, LearningPoint[]>>()
+  const lastWork = new Map<TrainingSurface | null, Partial<Record<Side, number>>>()
+  const since = now - MEASUREMENT_FRESH_DAYS * 86_400_000
+  const visits = [...state.sessions].filter((s) => s.endedAt >= since && s.startedAt <= now && s.workoutName !== 'Quick Log' && s.workoutKind !== 'micro')
+    .sort((a, b) => a.startedAt - b.startedAt)
+  for (const visit of visits) {
+    const recorded = visit.sets.filter((s) => s.exerciseId === key && s.side && s.kind === 'hold' && s.section === 'main' &&
+      s.at >= since && comparableSupportSet(s, now))
+    if (!recorded.length || unfinishedHoldSample(visit, stepId)) continue
+    // A side that slipped still trained in this visit. Keep its shortfall in the
+    // same-visit target reader, while only controlled holds can establish capacity.
+    for (const set of recorded) {
+      const surface = set.surface ?? null
+      const last = lastWork.get(surface) ?? {}
+      last[set.side!] = Math.max(last[set.side!] ?? 0, set.at)
+      lastWork.set(surface, last)
+    }
+    const work = recorded.filter(cleanOrUnrated)
+    for (const surface of new Set(work.map((s) => s.surface ?? null))) {
+      const sides = history.get(surface) ?? { left: [], right: [] }
+      const comparable = { ...visit, sets: work }
+      for (const side of ['left', 'right'] as const) {
+        const sample = work.filter((s) => (s.surface ?? null) === surface && s.side === side)
+        if (!sample.length) continue
+        const { value, floorAt } = sessionLearningPoint(comparable, stepId, { surface, side })
+        // Missing a side and trying it but being unable to hold it are different.
+        if (value <= 0 && !sample.some((s) => s.value === 0 && endedAtLimit(s))) continue
+        sides[side].push({ at: Math.max(...sample.map((s) => s.at)), value, ...(floorAt !== null ? { cappedAt: floorAt } : {}) })
+      }
+      if (sides.left.length || sides.right.length) history.set(surface, sides)
+    }
+  }
+  const other = preferred === 'floor' ? 'parallettes' : 'floor'
+  const surface = history.has(preferred) ? preferred : history.has(null) ? null : other
+  const sides = history.get(surface)
+  if (!sides) return undefined
+  const level = (points: LearningPoint[]) => {
+    if (!points.length) return undefined
+    points.sort((a, b) => a.at - b.at)
+    const measured = measuredLevel(points, now)
+    // Completed targets after the latest measurement are lower bounds. An older
+    // high target cannot overrule newer repeated efforts that came up short.
+    const lastMeasurement = points.filter((p) => p.cappedAt === undefined).at(-1)?.at ?? -Infinity
+    return Math.max(measured ?? 0, ...points.filter((p) => p.at > lastMeasurement).map((p) => p.value))
+  }
+  const left = level(sides.left), right = level(sides.right)
+  const value = Math.min(left ?? Infinity, right ?? Infinity)
+  const lastLeft = sides.left.at(-1), lastRight = sides.right.at(-1)
+  const paired = left !== undefined && right !== undefined
+  const seen = lastWork.get(surface)!
+  return { value, left, right, paired, surface, transferred: surface === other,
+    split: paired && dayKey(seen.left!) !== dayKey(seen.right!), floor: Math.min(lastLeft?.cappedAt ?? 0, lastRight?.cappedAt ?? 0) }
+}
 
 /**
  * Where a series' measurements put the athlete: the latest one, unless it is

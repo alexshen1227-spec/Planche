@@ -22,6 +22,8 @@ const night = new Date(2026, 10, 29, 23, 58).getTime() // Sunday into Monday
 const morning = night + 4 * 60_000
 const expiry = night + NEXT_BLOCK_HOURS * 3_600_000
 const startedAt = night - 15 * 60_000
+// The first navigation imports the real Train and workout screens in this test.
+const lazyScreen = { timeout: 8000 }
 const squat = sessionFromDraft({
   id: 'night-lifts', name: 'Evening lifts', locationId: 'gym', startedAt, unavailableEquipment: ['cable'],
   items: [{ exerciseId: 'goblet-squat', plan: { range: [6, 12], targetRpe: 7 }, unit: 'lb', restSec: 90,
@@ -111,9 +113,9 @@ it('opens the original gym visit from Home, checks readiness, and appends only t
   expect(screen.getByRole('button', { name: 'Continue 1 remaining set' })).toBeTruthy()
   crossMidnight()
   click('Continue 1 remaining set', offer())
-  const check = await screen.findByRole('dialog', { name: 'Before you start' })
+  const check = await screen.findByRole('dialog', { name: 'Before you start' }, lazyScreen)
   click(/Nothing hurts.*start/, check)
-  const player = await screen.findByRole('dialog', { name: 'Gym session' })
+  const player = await screen.findByRole('dialog', { name: 'Gym session' }, lazyScreen)
   expect(loadGymDraft()).toMatchObject({ id: squat.id, resumeFrom: night, locationId: 'gym', unavailableEquipment: ['cable'],
     items: [{ exerciseId: 'goblet-squat', unit: 'lb', sets: [{ done: false, reps: 9, load: 15, repsEdited: true }] }] })
   const pending = within(player).getAllByLabelText(/^Complete set /)
@@ -136,13 +138,13 @@ it('offers the same flag workout on Home and Train and logs just the owed side a
   crossMidnight()
   expect(within(offer()).getByRole('button', { name: 'Continue skill workout' })).toBeTruthy()
   fireEvent.click(screen.getAllByRole('button', { name: 'Train' })[0])
-  await screen.findByRole('group', { name: 'Minutes you have today' })
+  await screen.findByRole('group', { name: 'Minutes you have today' }, lazyScreen)
   click('Continue skill workout', offer())
-  const check = await screen.findByRole('dialog', { name: 'Readiness check-in' })
+  const check = await screen.findByRole('dialog', { name: 'Readiness check-in' }, lazyScreen)
   click(/All good/, check)
   click('Okay', check)
   click('Start session', check)
-  const player = await screen.findByRole('dialog', { name: /Evening flag practice.*training session/ })
+  const player = await screen.findByRole('dialog', { name: /Evening flag practice.*training session/ }, lazyScreen)
   click(/Begin session/, player)
   expect(within(player).getByText('Right side', { exact: true })).toBeTruthy()
   click(/lead-in$/, player)
@@ -181,7 +183,7 @@ it.each(['gym', 'skill'] as const)('lets the athlete end last night’s %s worko
   vi.setSystemTime(morning)
   mount(kind)
   fireEvent.click(screen.getAllByRole('button', { name: 'Train' })[0])
-  await screen.findByRole('group', { name: 'Minutes you have today' })
+  await screen.findByRole('group', { name: 'Minutes you have today' }, lazyScreen)
   click('End last night’s workout here', offer())
   expect(screen.queryByRole('region', { name: 'Last night’s saved workout' })).toBeNull()
   const state = stored()
@@ -207,7 +209,7 @@ it.each(['expired', 'another draft'] as const)('rechecks the requested gym worko
   vi.setSystemTime(morning)
   mount('gym')
   click('Continue 1 remaining set', offer())
-  const check = await screen.findByRole('dialog', { name: 'Before you start' })
+  const check = await screen.findByRole('dialog', { name: 'Before you start' }, lazyScreen)
   if (change === 'expired') vi.setSystemTime(expiry)
   else saveGymDraft({ id: 'other', name: 'Another visit', startedAt: morning, locationId: 'home', items: [] })
   click(/Nothing hurts.*start/, check)

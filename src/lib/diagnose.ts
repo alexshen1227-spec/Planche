@@ -216,7 +216,7 @@ export function diagnose(state: AppState, now = Date.now(), plateau?: PlateauVer
     })
   }
 
-  if (sig.daysSinceMaxTest !== null && sig.daysSinceMaxTest > 35 && state.sessions.length >= 10) {
+  if (!conservative(state.profile, now) && sig.daysSinceMaxTest !== null && sig.daysSinceMaxTest > 35 && state.sessions.length >= 10) {
     causes.push({
       id: 'testing',
       title: 'You have not tested in a while',

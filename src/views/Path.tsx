@@ -14,6 +14,7 @@ import { atPlanPlace, GOAL_HERE_TEXT, goalStanding } from '../lib/plan/screens'
 import { AddSkill } from '../components/AddSkill'
 import { barMet, cameraFreePractice, daysAtBar, holdPracticeMarks, qualifyingProgress } from '../lib/progression'
 import { maximalHoldBlockedReason } from '../data/workouts'
+import { conservative } from '../lib/gym/draft'
 import { usePlanClock } from '../lib/plan/usePlanClock'
 import { useTodayChoice } from '../lib/plan/todayChoice'
 import { useToday } from '../lib/useToday'
@@ -29,6 +30,7 @@ import { twinOf } from '../data/pressing'
 import { readJourney, type JourneyStop } from '../lib/journey'
 import { ShareProgress } from '../components/ShareProgress'
 import { MilestoneClips } from '../components/MilestoneClips'
+import { SideRecords } from '../components/SideRecords'
 import { PressMilestonePicker, pressMilestoneProgress } from '../components/PressMilestone'
 
 /** How long a step took, or how long it has been going — only when both ends have dates. */
@@ -164,8 +166,7 @@ export function Path({ startWorkout, initialSkill }: { startWorkout: (request: W
       </h1>
       <p className="mt-0.5 max-w-2xl text-body leading-relaxed text-ink2">
         {viewSkill === 'planche'
-          ? 'Eight steps from first plank to full flight. Tap any step for coaching, form cues and a max test.'
-          : `${skillDef.blurb} Tap any step for coaching, form cues and a max test.`}
+          ? 'Eight steps from first plank to full flight.' : skillDef.blurb} Tap a step for coaching and form cues. Your current step also offers a {conservative(whole.profile) ? 'form check' : 'max test'}.
       </p>
 
       <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Skill shown">
@@ -535,11 +536,12 @@ function StepDetail({
           {step.repeatDays && step.repeatDays > 1 ? ` on ${step.repeatDays} separate days` : ''}
         </span>
         <span className="rounded-full border border-line bg-raised px-3 py-1.5 text-ink2 tnum">
-          Your best:{' '}
+          {keyEx.perSide ? 'Best single side' : 'Your best'} ·{' '}
           <span className="font-medium text-ink">{pr ? `${fmtHold(pr.value)} (${fmtDate(pr.at)})` : '—'}</span>
         </span>
       </div>
 
+      {keyEx.perSide && <SideRecords exercise={keyEx} sessions={state.sessions} record={pr} />}
       <MilestoneClips stepId={step.id} />
 
       <p className="mt-4 text-body leading-relaxed text-ink2">{step.description}</p>
@@ -603,7 +605,7 @@ function StepDetail({
         {isCurrent || unverifiedGoal ? (
           testBlocked ? (
             <p className="w-full rounded-control border border-line bg-raised px-4 py-3 text-footnote leading-relaxed text-ink2">
-              No max test today — {testBlocked}. It comes back on a day you can test fresh.
+              {conservative(whole.profile) ? 'Your form check waits today' : 'No max test today'} — {testBlocked}.
             </p>
           ) : (
             <Button size="lg"
@@ -613,7 +615,7 @@ function StepDetail({
               }}
               className="inline-flex items-center gap-2 "
             >
-              <Icon name="target" size={16} /> Take the max test
+              <Icon name="target" size={16} /> {conservative(whole.profile) ? 'Do a form check' : 'Take the max test'}
             </Button>
           )
         ) : unlocked ? (

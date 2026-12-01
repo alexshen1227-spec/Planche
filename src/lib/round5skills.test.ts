@@ -69,8 +69,9 @@ const WEEK: Partial<Record<number, WorkoutRequest>> = {
   6: { source: 'auto', skills: ['frontlever', 'handstand'], minutes: 60 },
 }
 
-function season(weeks: number) {
+function season(weeks: number, birthYear = 2012) {
   let state = teen()
+  state = { ...state, profile: { ...state.profile, birthYear } }
   const truth = new Map<string, number>()
   const capOf = (exerciseId: string) => {
     if (!truth.has(exerciseId)) {
@@ -93,13 +94,13 @@ function season(weeks: number) {
     const { workout, lineup } = finalizeWorkoutWithPlan(state, request, undefined, at)
     const done = sessionFromWorkout(state, workout, lineup, at, `w-${d}`, capOf)
     const flKey = STEP_BY_ID[stepOfSkill(state, 'frontlever')].keyExerciseId
-    const flWork = workout.blocks.find((b) => b.exerciseId === flKey && b.role === 'skill' && b.target.kind === 'hold')
+    const flTargets = workout.blocks.flatMap((b) => b.exerciseId === flKey && b.role === 'skill' && b.target.kind === 'hold' ? [b.target.sec] : [])
     log.push({
       at,
       workout,
       skills: lineup.map((entry) => entry.skill),
       retest: workout.blocks.filter((b) => b.retest).map((b) => (b.skill ?? workout.skills?.[0] ?? 'planche') as SkillId),
-      ...(flWork && flWork.target.kind === 'hold' ? { flTarget: flWork.target.sec } : {}),
+      ...(flTargets.length ? { flTarget: Math.max(...flTargets) } : {}),
     })
     state = applySession(state, done).next
     const trained = new Set(done.sets.filter((s) => s.section === 'main').map((s) => skillOfExercise(s.exerciseId)))
@@ -109,7 +110,7 @@ function season(weeks: number) {
   return { state, log, truth }
 }
 
-describe('a second skill is re-tested on the athlete’s real schedule', () => {
+describe('a second skill progresses on the athlete’s real schedule', () => {
   it('counts a skill’s freshness from its own work and its family’s hard work, never another skill’s session', () => {
     const t = new Date(2026, 9, 5, 17).getTime()
     const planche = session(t, [hold('adv-tuck-planche', 5, t), hold('adv-tuck-planche', 5, t), hold('adv-tuck-planche', 5, t)])
@@ -154,14 +155,11 @@ describe('a second skill is re-tested on the athlete’s real schedule', () => {
     expect(readSignals(skillView(state, 'handstand'), mon).skillRestDays).toBe(1)
   })
 
-  it('re-tests the lever, and its target climbs, on a week where it always follows a planche day', () => {
-    // Measured before the fix: no lever re-test in ten weeks and a 5s target
-    // for all of them, while the simulated hold grew from 8s to 15s.
+  it('increases the teen’s working hold on a week where it always follows a planche day', () => {
     const { log, truth } = season(10)
     const leverDays = log.filter((entry) => entry.skills[0] === 'frontlever')
     expect(leverDays.length).toBeGreaterThanOrEqual(18)
-    const leverRetests = log.filter((entry) => entry.retest.includes('frontlever'))
-    expect(leverRetests.length).toBeGreaterThanOrEqual(2)
+    expect(log.flatMap((entry) => entry.retest)).toEqual([])
     // Every lever day after the first follows a session the calendar day before.
     for (const day of leverDays.slice(1)) {
       const before = new Date(day.at)
@@ -171,6 +169,11 @@ describe('a second skill is re-tested on the athlete’s real schedule', () => {
     const targets = leverDays.map((d) => d.flTarget).filter((x): x is number => x !== undefined)
     expect(Math.max(...targets.slice(-6))).toBeGreaterThan(targets[0])
     expect(truth.get('tuck-front-lever')!).toBeGreaterThan(10)
+  })
+
+  it('still gives adults a rested diagnostic opportunity for the second skill', () => {
+    const { log } = season(10, 1990)
+    expect(log.filter((entry) => entry.retest.includes('frontlever')).length).toBeGreaterThanOrEqual(2)
   })
 })
 
@@ -418,18 +421,34 @@ describe('a session shorter than its time says why, and is not called trimmed', 
 })
 
 describe('a step the athlete cannot hold yet', () => {
-  it('keeps its target and says what to do, through the shape before it', () => {
+  const at = new Date(2026, 10, 23, 17).getTime()
+  const withAnswers = (answers: Record<string, number>, confidence: 'good' | 'low' = 'good') => {
     const base = teen()
     const placed: AppState = {
       ...base,
-      assessment: { at: base.startedAt, answers: { 'adv-tuck-planche': 0, 'tuck-planche': 12 }, placedStepId: 'advtuck', confidence: 'good', gapIds: [] },
+      assessment: { at: at - DAY, answers: { 'adv-tuck-planche': 0, ...answers }, placedStepId: 'advtuck', confidence, gapIds: [] },
     }
-    const w = finalizeWorkout(placed, { source: 'auto', skills: ['planche'] }, undefined, new Date(2026, 10, 23, 17).getTime())
+    return finalizeWorkout(placed, { source: 'auto', skills: ['planche'] }, undefined, at)
+  }
+
+  it('uses the reported 12s tuck for the work and gives the 14-year-old one optional entry into the unheld advanced tuck', () => {
+    const w = withAnswers({ 'tuck-planche': 12 })
     const key = w.blocks.find((b) => b.exerciseId === 'adv-tuck-planche' && b.role === 'skill')!
-    expect(key.target).toEqual({ kind: 'hold', sec: 5 })
-    expect(key.note).toMatch(/every step starts there/)
+    expect(key).toMatchObject({ sets: 1, target: { kind: 'hold', sec: 1 } })
+    expect(key.note).toMatch(/skip the entry/)
     expect(key.note).toMatch(/tuck planche/)
-    expect(key.note).not.toMatch(/smaller lean/)
+    expect(w.blocks.find((b) => b.exerciseId === 'tuck-planche' && b.section === 'main')).toMatchObject({ sets: 2, target: { kind: 'hold', sec: 6 } })
+    expect(w.purpose).toMatch(/working holds in tuck planche with one optional controlled entry/)
+  })
+
+  it('practises the shape there is evidence for when the selected step and its prerequisite are unestablished', () => {
+    const unsupported = withAnswers({}, 'low')
+    expect(unsupported.blocks.filter((b) => b.section === 'main')).toMatchObject([{ exerciseId: 'ppp-hold', sets: 2, target: { kind: 'hold', sec: 3 } }])
+    expect(unsupported.blocks.some((b) => b.exerciseId.includes('tuck-planche'))).toBe(false)
+    expect(unsupported.blocks.find((b) => b.role === 'press')).toMatchObject({ exerciseId: 'knee-pushup', sets: 2, target: { kind: 'reps', reps: 5 } })
+    expect(unsupported.purpose).toMatch(/working holds in foundations/)
+    const emerging = withAnswers({ 'tuck-planche': 2 }, 'low')
+    expect(emerging.blocks.filter((b) => b.section === 'main')).toMatchObject([{ exerciseId: 'tuck-planche', sets: 2, target: { kind: 'hold', sec: 1 } }])
   })
 })
 

@@ -474,6 +474,9 @@ function variant(sourceId: string, id: string, name: string, gear: GymEquipmentI
 export const GYM_EXERCISES: GymExercise[] = [
   ...BASE_EXERCISES,
   ...HOME_AND_GYM_EXERCISES,
+  x('single-arm-kb-row', 'Thigh-supported one-arm kettlebell row', 'horizontal-pull', ['lats', 'upper-back'], ['biceps', 'rear-delts'],
+    [['kettlebells']], 'kettlebell', true, ['shoulders', 'elbows', 'wrists', 'hips', 'lower-back'],
+    'Stand with one foot forward and brace your free forearm on that thigh. Let one kettlebell hang under the opposite shoulder. Draw your elbow toward your hip without turning your chest. Lower slowly, then switch sides.', { unilateral: true, variantOf: 'db-row', carries: ['frontlever'] }),
   variant('db-bent-over-row', 'kb-bent-over-row', 'Double kettlebell bent-over row', 'kettlebells', 'kettlebell', 'Hinge with a kettlebell in each hand. Hold the torso steady and pull the handles toward the lower ribs.'),
   variant('db-shrug', 'barbell-shrug', 'Standing barbell shrug', 'barbell', 'barbell', 'Stand with the bar at your thighs. Keep your elbows long as you lift your shoulders, pause, and lower.'),
   variant('db-shrug', 'kb-shrug', 'Kettlebell shrug', 'kettlebells', 'kettlebell', 'Hold a bell on either side. Lift your shoulders evenly and lower the bells under control.'),
@@ -511,6 +514,15 @@ export const GYM_EXERCISES: GymExercise[] = [
   x('incline-bodyweight-triceps-extension', 'Incline bodyweight triceps extension', 'triceps', ['triceps', 'triceps-long'], ['abs'],
     [['bench', 'box', 'incline-bench']], 'bodyweight', false, ['elbows', 'shoulders', 'wrists'],
     'Use a sturdy bench or box that stays flat and stationary when you push on it. Put your hands shoulder-width apart near the edge. Step back into an incline plank. Keep your upper arms angled alongside your head as you bend your elbows and bring your forehead toward your hands. Straighten your elbows. A higher support or a shorter step back makes the movement easier.'),
+  x('two-hand-kb-curl', 'Two-hand kettlebell horn curl', 'biceps', ['biceps'], ['forearms'],
+    [['kettlebells']], 'kettlebell', false, ['elbows', 'wrists'],
+    'Hold the sides of one kettlebell handle with both hands, with the bell hanging below. Keep your elbows by your ribs and your wrists straight. Curl the handle toward your chest without swinging, then lower slowly.'),
+  x('two-hand-kb-triceps-extension', 'Two-hand kettlebell overhead triceps extension', 'triceps', ['triceps-long', 'triceps'], [],
+    [['kettlebells']], 'kettlebell', false, ['elbows', 'shoulders', 'wrists'],
+    'Start with a light bell you can bring overhead comfortably. Grip the sides of its handle with both hands. With ribs steady and upper arms near your ears, bend your elbows to lower the bell behind your head through a comfortable range, then straighten. Bring the bell back to your chest with both hands.', { variantOf: 'db-overhead-extension' }),
+  x('standing-ring-triceps-extension', 'Feet-grounded ring triceps extension', 'triceps', ['triceps', 'triceps-long'], ['abs'],
+    [['rings']], 'bodyweight', false, ['elbows', 'shoulders', 'wrists'],
+    'Set both rings at chest height on a secure anchor. Face away from the anchor with both feet planted and start almost upright. Keep the rings steady as you bend your elbows and bring your temples toward your hands. Straighten your elbows with the upper arms beside your head. Use less lean to make it easier.'),
 ]
 
 /**

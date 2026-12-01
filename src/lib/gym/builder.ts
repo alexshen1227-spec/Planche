@@ -5,13 +5,14 @@ import { athleticDomain, GYM_EXERCISE_BY_ID, jointsToRest, volumeShare, type Ath
 import { availableAt, canDoHere, preferenceRank, RATING_ORDER } from './availability'
 import { rotateSlot } from './rotation'
 import { gymWarmUpMinutes } from './warmUp'
+import { performedAt } from './performedVisits'
 import { catchUpLine, catchUpMuscles, type CatchUpContext, type OverdueMuscle } from './catchUp'
 import { hasBodyweightGate, readyForBodyweight, strictPracticeDose, type BodyweightCapacity } from './bodyweight'
 import { legPracticeAt, LEG_VARIATIONS, preparesFor, unassistedDose, UNASSISTED_LIFTS } from './bodyweightSteps'
 import { canPairExercises, savedPairSeconds } from './pairedSets'
 import { gateTier, isHardBodyweight, liftTrend, plyoGate, repPlanFor, STALL_SESSIONS, suggestLoad, TIER_RANK, useStallVariation, type LoadSuggestion, type RepPlan } from './progression'
 import type { GoalWeights, GymLocation, GymRoutine, GymSession, Rating } from './types'
-import { curlWorkDue, directArmRested, fitsGymFocus, FOCUS_LABEL, isLongHeadExtension, longHeadWorkDue, muscleFitsGymFocus, splitCoverage, type GymFocus } from './focus'
+import { curlWorkDue, directArmRested, fitsGymFocus, FOCUS_LABEL, isLongHeadExtension, longHeadWorkDue, lowerBodyMovement, muscleFitsGymFocus, splitCoverage, type GymFocus } from './focus'
 export { FOCUS_LABEL, type GymFocus } from './focus'
 
 /**
@@ -370,8 +371,10 @@ interface GymSessionInput {
   emphasis?: 'strength' | 'muscle' | 'endurance' | 'power'
   /** Goal weights: set the compound and isolation rep ranges, and put explosive work first when power matters. */
   goals?: GoalWeights
-  /** Muscles the athlete has switched off: a movement whose primary muscles are all off is never picked. */
+  /** All muscles excluded today, including any protected around sport. */
   musclesOff?: Muscle[]
+  /** Which exclusions came from the athlete's own settings. Earlier callers supply just those in musclesOff. */
+  athleteMusclesOff?: readonly Muscle[]
   /** Lagging muscles: movements that train them win their slot and get an extra set. */
   priority?: Muscle[]
   /** The athlete's own selections, ahead of the week's automatic suggestions when time is short. */
@@ -412,6 +415,7 @@ export function planGymExercises(input: GymSessionInput) {
   const cappedAt = minutes < input.minutes ? minutes : undefined
   const split = focus === 'pull' || focus === 'push'
   const musclesOff = new Set(input.musclesOff ?? [])
+  const ownOff = new Set(input.athleteMusclesOff ?? musclesOff)
   const priority = new Set(input.priority?.filter((m) => muscleFitsGymFocus(focus, m)))
   const requested = new Set(input.athletePriority?.filter((m) => muscleFitsGymFocus(focus, m)))
   const combinedGoals = (input.goals?.skills ?? 0) > 0 && (input.goals?.physique ?? 0) >= 3
@@ -795,9 +799,9 @@ export function planGymExercises(input: GymSessionInput) {
     // If the skill plan already calls for light pressing and the athlete pressed
     // yesterday, keep one practice set in a named pressing slot.
     const yesterday = addDays(new Date(now).setHours(0, 0, 0, 0), -1)
-    const recentPress = lightPress && sessions.some((s) => s.startedAt >= yesterday && s.startedAt < now &&
+    const recentPress = lightPress && sessions.some((s) => s.endedAt >= yesterday && s.startedAt < now &&
       s.exercises.some((log) => PRESSING_PATTERNS.has(GYM_EXERCISE_BY_ID[log.exerciseId]?.pattern) &&
-        log.sets.filter((set) => !set.warmup && set.reps > 0).length >= 2))
+        log.sets.filter((set) => !set.warmup && set.reps > 0 && performedAt(s, set) >= yesterday && performedAt(s, set) <= now).length >= 2))
     const unfilled = (slot: Pattern[]) => named.some((group) => group.some((p) => slot.includes(p)) && !items.some((it) => group.includes(GYM_EXERCISE_BY_ID[it.exerciseId].pattern)))
     for (const slot of slots) {
       const wantsExplosive = slot.includes('jump') || slot.includes('throw')
@@ -1796,6 +1800,8 @@ export function planGymExercises(input: GymSessionInput) {
       items.pop()
     }
   }
+  // An ab exercise can finish a Lower session but cannot stand in for the legs when they are all protected.
+  if (focus === 'lower' && !items.some((it) => !it.catchUp && lowerBodyMovement(exOf(it)))) items.length = 0
   // A day that cannot have a movement it is named for says why, rather than handing over a Push day of one dead bug
   // (or nothing) under its name: the athlete's own switches, a rested joint, the kit, or a gate not reached yet. A
   // movement left out for time or rotated to the next visit is not refused, and the time fit already names it.
@@ -1807,7 +1813,7 @@ export function planGymExercises(input: GymSessionInput) {
     // Each option is put down to one reason, the athlete's own settings first: a movement that trains a switched-off
     // muscle is out whatever its gate says, and naming the gate beside it read as if logging sets would bring it back.
     for (const e of options) {
-      if (e.primary.some((m) => musclesOff.has(m))) add('works a muscle you switched off')
+      if (e.primary.some((m) => musclesOff.has(m))) add(e.primary.some((m) => ownOff.has(m)) ? 'works a muscle you switched off' : 'works muscles resting around your sport')
       else if (avoid.size && jointsToRest(e.id).some((j) => avoid.has(j))) {
         for (const j of jointsToRest(e.id)) if (avoid.has(j)) joints.add(j.replace('-', ' '))
       } else if (ratings[e.id] === 'avoid') add('is one you rated Avoid')
@@ -1862,7 +1868,7 @@ export function planGymExercises(input: GymSessionInput) {
     let why = 'the split’s main movements and today’s time or set limit take priority'
     if (!canDoHere(id, location)) why = `the equipment it needs is unavailable at ${location?.name ?? 'this place'}`
     else if (jointsToRest(id).some((j) => avoid.has(j))) why = 'today’s joint check keeps it out'
-    else if (e.primary.some((m) => musclesOff.has(m))) why = 'it trains a muscle you switched off'
+    else if (e.primary.some((m) => musclesOff.has(m))) why = e.primary.some((m) => ownOff.has(m)) ? 'it trains a muscle you switched off' : 'its muscles are resting around your sport'
     else if (ratings[id] === 'avoid' || hardHere(e)) why = 'your exercise or location preferences keep it out'
     else if (!readyForBodyweight(id, input.capacity)) why = 'your logged strength has not reached this variation yet'
     else if (id === 'chin-up' && !chinUps) why = 'recent chin-ups leave this vertical pulling slot for a different grip'

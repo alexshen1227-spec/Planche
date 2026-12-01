@@ -12,6 +12,7 @@ import type {
   WorkoutRequest,
 } from '../types'
 import { needsYouthWarmup, youthWarmup, YOUTH_WARMUP_NOTE } from './youthWarmup'
+import { conservative } from '../lib/gym/draft'
 import { hold, reps } from './blocks'
 import { EXERCISE_BY_ID } from './exercises'
 import { skillOfStep, STEP_BY_ID, stepAfter, stepBefore } from './progressions'
@@ -20,10 +21,12 @@ import { PRESS_LADDER, pressingChoiceFor } from './pressing'
 import { missingKit, ownsKit, SKILLS } from './skills'
 import { skillSession, skillWarmup } from './skillSession'
 import { mixedSession } from './mixedSession'
-import { bridgeStatus, capacityOn } from '../lib/bridge'
+import { BRIDGE_SHARE, bridgeStatus, capacityOn } from '../lib/bridge'
+import { reportedHold } from '../lib/assessment'
 import { buildPlan, cappedBase, cappedTarget, STRATEGY_BY_ID, type CoachPlan, type PlanContext, type WarmupLevel } from '../lib/coach'
 import { median, unilateralPractice } from '../lib/signals'
-import { capacityReading, cleanOrUnrated, comparableSupportSet, unfinishedSkillExercise } from '../lib/progression'
+import { capacityReading, cleanOrUnrated, comparableSupportSet, humanRating, isBarAttempt, learningSeries, measuredLevel, MEASUREMENT_FRESH_DAYS, recentSideCapacity, stoppedAtTarget, unfinishedSkillExercise } from '../lib/progression'
+import { dayKey } from '../lib/time'
 import { strictPracticeBlock, recentPushups, skillPullupBlocks, type PushupEvidence } from '../lib/skillBodyweight'
 import { firstPikeProgress, pikePreparationCue, pikeWorkingBlock } from '../lib/pikeProgression'
 import { leadInSecondsFor, stopLatencySecondsFor } from '../lib/sessionTiming'
@@ -143,8 +146,8 @@ export { adaptiveTarget }
  * on the comparable surface — or undefined when nothing has been measured.
  * Working targets may be scaled by strategy, but never past this.
  */
-export function observedCapacity(state: AppState, stepId: StepId): number | undefined {
-  return capacityOn(state, stepId)
+export function observedCapacity(state: AppState, stepId: StepId, now = Date.now()): number | undefined {
+  return capacityOn(state, stepId, now)
 }
 
 /**
@@ -797,7 +800,7 @@ export function fitToBudget(
     () => shaveLast((b) => roleOf(b) === 'core' && !coreProtected(b), 2),
     () => shaveLast((b) => isAccessory(b) && roleOf(b) !== 'core' && !b.emphasis, 2),
     // 3. Whole blocks, least specific first.
-    () => dropLast((b) => roleOf(b) === 'backoff'),
+    () => dropLast((b) => roleOf(b) === 'backoff' && b.section !== 'main'),
     () => dropLast((b) => roleOf(b) === 'balance' && !b.emphasis),
     () => dropLast((b) => roleOf(b) === 'core' && !b.emphasis),
     // The key hold's reach toward a minute of practice goes before a strength
@@ -1150,7 +1153,7 @@ export function programmedPress(
   state: AppState,
   now = Date.now(),
 ): { exerciseId: string; swapped: boolean; note?: string; reason: string } {
-  const choice = pressingChoiceFor(state.stepId, observedCapacity(state, state.stepId))
+  const choice = pressingChoiceFor(state.stepId, observedCapacity(state, state.stepId, now))
   const pressId = pressWithinKit(choice.exerciseId, state.profile.equipment)
   const block: Block = {
     exerciseId: pressId,
@@ -1304,7 +1307,7 @@ export function todaysSession(
   // a history replayed from another date lost its "done as prescribed" floor
   // and a compliant athlete's targets fell from 12s to 3s.
   const baseTarget = cappedBase(adaptiveTarget(state, stepId, now), plan)
-  const capacity = observedCapacity(state, stepId)
+  const capacity = observedCapacity(state, stepId, now)
   // Shared with the coach, so what it says about the target is what it is.
   const target = cappedTarget(workingTargetSec(state, stepId, plan.targetFactor, now), baseTarget, plan)
   const surface = defaultSurface(equipment, state.profile.preferredSurface)
@@ -1322,7 +1325,7 @@ export function todaysSession(
   // Whether this hold has ever been logged: "your recent holds" is not a thing
   // to say about a skill added this morning.
   const heldBefore = state.sessions.some((session) =>
-    session.sets.some((set) => set.exerciseId === step.keyExerciseId && set.value > 0),
+    session.sets.some((set) => set.exerciseId === step.keyExerciseId && set.section === 'main' && set.value > 0 && comparableSupportSet(set, now)),
   )
   const shortNote =
     target < 3
@@ -1335,6 +1338,20 @@ export function todaysSession(
   // it (the frog stand up), a smaller lean only puts them back down, and the
   // way in is the shape before this one.
   const placedBefore = stepBefore(stepId)
+  const firstExposure = step.order >= STEP_BY_ID.advtuck.order && !heldBefore && reportedHold(state.assessment?.answers, step.keyExerciseId) === 0
+  let easierPractice: { step: typeof step; seconds: number; shown: number } | undefined
+  if (firstExposure) {
+    for (let earlier = placedBefore; earlier; earlier = stepBefore(earlier.id)) {
+      const shown = capacityOn(state, earlier.id, now)
+      if (shown !== undefined && shown >= 2) {
+        easierPractice = { step: earlier, seconds: clamp(Math.round(shown * 0.5), 1, earlier.unlockSec - 1), shown }
+        break
+      }
+    }
+    easierPractice ??= { step: STEP_BY_ID.foundations, seconds: 3, shown: 0 }
+  }
+  const canTryEntry = !firstExposure || Boolean(easierPractice && easierPractice.step.id === placedBefore?.id &&
+    easierPractice.shown >= easierPractice.step.unlockSec * BRIDGE_SHARE && plan.challengeAllowed)
   const placementNote =
     plan.signals.totalSessions === 0 && state.assessment?.answers[step.keyExerciseId] === 0
       ? step.order >= 2 && placedBefore
@@ -1354,12 +1371,15 @@ export function todaysSession(
   // focus per day), never on an easy day. Logged as main work on the next
   // step's own exercise, so it is filmed, judged by the camera, and — held
   // clean at its opening dose — opens the next step early (lib/bridge).
-  const bridge = bridgeStatus(state, stepId)
+  const bridge = bridgeStatus(state, stepId, now)
   const bridging = Boolean(bridge?.open) && !easyDay && plan.challengeAllowed && !attemptQueued
   if (bridging && bridge) {
     const next = bridge.next
     const nextEx = EXERCISE_BY_ID[next.keyExerciseId]
     const balance = next.keyExerciseId === 'frog-stand'
+    const answer = reportedHold(state.assessment?.answers, next.keyExerciseId)
+    const firstEntry = next.order >= STEP_BY_ID.advtuck.order && answer !== undefined && answer < next.startSec &&
+      !state.sessions.some((s) => s.sets.some((x) => x.exerciseId === next.keyExerciseId && x.section === 'main' && x.value > 0 && comparableSupportSet(x, now)))
     // Attempts, sized like any attempt: the target is the bar they attempt —
     // the next shape's opening dose, which is also its early-promotion hold —
     // held as long as it stays clean, with the call on credited time. Sized at
@@ -1367,17 +1387,21 @@ export function todaysSession(
     // call was given 2s, then 1s, for good: simulated, the advanced tuck
     // attempts never came within reach of their 5s bar, and frog stand
     // practice slid from 10s to 5s.
-    const bridgeTarget = next.startSec
+    const bridgeTarget = firstEntry ? Math.max(1, Math.floor(answer)) : next.startSec
     blocks.push({
       exerciseId: next.keyExerciseId,
-      sets: nextEx.perSide ? 2 : 3,
+      sets: firstEntry ? 1 : nextEx.perSide ? 2 : 3,
       target: hold(bridgeTarget),
       // Brief maximal attempts: full recovery between them, but a two-second
       // hold does not need the rest a twenty-second one does.
       restSec: balance ? rAcc : restAfterHold(Math.max(rMain, 120), bridgeTarget),
       section: 'main',
       role: 'bridge',
-      note: balance
+      note: firstEntry
+        ? `At setup you reported ${answer === 0 ? 'no clean hold yet' : `a short hold`} on the ${nextEx.name.toLowerCase()}. Try one controlled entry${nextEx.perSide ? ' on each side' : ''} while fresh. Come down by the ${bridgeTarget}s call. If the full shape is out of reach today, skip it and do the working holds on your ${step.name.toLowerCase()}.`
+        : conservative(state.profile, now)
+        ? `Practise a controlled entry into the ${nextEx.name.toLowerCase()}. Come down by the ${bridgeTarget}s target while you still have time in reserve. Skip the entry if you cannot settle into the shape comfortably.`
+        : balance
         ? `Next shape: ${nextEx.name.toLowerCase()} practice, first while you are fresh. Balance comes from the fingertips — lean until the feet get light rather than jumping, and stay up as long as you can. Film one and review it against the checklist: ${next.startSec}s reviewed opens the step early once your lean reaches ${Math.round(bridge.promotionCurrentSec)}s.`
         : `Next shape, first while you are fresh: hold the ${nextEx.name.toLowerCase()} as long as it stays clean and come down at the first loss of shape — a one-second clean hold beats five ugly ones. ${next.startSec}s${nextEx.perSide ? ' each side' : ''} clean on camera opens the step early once your ${step.name.toLowerCase()} is verified past ${Math.round(bridge.promotionCurrentSec)}s; the call comes when it will count.`,
     })
@@ -1398,7 +1422,7 @@ export function todaysSession(
   const fatigueDay = plan.dayType === 'technique' || plan.dayType === 'deload'
   const doseArgs = [baseTarget, plan.setsDelta, vol * (fatigueDay ? LIGHT_DOSE_SHARE : 1), attemptQueued || maximalBridge] as const
   const sideLess = EXERCISE_BY_ID[step.keyExerciseId]?.perSide ? 1 : 0
-  const mainSets = Math.max(2, mainHoldSets(...doseArgs) - sideLess)
+  const mainSets = firstExposure ? 1 : Math.max(2, mainHoldSets(...doseArgs) - sideLess)
   const reach = Math.max(0, mainSets - Math.max(2, mainHoldFloorSets(...doseArgs) - sideLess))
   // While bridging, the main holds lean toward the next shape too: the change
   // between two steps is a dial, not a switch.
@@ -1415,15 +1439,17 @@ export function todaysSession(
         : stepId === 'advtuck'
           ? ' Bridge open: keep the back flat while you lean a little further each week — the one-leg shape needs both.'
           : ''
-  blocks.push({
+  if (canTryEntry) blocks.push({
     exerciseId: step.keyExerciseId,
     sets: mainSets,
     ...(reach > 0 ? { reach } : {}),
-    target: hold(target),
+    target: hold(firstExposure ? 1 : target),
     restSec: restAfterHold(rMain, target),
     section: 'main',
     role: 'skill',
-    note: `${strategyNote}${lockoutCue}${shortNote}${placementNote}${transferNote}${bridgeCue}`,
+    note: firstExposure
+      ? `You reported no clean hold of this shape yet. Try one controlled entry${sideLess ? ' on each side' : ''}, then return to your ${easierPractice!.step.name.toLowerCase()}. Log only the time you hold the full shape. If you cannot hold it today, skip the entry and practise the earlier shape.`
+      : `${strategyNote}${lockoutCue}${shortNote}${placementNote}${transferNote}${bridgeCue}`,
   })
 
   const easy = easyDay
@@ -1478,7 +1504,13 @@ export function todaysSession(
   // making nearly every Tuck session look the same without adding useful
   // straight-arm capacity.
   const prev = stepBefore(stepId)
-  if (
+  if (easierPractice) {
+    const earlier = easierPractice.step
+    const cue = earlier.id === 'foundations' ? 'Keep your feet on the floor. Use a small lean you can control.' : 'Come down while your arms and body line are still controlled.'
+    blocks.push({ exerciseId: earlier.keyExerciseId, sets: 2, target: hold(easierPractice.seconds), restSec: rMain, section: 'main',
+      role: canTryEntry ? 'backoff' : 'skill', note: `Do your working holds in ${earlier.name.toLowerCase()} today. ${cue}` })
+    if (!canTryEntry) adjustments.push(`${step.name} is your selected step. Build today's working holds in ${earlier.name} before trying that entry.`)
+  } else if (
     prev &&
     stepId !== 'tuck' &&
     stepId !== 'frog' &&
@@ -1499,6 +1531,7 @@ export function todaysSession(
     })
   }
 
+  const supportStep = easierPractice?.step ?? step
   // A second loaded session on the same day is skill work only, as its day
   // reason says: balance practice and light protraction, no pressing.
   const skillOnly = plan.dayType === 'technique' && plan.signals.daysSinceLoaded === 0
@@ -1526,7 +1559,7 @@ export function todaysSession(
     )
   } else {
     // ——— 3. The push-up version of the step ———
-    const choice = pressingChoiceFor(stepId, capacity)
+    const choice = pressingChoiceFor(supportStep.id, easierPractice?.shown ?? capacity)
     // A day with a joint complaint keeps its pressing but not the hardest of
     // it: a planche push-up is a maximal, deep-wrist press, so it steps down
     // to the pseudo planche push-up until the complaint is updated. A light
@@ -1593,7 +1626,7 @@ export function todaysSession(
     // lean itself the main work already is a lean, so protraction strength
     // takes the slot instead.
     const scapulaLimiter = plan.accessoryEmphasis === 'scapula'
-    if (step.order <= STEP_BY_ID.lean.order || scapulaLimiter) {
+    if (supportStep.order <= STEP_BY_ID.lean.order || scapulaLimiter) {
       blocks.push({
         exerciseId: 'scap-pushup',
         sets: light ? (scapulaLimiter ? 3 : 2) : scale(scapulaLimiter ? 4 : 3),
@@ -1620,7 +1653,7 @@ export function todaysSession(
         role: 'straight-arm',
         note: 'Bridge to the one-leg: a deep lean with one foot lifted, hips square. Same time each side; the weaker side goes first.',
       })
-    } else if (step.order >= STEP_BY_ID.frog.order) {
+    } else if (supportStep.order >= STEP_BY_ID.frog.order) {
       const lockout = plan.accessoryEmphasis === 'lockout'
       blocks.push({
         exerciseId: 'planche-lean',
@@ -1640,7 +1673,7 @@ export function todaysSession(
         ...(light ? { light: true } : {}),
         note: lockout
           ? 'Lockout practice — your camera keeps seeing soft elbows. Lock first, then lean: find the deepest lean your elbows stay fully locked in and hold there. Squeeze the triceps; a shallower locked lean beats a deep bent one.'
-          : leanAccessoryNote(stepId),
+          : leanAccessoryNote(supportStep.id),
       })
     }
 
@@ -1768,7 +1801,8 @@ export function todaysSession(
   // Kit first (so a substitute is sized like everything else), then capacity,
   // then a light day's share of the dose that capacity chose.
   const kit = resolveEquipment(blocks, equipment)
-  const sized = capacityAdjustBlocks(state, kit.blocks, now, {
+  const supportState = easierPractice ? { ...state, stepId: supportStep.id } : state
+  const sized = capacityAdjustBlocks(supportState, kit.blocks, now, {
     allowFirstRep: !easyDay && !attemptQueued && !bridging && !options.reserveChallenge && plan.challengeAllowed,
   })
   const lightened = sized.blocks.map((b) => (b.light ? lightDose(b) : b))
@@ -1864,7 +1898,8 @@ export function todaysSession(
     baseTargetSec: baseTarget,
     // The coach must recognise its own easy week afterwards (see signals).
     ...(plan.dayType === 'deload' ? { plannedDeload: true } : {}),
-    purpose: skillOnly
+    purpose: easierPractice ? `Build your working holds in ${easierPractice.step.name.toLowerCase()}${canTryEntry ? ` with one optional controlled entry into ${step.name.toLowerCase()}` : ''}.`
+      : skillOnly
       ? `Practise ${EXERCISE_BY_ID[step.keyExerciseId]?.name.toLowerCase() ?? step.name} at an easy dose, with balance and protraction work only — no pressing or leans in a second session today.`
       : light
         ? `Practise ${EXERCISE_BY_ID[step.keyExerciseId]?.name.toLowerCase() ?? step.name} at an easy dose, with the pressing and lean work kept light.`
@@ -1875,7 +1910,114 @@ export function todaysSession(
   }
 }
 
-/** A short max-effort test on a step's key hold. */
+function formCheckCapacity(state: AppState, stepId: StepId, now: number) {
+  const key = STEP_BY_ID[stepId].keyExerciseId
+  const surface = defaultSurface(state.profile.equipment, state.profile.preferredSurface)
+  const since = now - MEASUREMENT_FRESH_DAYS * DAY
+  // A zero stopped for effort or loss of position is known even without a positive timer record.
+  const recent = state.sessions.filter((s) => s.endedAt >= since && s.endedAt <= now && s.workoutKind !== 'micro' && s.workoutName !== 'Quick Log')
+    .sort((a, b) => b.endedAt - a.endedAt)
+  for (const session of recent) {
+    const sets = session.sets.filter((s) => s.exerciseId === key && s.kind === 'hold' && s.section === 'main' &&
+      (s.surface === undefined || s.surface === surface) && s.at >= since && comparableSupportSet(s, now))
+    if (!sets.length) continue
+    if (sets.every((s) => s.value === 0 && (s.endReason === 'effort' || s.endReason === 'technique' || s.endReason === 'balance'))) return 0
+    break
+  }
+  const paired = capacityOn(state, stepId, now)
+  if (paired !== undefined) return paired
+  const sides = recentSideCapacity(state, stepId, surface, now)
+  if (sides && !sides.transferred && sides.value < 2) return sides.value
+  const reported = reportedHold(state.assessment?.answers, key)
+  return reported === 0 ? 0 : undefined
+}
+
+/** A working hold needs room to stop early. Use a known easier step if the requested shape is still an entry. */
+function formCheckStep(state: AppState, stepId: StepId, now: number) {
+  let step = STEP_BY_ID[stepId]
+  const shown = formCheckCapacity(state, step.id, now)
+  if (shown === undefined || shown >= 2) return step
+  for (let previous = stepBefore(step.id); previous; previous = stepBefore(step.id)) {
+    step = previous
+    if ((formCheckCapacity(state, step.id, now) ?? 0) >= 2) break
+  }
+  return step
+}
+
+/** A teen's form check is ordinary practice: its working target and saved kind never mark a max measurement. */
+function youthFormWorkout(state: AppState, requested: StepId, plan: CoachPlan, now: number, micro = false): Workout {
+  const step = formCheckStep(state, requested, now)
+  const exercise = EXERCISE_BY_ID[step.keyExerciseId]
+  const base = cappedBase(adaptiveTarget(state, step.id, now), plan)
+  const capacity = capacityOn(state, step.id, now)
+  const sec = Math.min(cappedTarget(workingTargetSec(state, step.id, Math.min(1, plan.targetFactor), now), base, plan),
+    capacity === undefined ? Infinity : Math.max(1, Math.floor(capacity * 0.65)), micro ? MICRO_HOLD_SEC : Infinity)
+  const warmup = step.skill === 'planche' ? warmupFor(step.id, plan.warmup) : skillWarmup(step.skill, step.id, plan.warmup, sec)
+  const prep = youthWarmup(state.profile, step.skill, step.id, warmup, sec, now)
+  scaleLeanPrimer(prep, step.id, sec)
+  const focus = `One comfortable ${sec}s ${exercise.name.toLowerCase()} hold${exercise.perSide ? ' on each side' : ''}. Come down at the target with time in reserve, or sooner if the shape changes or anything hurts.`
+  const kit = resolveEquipment(withSides([...prep, { exerciseId: step.keyExerciseId, sets: 1, target: hold(sec), restSec: plan.restMainSec,
+    section: 'main', role: 'skill', skill: step.skill, note: focus }]), state.profile.equipment)
+  const adjustments = [...kit.notes]
+  if (step.id !== requested) adjustments.unshift(`Use ${exercise.name.toLowerCase()} today. Your log or setup says the ${STEP_BY_ID[requested].name.toLowerCase()} is still a short entry.`)
+  return { id: `${micro ? 'micro-easy' : 'form-check'}-${step.id}`, name: `${micro ? 'Minimum dose' : 'Form check'} · ${step.name}`,
+    kind: micro ? 'micro' : 'auto', focus, blocks: kit.blocks,
+    minutes: estimateMinutes(kit.blocks, state.settings.stopLatencySec, state.settings.phoneWithinReach),
+    purpose: 'Notice whether your shape stays steady at a working hold. You can rate it yourself or film it for a replay.',
+    ...(adjustments.length ? { adjustments } : {}) }
+}
+
+/** One existing working round can grow a second after three comfortable practice days.
+ * The athlete may always repeat the shorter hold. Stopping at this call still records a lower bound. */
+function progressYouthWorkingHold(workout: Workout, state: AppState, plan: CoachPlan, now: number): Workout {
+  if (!plan.challengeAllowed || plan.signals.skillRestDays < 2 || plan.signals.noisy ||
+      workout.blocks.some((b) => b.section === 'main' && (b.role === 'attempt' || b.role === 'bridge'))) return workout
+  const step = STEP_BY_ID[state.stepId]
+  const key = step.keyExerciseId
+  const regular = workout.blocks.find((b) => b.exerciseId === key && b.role === 'skill' && b.section === 'main')
+  const perSide = Boolean(EXERCISE_BY_ID[key].perSide)
+  const rounds = perSide ? 2 : 1
+  if (!regular || regular.target.kind !== 'hold' || regular.sets < 2 * rounds || regular.light) return workout
+  const target = regular.target.sec
+  const ceiling = Math.floor(step.unlockSec * 0.65)
+  // A one-second increase is a large jump on a very short entry.
+  if (target < 4 || target >= ceiling) return workout
+  const surface = defaultSurface(state.profile.equipment, state.profile.preferredSurface)
+  const days = new Map<string, number>()
+  const since = now - 28 * DAY
+  const visits = state.sessions.filter((s) => s.endedAt >= since && s.endedAt <= now && s.workoutKind !== 'micro' && s.workoutName !== 'Quick Log')
+    .sort((a, b) => b.endedAt - a.endedAt)
+  for (const session of visits) {
+    const sets = session.sets.filter((s) => s.section === 'main' && s.exerciseId === key && s.kind === 'hold' &&
+      (s.surface === undefined || s.surface === surface) && s.at >= since && s.at <= now)
+    if (!sets.length) continue
+    if (session.completion === 'partial' || sets.length < 2 * rounds || sets.some((s) => !comparableSupportSet(s, now) ||
+      humanRating(s.form) !== 'clean' || (s.rpe ?? session.rpe ?? 10) > 7 || isBarAttempt(s, step.id) || !stoppedAtTarget(s, step.id))) return workout
+    const best = (side?: 'left' | 'right') => Math.max(0, ...sets.filter((s) => !side || s.side === side).map((s) => s.target))
+    const shown = perSide ? Math.min(best('left'), best('right')) : best()
+    const date = dayKey(sets[0].at)
+    days.set(date, Math.min(days.get(date) ?? Infinity, shown))
+    if (days.size === 3) break
+  }
+  if (days.size < 3) return workout
+  // Target calls are floors. A recent independent measurement or placement supplies a real ceiling.
+  const history = learningSeries(state, step.id, surface, now)
+  if (history.transferred) return workout
+  const assessment = state.assessment
+  const told = assessment && assessment.at <= now && now - assessment.at <= MEASUREMENT_FRESH_DAYS * DAY
+    ? reportedHold(assessment.answers, key) : undefined
+  const measured = measuredLevel(history.points, now) ?? told
+  const next = Math.min(ceiling, Math.min(...days.values()) + 1, measured === undefined ? Infinity : Math.floor(measured * 0.8))
+  if (next <= target) return workout
+  const note = `You reached the call with clean form on three practice days. If this round still feels comfortable, come down by ${next}s with time in reserve. You can repeat ${target}s or finish earlier.`
+  const blocks = workout.blocks.flatMap((b) => b !== regular ? [b] : [
+    { ...b, sets: b.sets - rounds, reach: Math.max(0, (b.reach ?? 0) - rounds) },
+    { ...b, sets: rounds, target: hold(next), reach: Math.min(rounds, b.reach ?? 0), note },
+  ])
+  return { ...workout, blocks, minutes: estimateMinutes(blocks, state.settings.stopLatencySec, state.settings.phoneWithinReach) }
+}
+
+/** A short max-effort test on a step's key hold for an adult. */
 export function maxTestWorkout(stepId: StepId): Workout {
   const step = STEP_BY_ID[stepId]
   // Unilateral tests must be even, or one side gets an extra attempt and the
@@ -1954,12 +2096,13 @@ export function microBlockedReason(state: AppState, plan: CoachPlan, now = Date.
  * targets never move set to set.
  */
 export function microDoseWorkout(state: AppState, plan: CoachPlan, now = Date.now()): Workout {
+  if (conservative(state.profile, now)) return youthFormWorkout(state, state.stepId, plan, now, true)
   const step = STEP_BY_ID[state.stepId]
-  const bridge = bridgeStatus(state, step.id)
+  const bridge = bridgeStatus(state, step.id, now)
   const next = bridge?.open ? bridge.next : undefined
   const shape = next ?? step
   const exercise = EXERCISE_BY_ID[shape.keyExerciseId]
-  const shown = capacityOn(state, shape.id)
+  const shown = capacityOn(state, shape.id, now)
   // About three seconds where the athlete has held more; never past what they
   // have shown, and a short opener on a next shape not held yet.
   const target =
@@ -2231,8 +2374,9 @@ export function maximalHoldBlockedReason(stateIn: AppState, planIn: CoachPlan, r
   if (readiness) return readiness
   const placed = maximalRequestAt(state, request, now)
   const step = request.stepId ?? view.stepId
-  const bridge = request.source === 'micro' ? bridgeStatus(view, step) : undefined
-  const shape = bridge?.open ? bridge.next.id : step
+  const youth = conservative(state.profile, now)
+  const bridge = request.source === 'micro' && !youth ? bridgeStatus(view, step, now) : undefined
+  const shape = youth ? formCheckStep(withRequestKit(view, placed), step, now).id : bridge?.open ? bridge.next.id : step
   const needs = missingKit(skill, placed.kit ?? state.profile.equipment, shape)
   if (needs.length) {
     const place = state.gym?.locations.find((location) => location.id === placed.placeId)
@@ -2412,7 +2556,7 @@ export function finalizeFromPlan(
     if (request.source !== 'auto') {
       adjustments.push(
         `You asked for ${
-          request.source === 'test' ? 'a max test' : (TEMPLATE_BY_ID[request.templateId ?? '']?.name ?? 'a session')
+          request.source === 'test' ? (conservative(state.profile, now) ? 'a form check' : 'a max test') : (TEMPLATE_BY_ID[request.templateId ?? '']?.name ?? 'a session')
         }, but no loaded work is appropriate today — this is the pain-safe session instead.`,
       )
     }
@@ -2420,7 +2564,10 @@ export function finalizeFromPlan(
     const blocked = maximalHoldBlockedReason(original, plan, request, now)
     if (blocked) {
       workout = coachSession()
-      adjustments.push(`No max test today because ${blocked} — this is an ordinary session instead, with no maximal attempt.`)
+      adjustments.push(conservative(state.profile, now) ? `Your form check waits because ${blocked}. Follow today’s adjusted session.`
+        : `No max test today because ${blocked} — this is an ordinary session instead, with no maximal attempt.`)
+    } else if (conservative(state.profile, now)) {
+      workout = youthFormWorkout(state, request.stepId ?? state.stepId, plan, now)
     } else {
       const test = maxTestWorkout(request.stepId ?? state.stepId)
       const kit = resolveEquipment(test.blocks, state.profile.equipment)
@@ -2455,6 +2602,11 @@ export function finalizeFromPlan(
     }
   } else {
     workout = coachSession()
+  }
+
+  if (request.source === 'auto' && request.focus !== 'ladder' && !request.gymAfter && conservative(state.profile, now)) {
+    const progressed = progressYouthWorkingHold(workout, state, plan, now)
+    if (progressed.minutes <= Math.max(request.minutes ?? state.settings.sessionMinutes, workout.minutes)) workout = progressed
   }
 
   if (request.source === 'auto' && request.focus !== 'ladder' && whole.gym?.sessions.length) {

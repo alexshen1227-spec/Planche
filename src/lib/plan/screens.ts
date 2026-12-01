@@ -253,6 +253,12 @@ export interface GymPreset {
 
 export type GymEntry = GymPreset | { resumeSessionId: string } | { openDraftId: string }
 
+/** Show the fitted workout and the athlete's window independently. A later joint check can shorten it. */
+export function gymTimeLine(block: { minutes: number; estimatedMin?: number }, openerMinutes = 0): string {
+  const budget = block.minutes + openerMinutes
+  return block.estimatedMin === undefined ? `${budget} min available` : `About ${block.estimatedMin + openerMinutes} min · ${budget} min available`
+}
+
 /** What a preset takes from a plan's gym block (or a `GymToday`, which has the same limits). */
 export interface GymLimits {
   routine?: GymRoutine

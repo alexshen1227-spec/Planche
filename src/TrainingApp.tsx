@@ -9,7 +9,7 @@ import { finalizeWorkout, finalizeWorkoutWithPlan, requestFor } from './data/wor
 import { LONG_GAP_DAYS } from './lib/signals'
 import type { CoachPlan } from './lib/coach'
 import { MeasurePrompt, measurementDue } from './components/MeasurePrompt'
-import { CLIP_LIBRARY_CHANGED, pruneClips } from './lib/clips'
+import { CLIP_LIBRARY_CHANGED } from './lib/clips'
 import { syncMilestonePins } from './lib/highlights'
 import { Icon, type IconName } from './components/Icon'
 import type { CheckInContext } from './views/SessionPlayer'
@@ -141,17 +141,24 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
   // unpin every milestone, and the sweep straight after would delete them.
   const swept = useRef(false)
   useEffect(() => {
-    const refreshPins = () => syncMilestonePins({ sessions: state.sessions }).catch(() => undefined)
-    const sync = refreshPins()
-    if (!swept.current) {
-      swept.current = true
-      void sync.then(() => pruneClips())
+    let current = true
+    const refreshPins = async () => {
+      try {
+        await syncMilestonePins({ sessions: state.sessions }, !swept.current)
+        if (current) swept.current = true
+      } catch { /* Keep the clips and retry on focus, a library change or the next saved practice. */ }
     }
+    void refreshPins()
     const libraryChanged = (event: Event) => {
       if ((event as CustomEvent).detail !== 'auto-pins') void refreshPins()
     }
     window.addEventListener(CLIP_LIBRARY_CHANGED, libraryChanged)
-    return () => window.removeEventListener(CLIP_LIBRARY_CHANGED, libraryChanged)
+    window.addEventListener('focus', refreshPins)
+    return () => {
+      current = false
+      window.removeEventListener(CLIP_LIBRARY_CHANGED, libraryChanged)
+      window.removeEventListener('focus', refreshPins)
+    }
   }, [state.sessions])
   // Asked once on open when it comes due, never mid-workout.
   const [showMeasure, setShowMeasure] = useState(false)

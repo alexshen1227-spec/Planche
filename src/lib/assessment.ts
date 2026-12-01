@@ -108,7 +108,7 @@ export const ASSESSMENT_ITEMS: AssessmentItem[] = [
     ladder: true,
     options: [
       { label: "Can't hold it yet", value: 0 },
-      { label: 'Up to 15s', value: 10 },
+      { label: 'Under 15s', value: 10 },
       { label: '15–29s', value: 20 },
       { label: '30s or more', value: 32 },
     ],
@@ -122,7 +122,7 @@ export const ASSESSMENT_ITEMS: AssessmentItem[] = [
     ladder: true,
     options: [
       { label: "Can't hold a real lean yet", value: 0 },
-      { label: 'Up to 12s', value: 8 },
+      { label: 'Under 12s', value: 8 },
       { label: '12–29s', value: 18 },
       { label: '30s or more', value: 32 },
     ],
@@ -136,7 +136,7 @@ export const ASSESSMENT_ITEMS: AssessmentItem[] = [
     ladder: true,
     options: [
       { label: 'Not yet', value: 0 },
-      { label: 'A few seconds', value: 6 },
+      { label: 'Under 10s', value: 6 },
       { label: '10–29s', value: 18 },
       { label: '30s or more', value: 32 },
     ],
@@ -182,7 +182,8 @@ export const ASSESSMENT_ITEMS: AssessmentItem[] = [
       { label: 'Not yet', value: 0 },
       { label: '1–3s', value: 2 },
       { label: '4–9s', value: 6 },
-      { label: '10s or more', value: 13 },
+      { label: '10–11s', value: 10 },
+      { label: '12s or more', value: 12 },
     ],
   },
   {
@@ -211,7 +212,8 @@ export const ASSESSMENT_ITEMS: AssessmentItem[] = [
       { label: 'Not yet', value: 0 },
       { label: '1–2s', value: 1.5 },
       { label: '3–5s', value: 4 },
-      { label: '6s or more', value: 7 },
+      { label: '6–9s', value: 7 },
+      { label: '10s or more', value: 10 },
     ],
   },
   {
@@ -308,7 +310,13 @@ export function assessmentProgress(answers: AssessmentAnswers): { answered: numb
 
 function answerFor(answers: AssessmentAnswers, stepId: StepId): number | undefined {
   const key = STEP_BY_ID[stepId]?.keyExerciseId as AssessmentItemId | undefined
-  return key ? answers[key] : undefined
+  return key ? reportedHold(answers, key) : undefined
+}
+
+/** An older interview stored 13 for “10s or more”. Only 10s was actually reported. */
+export function reportedHold(answers: Record<string, number | undefined> | undefined, key: string): number | undefined {
+  const answer = answers?.[key]
+  return key === 'one-leg-planche' && answer === 13 ? 10 : answer
 }
 
 /**
@@ -334,13 +342,13 @@ export function placeFromAssessment(answers: AssessmentAnswers): Placement {
       const following = stepAfter(stepId)
       placed = following?.id ?? stepId
       reason = following
-        ? `You already hold ${step.name.toLowerCase()} to its ${step.unlockSec}s mastery bar, so the road starts you on ${following.name}.`
+        ? `You reported at least ${step.unlockSec}s on ${step.name.toLowerCase()}, so your starting step is ${following.name}.`
         : `You are at the top of the road — ${step.name} is the summit.`
       continue
     }
     if (a >= step.startSec) {
       placed = stepId
-      reason = `${step.name} is where the work is: you can hold it (${describeSeconds(a)}) but not yet to its ${step.unlockSec}s mastery bar.`
+      reason = `You reported ${describeSeconds(a)} on ${step.name.toLowerCase()}. Keep training this shape toward ${step.unlockSec}s.`
       break
     }
     break
