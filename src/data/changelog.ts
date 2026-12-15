@@ -18,6 +18,18 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    date: '2026-12-14',
+    title: 'Fairer “Next time” weights, and progress past the heaviest weight here',
+    area: 'training',
+    notes: [
+      'One low set no longer lowers your weight. If any set reached the bottom of the range, the weight stays and the note asks whether the low set was a fluke or a warm-up.',
+      'The coach goes lighter only when every set fell short and either a set was logged at effort 9 or more, or the same thing happened in your last session at that weight. A missing effort never counts as a hard set. The note says which reason applied.',
+      'At the heaviest weight a gym has, with every set at the top of the range, the coach picks a next step. It may switch you to a lift on other equipment there that can keep getting heavier, like a barbell or Smith machine bench instead of dumbbells. A barbell start is never more than your two dumbbells together. Machines get no guessed weight.',
+      'If there is nothing to switch to, you add a rep each session, up to five past the range. Then the reps start again with a 3-second lowering, then with a pause at the bottom.',
+      'You can always choose: use Switch to start the other lift, or Keep to stay with yours. A switched lift stays linked to the one it replaced, so its history is kept and its first weight comes from yours.',
+    ],
+  },
+  {
     date: '2026-11-29',
     title: 'Correct a lift from its chart and coach each side of a skill',
     area: 'training',

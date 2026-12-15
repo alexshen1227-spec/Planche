@@ -35,7 +35,7 @@ export interface DraftItem {
   unit: Unit
   sets: DraftSet[]
   swappedFrom?: string
-  swapReason?: 'equipment'
+  swapReason?: 'equipment' | 'outgrown'
   /** A drop-set finisher: the easier version of the movement just before it (that movement's id). */
   finisherOf?: string
   /**
@@ -150,6 +150,8 @@ export function draftItemFromPlan(it: PlannedExercise, location: GymLocation, se
     restSec: it.restSec,
     ...(it.pairedWith ? { pairedWith: it.pairedWith } : {}),
     ...(it.finisher ? { finisherOf: it.finisher.of } : {}),
+    // Planned in place of a lift that outgrew the weights here: the link keeps that lift's history with this one.
+    ...(it.inPlaceOf ? { swappedFrom: it.inPlaceOf, swapReason: 'outgrown' as const } : {}),
     unit,
     ...(previous ? { previous } : {}),
     sets: Array.from({ length: it.sets }, (_, i) => ({
@@ -240,6 +242,7 @@ export function remainingLift(item: DraftItem, sets: DraftSet[]): RemainingLift 
     ...(s?.easierId ? { easierId: s.easierId } : {}),
     ...(s && (s.kind === 'at-minimum-weight' || s.kind === 'at-top-weight') ? { rackTarget: {
       kind: s.kind, reps: s.targetReps, why: s.why, chooseAlternative: s.chooseAlternative,
+      ...(s.technique ? { technique: s.technique } : {}), ...(s.alternative ? { alternative: s.alternative } : {}),
     } } : s && count !== undefined ? { countTarget: { count, ...(s.repsToMoveUp !== undefined ? { toMoveUp: true } : {}), why: s.why } } : {}),
   }
 }
@@ -313,6 +316,7 @@ export function sessionFromDraft(draft: GymDraft, endedAt: number): GymSession {
         ...(item.suggestion?.targetReps !== undefined && item.suggestion.repsToMoveUp === undefined ? { targetCount: item.suggestion.targetReps } : {}),
         ...(item.swappedFrom ? { swappedFrom: item.swappedFrom } : {}),
         ...(item.swapReason ? { swapReason: item.swapReason } : {}),
+        ...(item.suggestion?.technique ? { technique: item.suggestion.technique } : {}),
       }
     })
     .filter((e) => e.sets.length > 0)
@@ -397,6 +401,8 @@ export function draftItemFromRemaining(it: RemainingLift, allowPair: boolean): D
     ...(it.rackTarget ? { suggestion: {
       kind: it.rackTarget.kind, reps: it.repRange, targetRpe: it.targetRpe, why: it.rackTarget.why,
       targetReps: it.rackTarget.reps, chooseAlternative: it.rackTarget.chooseAlternative, easierId: it.easierId,
+      ...(it.rackTarget.technique ? { technique: it.rackTarget.technique } : {}),
+      ...(it.rackTarget.alternative ? { alternative: it.rackTarget.alternative } : {}),
     } } : it.trialReps || it.easierId || it.variationTrial || it.countTarget ? { suggestion: {
       kind: GYM_EXERCISE_BY_ID[it.exerciseId].load === 'bodyweight' ? 'bodyweight' : 'repeat',
       reps: it.repRange, targetRpe: it.targetRpe, why: it.countTarget?.why ?? '', easierId: it.easierId,

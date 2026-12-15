@@ -1,7 +1,7 @@
 import { GYM_EXERCISE_BY_ID, jointsToRest } from '../../data/gym/exercises'
 import type { Joint } from '../../data/gym/catalog'
 import type { GymDraft } from './draft'
-import { countUnit, countWord, estimateOneRepMax, prescribedCount, repPlanFor, suggestLoad } from './progression'
+import { countUnit, countWord, estimateOneRepMax, prescribedCount, repPlanFor, suggestLoad, TECHNIQUE_LABEL } from './progression'
 import type { GymExerciseLog, GymLocation, GymSession } from './types'
 import { formatLoad, unitFor, unloadedLabel } from './units'
 import { applyBodyweightTrials } from './builder'
@@ -158,7 +158,8 @@ export function nextTimeLines(
     const ex = GYM_EXERCISE_BY_ID[log.exerciseId]
     const usual = ex ? repPlanFor(ex, 'muscle', youth) : { range: [8, 12] as [number, number], targetRpe: 7 }
     const plan = { ...usual, range: ex?.dose ? usual.range : log.repRange ?? usual.range, targetRpe: log.targetRpe ?? usual.targetRpe }
-    const suggestion = suggestLoad({ exerciseId: log.exerciseId, location, sessions: all, plan, youth, now })
+    const suggestion = suggestLoad({ exerciseId: log.exerciseId, location, sessions: all, plan, youth, now, ratings: context?.state.gym?.ratings,
+      ...(log.swapReason === 'outgrown' && log.swappedFrom ? { inPlaceOf: log.swappedFrom } : {}) })
     return { log, exerciseId: log.exerciseId, sets: log.sets.filter((s) => !s.warmup && s.reps > 0).length, plan, suggestion,
       superseded: all.some((s) => s.id === suggestion.basedOnSessionId && s.startedAt > session.startedAt) }
   })
@@ -178,8 +179,14 @@ export function nextTimeLines(
     const [lo, hi] = s.reps
     const word = countUnit(ex) === 'seconds' ? ' s' : ''
     const hasLoad = s.kg !== undefined && s.kg > 0
+    // At the heaviest weight here the coach may pick another movement that can keep getting heavier (its why says how
+    // to stay instead), or a slower way of doing the reps at the same weight.
+    const alt = s.progressBy === 'switch' && s.alternative ? GYM_EXERCISE_BY_ID[s.alternative.exerciseId] : undefined
+    const altKg = s.alternative?.kg
+    const how = s.technique ? ` · ${TECHNIQUE_LABEL[s.technique]}` : ''
     const text =
       s.chooseAlternative ? 'Next time: choose an easier variation or use lighter equipment' :
+      alt ? `Next time: switch to ${alt.name}${altKg !== undefined ? ` · ${formatLoad(altKg, unitFor(alt, location))} × ${lo}–${hi}` : ''}` :
       ex.pattern === 'carry' ? `Next time: ${countWord(ex, prescribedCount(plan, s))}${ex.unilateral ? ' each side' : ' per set'}${s.kg !== undefined ? ` · ${formatLoad(s.kg, unit, ex)}` : ''}` :
       countUnit(ex) === 'seconds' && ex.load === 'bodyweight'
         ? `Next time: ${countWord(ex, prescribedCount(plan, s))}${ex.unilateral ? ' each side' : ' per set'}` :
@@ -190,7 +197,7 @@ export function nextTimeLines(
         : hasLoad && s.nearestTo !== undefined
           ? `Nearest load here: ${formatLoad(s.kg, unit)} × ${lo}–${hi}${word} (not a step up; no ${formatLoad(s.nearestTo, unit)} here)`
           : hasLoad
-          ? `Next time: ${formatLoad(s.kg, unit)} × ${s.targetReps ?? `${lo}–${hi}`}${word}`
+          ? `Next time: ${formatLoad(s.kg, unit)} × ${s.targetReps ?? `${lo}–${hi}`}${word}${how}`
           : s.kind === 'bodyweight' || s.kg === 0
             ? `Next time: ${ex.assisted ? 'no help' : unloadedLabel(ex).toLowerCase()} × ${s.targetReps !== undefined ? `${s.targetReps} reps` : `${lo}–${hi}${word}`}`
             : `Next time: no load suggested yet`

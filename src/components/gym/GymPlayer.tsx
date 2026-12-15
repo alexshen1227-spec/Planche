@@ -267,7 +267,7 @@ export function GymPlayer({
     if (!draft.items[item].sets[set].done) completeSet(item, set, true, false, load)
   }
 
-  const swapTo = (i: number, exerciseId: string) => {
+  const swapTo = (i: number, exerciseId: string, reason?: 'outgrown') => {
     const ex = GYM_EXERCISE_BY_ID[exerciseId]
     // A movement the athlete picks may need kit this place does not list; today's safety rails still hold.
     if (!allowedToday(ex) || !draft.items[i]?.sets.some((s) => !s.done && !s.warmup)) return
@@ -279,7 +279,7 @@ export function GymPlayer({
       const done = old.sets.filter((s) => s.done)
       // The swap keeps what the day gave the movement it replaces: the rep-range kind, the set count
       // and the effort (a light day's easier target stays easier).
-      const fresh = replacementItem(old, ex, here, gym.sessions, youth, left, Date.now(), draft.goals ?? gym.prefs?.goals, capacity)
+      const fresh = replacementItem(old, ex, here, gym.sessions, youth, left, Date.now(), draft.goals ?? gym.prefs?.goals, capacity, reason, gym.ratings)
       // Sets already finished stay logged under the movement they were done on.
       const matching = d.items.find((it, j) => j !== i && !it.held && it.exerciseId === exerciseId)
       if (matching) {
@@ -591,6 +591,9 @@ export function GymPlayer({
             const option = availableTrial(item)
             const easierId = item.suggestion?.easierId ?? easierDragonFlag(item.exerciseId)
             const easier = easierId && GYM_EXERCISE_BY_ID[easierId]
+            // At the heaviest weight here: the movement that can keep getting heavier, and the way back from it.
+            const switchTo = item.suggestion?.alternative && item.swapReason !== 'outgrown' ? GYM_EXERCISE_BY_ID[item.suggestion.alternative.exerciseId] : undefined
+            const outgrown = item.swapReason === 'outgrown' && item.swappedFrom ? GYM_EXERCISE_BY_ID[item.swappedFrom] : undefined
             const target = prescribedCount(item.plan, item.suggestion)
             const measure = countUnit(ex, item.plan)
             const working = item.sets.filter((s) => !s.warmup)
@@ -657,9 +660,15 @@ export function GymPlayer({
                     {item.suggestion?.chooseAlternative && canSwap &&
                       <button type="button" className="block min-h-11 text-left text-footnote font-semibold text-accent-text"
                         onClick={() => openSheet({ kind: 'swap', item: i })}>Choose a different lift</button>}
+                    {switchTo && gym.ratings[switchTo.id] !== 'avoid' && fitsToday(switchTo) && canSwap &&
+                      <button type="button" className="block min-h-11 text-left text-footnote font-semibold text-accent-text"
+                        onClick={() => swapTo(i, switchTo.id, 'outgrown')}>Switch to {switchTo.name.toLowerCase()}</button>}
                     {item.swappedFrom ? (
                       <p className="mt-1 text-caption text-ink3">In place of {GYM_EXERCISE_BY_ID[item.swappedFrom]?.name}.</p>
                     ) : null}
+                    {outgrown && gym.ratings[outgrown.id] !== 'avoid' && fitsToday(outgrown) && canSwap &&
+                      <button type="button" className="block min-h-11 text-left text-footnote font-semibold text-accent-text"
+                        onClick={() => swapTo(i, outgrown.id)}>Keep {outgrown.name.toLowerCase()}</button>}
                   </div>
                   <button
                     onClick={() => openSheet({ kind: 'menu', item: i })}

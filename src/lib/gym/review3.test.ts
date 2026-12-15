@@ -97,12 +97,18 @@ describe('the working load is where the working sets were done', () => {
   })
 })
 
-describe('failed sets with no effort logged lighten the load', () => {
+describe('failed sets with no effort logged lighten the load only when it counts', () => {
   const plan = repPlanFor(GYM_EXERCISE_BY_ID['back-squat'], 'muscle', false)
   const next = (sets: GymSet[]) => suggestLoad({ exerciseId: 'back-squat', location: gymA, sessions: [session('s', 'a', T0, 'back-squat', sets)], plan, now: SOON })
-  it('4, 4, 3 reps on a 6–10 range steps down once', () => {
-    expect(next([set(60, 4), set(60, 4), set(60, 3)]).kg).toBe(57.5)
-    expect(next([set(60, 4), set(60, 4), set(60, 3)]).kind).toBe('decrease')
+  // A missing effort is no evidence (2026-12): one short session holds, a second one in a row steps down.
+  it('4, 4, 3 reps on a 6–10 range holds once, then steps down after a second short session', () => {
+    expect(next([set(60, 4), set(60, 4), set(60, 3)]).kg).toBe(60)
+    expect(next([set(60, 4), set(60, 4), set(60, 3)]).kind).toBe('repeat')
+    const twice = suggestLoad({ exerciseId: 'back-squat', location: gymA, plan, now: SOON + 3 * 86_400_000, sessions: [
+      session('s', 'a', T0, 'back-squat', [set(60, 4), set(60, 4), set(60, 3)]),
+      session('t', 'a', T0 + 2 * 86_400_000, 'back-squat', [set(60, 5, undefined, T0 + 2 * 86_400_000), set(60, 4, undefined, T0 + 2 * 86_400_000)]),
+    ] })
+    expect(twice).toMatchObject({ kind: 'decrease', kg: 57.5 })
   })
   it('one short set of three is a bad set, not a verdict; a logged effort is read as before', () => {
     expect(next([set(60, 8), set(60, 8), set(60, 4)]).kg).toBe(60)

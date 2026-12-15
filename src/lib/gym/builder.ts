@@ -8,8 +8,9 @@ import { catchUpLine, catchUpMuscles, type CatchUpContext, type OverdueMuscle } 
 import { hasBodyweightGate, readyForBodyweight, strictPracticeDose, type BodyweightCapacity } from './bodyweight'
 import { legPracticeAt, LEG_VARIATIONS, preparesFor, unassistedDose, UNASSISTED_LIFTS } from './bodyweightSteps'
 import { canPairExercises, savedPairSeconds } from './pairedSets'
-import { gateTier, isHardBodyweight, liftTrend, plyoGate, repPlanFor, STALL_SESSIONS, suggestLoad, TIER_RANK, useStallVariation, type LoadSuggestion, type RepPlan } from './progression'
+import { gateTier, isHardBodyweight, liftTrend, outgrownReplacement, plyoGate, repPlanFor, STALL_SESSIONS, suggestLoad, TIER_RANK, useStallVariation, type LoadSuggestion, type RepPlan } from './progression'
 import type { GoalWeights, GymLocation, GymRoutine, GymSession, Rating } from './types'
+import { maxKgFor } from './units'
 import { curlWorkDue, fitsGymFocus, FOCUS_LABEL, isLongHeadExtension, longHeadWorkDue, muscleFitsGymFocus, splitCoverage, type GymFocus } from './focus'
 export { FOCUS_LABEL, type GymFocus } from './focus'
 
@@ -234,6 +235,11 @@ export interface PlannedExercise {
    * movement off. An easier version of a movement in the session is never a separate exercise.
    */
   finisher?: { of: string }
+  /**
+   * Planned in place of this lift because it reached the heaviest weight here with every set at the top of its range
+   * (`LoadSuggestion.alternative`): the draft links the two (`swappedFrom`, `swapReason: 'outgrown'`).
+   */
+  inPlaceOf?: string
 }
 
 export interface GymPlan {
@@ -494,6 +500,17 @@ export function planGymExercises(input: GymSessionInput) {
   const pickNotes: { about: string; text: string }[] = []
   /** Lifts a stall set aside for a variation this session: they do not come back as another lift's back-off either. */
   const setAside = new Set<string>()
+  // One read of the history for the outgrown switch below: lifts a switch has replaced somewhere, and lifts logged here
+  // at the heaviest weight this place lists for them. Most histories have neither, and then nothing more is read.
+  const outgrownFrom = new Set<string>()
+  const atTopHere = new Set<string>()
+  for (const visit of sessions) for (const log of visit.exercises) {
+    if (log.swapReason === 'outgrown' && log.swappedFrom) outgrownFrom.add(log.swappedFrom)
+    if (!location || visit.locationId !== location.id || atTopHere.has(log.exerciseId)) continue
+    const known = GYM_EXERCISE_BY_ID[log.exerciseId]
+    const topKg = known ? maxKgFor(known, location) : undefined
+    if (topKg !== undefined && log.sets.some((set) => !set.warmup && (set.kg ?? 0) >= topKg - 0.01)) atTopHere.add(log.exerciseId)
+  }
   // The day each movement was last logged, so rotation prefers what was done longest ago.
   const lastLogged = new Map<string, number>()
   for (const s of sessions) {
@@ -892,10 +909,35 @@ export function planGymExercises(input: GymSessionInput) {
           pick = alt.e
         }
       }
+      // A lift at the heaviest weight here with every set at the top of its range goes on as a movement that does the
+      // same job on other equipment here and can keep getting heavier, when the coach picks the switch, and stays
+      // switched at this place until the athlete goes back to it. A favourite or a saved routine's pick stays put; the
+      // Next time line still offers the switch.
+      let inPlaceOf: string | undefined
+      if (!anchor && !wantsExplosive && ratings[pick.id] !== 'love') {
+        const from = pick
+        // Only a lift logged here at the heaviest weight this place lists can have outgrown it.
+        const outgrownBy = (outgrownFrom.has(from.id) ? outgrownReplacement(sessions, from.id, now, location?.id) : undefined) ??
+          (atTopHere.has(from.id) ? (() => {
+            const s = suggestLoad({ exerciseId: from.id, location, sessions, plan: makeItem(from, false).plan, youth, now, ratings })
+            return s.progressBy === 'switch' ? s.alternative?.exerciseId : undefined
+          })() : undefined)
+        const next = outgrownBy ? scored.find((r) => r.e.id === outgrownBy)?.e : undefined
+        if (next && !used.has(movement(next)) && !hardHere(next)) {
+          pickNotes.push({
+            about: next.id,
+            text: `${from.name} has reached the heaviest weight here with every set at the top of its range, so ${next.name} takes its place: its weight can keep going up. Swap back any time.`,
+          })
+          used.add(movement(from))
+          setAside.add(from.id)
+          inPlaceOf = from.id
+          pick = next
+        }
+      }
       used.add(movement(pick))
       const extraLateral = lateralAccessory && pick.pattern === 'lateral-raise'
       const limitAccessory = extraLateral && !fullPriorityDose
-      const item = makeItem(pick, wantsExplosive, spared || limitAccessory ? 2 : shortLegs && !items.length ? 4 : undefined)
+      const item = { ...makeItem(pick, wantsExplosive, spared || limitAccessory ? 2 : shortLegs && !items.length ? 4 : undefined), ...(inPlaceOf ? { inPlaceOf } : {}) }
       if (focus !== 'full' && pick.pattern.startsWith('core-') && !pick.primary.some((m) => requested.has(m))) item.sets = Math.min(3, item.sets)
       if (spared && recentPress && PRESSING_PATTERNS.has(pick.pattern)) item.sets = 1
       if (rungRole(pick).role === 'harder') {
@@ -1867,7 +1909,8 @@ export function buildGymSession(input: GymSessionInput): GymPlan {
   const session = planGymExercises({ ...input, now })
   const items = session.items.map((item) => ({
     ...item,
-    suggestion: suggestLoad({ exerciseId: item.exerciseId, location: input.location, sessions: input.sessions, plan: item.plan, youth: input.youth, now }),
+    suggestion: suggestLoad({ exerciseId: item.exerciseId, location: input.location, sessions: input.sessions, plan: item.plan, youth: input.youth, now,
+      ratings: input.ratings, inPlaceOf: item.inPlaceOf }),
   }))
   for (const item of items) if (item.catchUp) {
     item.suggestion = { ...item.suggestion, why: `${catchUpLine(item.catchUp)} ${item.suggestion.why}` }

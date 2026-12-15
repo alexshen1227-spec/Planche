@@ -88,10 +88,11 @@ it('saves and restores timed carries while keeping older rep logs out of their p
 })
 
 it('carries earned reps forward at a fixed rack and offers an actionable swap below its lightest weight', () => {
-  const rack = { ...gymA, gear: { dumbbells: { stepKg: 2, maxKg: 2 } } }
+  // Dumbbells only: with nothing else here that can get heavier, the reps carry on (`nextTimeRules.test` has the rest).
+  const rack = { ...gymA, equipment: ['dumbbells', 'bench'], gear: { dumbbells: { stepKg: 2, maxKg: 2 } } } satisfies GymLocation
   const log: GymSession[] = []
   const plan = { range: [6, 10] as [number, number], targetRpe: 8 }
-  for (const [i, n] of [10, 11, 12, 13, 14, 15, 15].entries()) {
+  for (const [i, n] of [10, 11, 12, 13, 14].entries()) {
     const t = T0 + i * DAY
     const visit = session(String(i), rack.id, t, 'goblet-squat', [set(2, n, 6), set(2, n, 6)])
     visit.exercises[0].repRange = plan.range
@@ -102,6 +103,12 @@ it('carries earned reps forward at a fixed rack and offers an actionable swap be
     expect(prefillReps(plan, next)).toBe(Math.min(n + 1, 15))
     expect(nextTimeLines(visit, log, rack, false)[0].text).toContain(`2 kg × ${next.targetReps}`)
   }
+  // Five reps past the range, the same reps again with a slower lowering.
+  const capped = session('15', rack.id, T0 + 5 * DAY, 'goblet-squat', [set(2, 15, 6, T0 + 5 * DAY), set(2, 15, 6, T0 + 5 * DAY)])
+  capped.exercises[0].repRange = plan.range
+  capped.exercises[0].targetRpe = 8
+  log.push(capped)
+  expect(suggestLoad({ exerciseId: 'goblet-squat', location: rack, sessions: log, plan })).toMatchObject({ kg: 2, targetReps: 10, technique: 'tempo' })
   const grind = session('hard', rack.id, T0, 'db-lateral-raise', Array.from({ length: 4 }, () => set(2, 4, 10)))
   for (const youth of [true, false]) {
     const s = suggestLoad({ exerciseId: 'db-lateral-raise', location: rack, sessions: [grind], plan, youth })

@@ -4,6 +4,7 @@ import { readyForBodyweight, type BodyweightCapacity } from './bodyweight'
 import type { GymLocation, GymSession, Rating } from './types'
 import { MUSCLE_BY_ID, PATTERN_LABEL, locationEquipmentLabel, type Muscle } from '../../data/gym/catalog'
 import { exerciseWords, matchesExercise } from '../exerciseSearch'
+import { RATING_ORDER } from './rotation'
 
 /** The floor is everywhere. */
 function equipmentAt(location: Pick<GymLocation, 'equipment'> | undefined): Set<LocationEquipment> {
@@ -66,8 +67,8 @@ export function missingPriorityOption(muscle: Muscle, location: GymLocation): { 
     .sort((a, b) => a.needs.length - b.needs.length || Number(b.needs.some((g) => g.includes('band'))) - Number(a.needs.some((g) => g.includes('band'))))[0]
 }
 
-/** The order ratings put movements in: liked ones first, disliked ones after the unrated, avoided ones last. */
-export const RATING_ORDER: Record<Rating | 'unrated', number> = { love: 0, like: 0.5, fine: 1, unrated: 2, dislike: 2.5, avoid: 3 }
+// The order ratings put movements in lives beside the rotation's weights, so the progression engine can read it too.
+export { RATING_ORDER }
 
 /** How each rating is shown wherever the athlete rates a movement, with what it does to the plan. */
 export const RATING_CHOICES: { value: Rating; label: string; effect: string }[] = [

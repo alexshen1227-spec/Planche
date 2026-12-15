@@ -1,13 +1,16 @@
 import {
   athleticDomain,
   GYM_EXERCISE_BY_ID,
+  GYM_EXERCISES,
   type AthleticDomain,
   type GymExercise,
   type IntensityTier,
 } from '../../data/gym/exercises'
+import type { Pattern } from '../../data/gym/catalog'
 import { formatLoad, maxKgFor, minKgFor, recordsZeroLoad, roundToStep, stepKgFor, takesAddedLoad, unitFor, unloadedLabel } from './units'
-import type { GymExerciseLog, GymSession, GymSet } from './types'
+import type { GymExerciseLog, GymSession, GymSet, Rating, Technique } from './types'
 import type { StampedLocation } from './state'
+import { RATING_ORDER } from './rotation'
 import { addDays, dayKey } from '../time'
 
 /**
@@ -336,6 +339,102 @@ function failedStepsAbove(
   return failed
 }
 
+/**
+ * The app's effort scale calls 9 "very hard" (Learn → effort). Only a logged effort there, or a set that ended with no
+ * reps, makes a miss a failure: an effort that was never logged is no evidence either way.
+ */
+export const VERY_HARD_RPE = 9
+/**
+ * One set at most this share of the other sets' median, under the range while the others reached it, reads as a stray
+ * set: a fluke, a warm-up logged as work, a slip. It never decides the weight. A design heuristic, not a measured line.
+ */
+export const STRAY_SET_SHARE = 0.6
+
+/** How a session's sets at one load read against the range, as a pattern: never one set alone. */
+export interface SetPattern {
+  /** At least one set reached the bottom of the range: the load is not too heavy. */
+  reached: boolean
+  /** More than half the sets fell under the range. */
+  mostShort: boolean
+  /** A set under the range was logged at a very hard effort (`VERY_HARD_RPE`) or ended with no reps. */
+  failed: boolean
+  /** The highest effort logged on a set under the range. */
+  hardest?: number
+  /** A set ended with no reps. */
+  zero: boolean
+  /** The reps of a single set far under the others while they reached the range (`STRAY_SET_SHARE`). */
+  stray?: number
+  /** The middle set (the lower one of two), a stray set left aside. */
+  typical: number
+  best: number
+}
+
+export function readSetPattern(sets: readonly Pick<GymSet, 'reps' | 'rpe'>[], lo: number): SetPattern {
+  const reps = sets.map((s) => s.reps).sort((a, b) => a - b)
+  const middle = (xs: number[]) => xs.length % 2 ? xs[(xs.length - 1) / 2] : (xs[xs.length / 2 - 1] + xs[xs.length / 2]) / 2
+  const others = reps.slice(1)
+  const far = (n: number) => n < lo && n <= STRAY_SET_SHARE * middle(others)
+  const stray = others.length >= 1 && middle(others) >= lo && far(reps[0]) && !far(others[0]) ? reps[0] : undefined
+  const kept = stray === undefined ? reps : others
+  const short = sets.filter((s) => s.reps < lo)
+  const efforts = short.flatMap((s) => s.rpe !== undefined ? [s.rpe] : [])
+  return {
+    reached: (reps.at(-1) ?? 0) >= lo,
+    mostShort: short.length * 2 > sets.length,
+    // A missing effort is never read as a hard one.
+    failed: short.some((s) => s.reps === 0 || (s.rpe ?? 0) >= VERY_HARD_RPE),
+    ...(efforts.length ? { hardest: Math.max(...efforts) } : {}),
+    zero: reps[0] === 0,
+    ...(stray !== undefined ? { stray } : {}),
+    typical: kept[Math.floor((kept.length - 1) / 2)] ?? 0,
+    best: reps.at(-1) ?? 0,
+  }
+}
+
+/**
+ * Whether the visit before `from` (same place, within `NO_STEP_UP_DAYS`) worked at the same load and had most of its
+ * sets there under the range: the second short session in a row that a lighter weight needs when no very hard effort
+ * was logged.
+ */
+function shortSessionBefore(
+  sessions: GymSession[],
+  exerciseId: string,
+  locationId: string | undefined,
+  from: GymSession,
+  load: number,
+  tie: 'heaviest' | 'lightest',
+  lo: number,
+  keep: (set: GymSet) => boolean,
+): boolean {
+  const prev = lastPerformance(sessions, exerciseId, locationId, from.startedAt, keep, true)
+  if (!prev || from.startedAt - prev.session.startedAt > NO_STEP_UP_DAYS * 86_400_000) return false
+  const at = workingLoad(prev.sets.map((s) => s.kg ?? 0), tie)
+  if (Math.abs(at - load) > 0.01) return false
+  return readSetPattern(prev.sets.filter((s) => (s.kg ?? 0) === at), lo).mostShort
+}
+
+/** Why a load that no set reached holds anyway: one short session without a very hard effort is not enough. */
+function shortHoldWhy(pattern: SetPattern, lo: number, word: string, lighter: string, holds = 'the weight holds'): string {
+  const evidence = pattern.hardest === undefined ? 'no effort was logged' : 'none was logged as very hard'
+  return `Every set fell short of ${lo} ${word}, but ${evidence}, so ${holds}. ` +
+    `A second short session in a row, or a set logged at effort ${VERY_HARD_RPE} or more, means ${lighter}.`
+}
+
+/** Why one low set beside sets that reached the range leaves the load where it is. */
+function strayNote(pattern: SetPattern, word: string): string {
+  return `One low set (${pattern.stray}) beside ${pattern.best} ${word} does not lower the load: a fluke, or a warm-up?`
+}
+
+/** What a lighter load is called for, in the athlete's terms: no set reached the range, and why that counts this time. */
+function deloadWhy(pattern: SetPattern, lo: number, word: string, twice: boolean, then: string): string {
+  const because = pattern.hardest !== undefined && pattern.hardest >= VERY_HARD_RPE
+    ? `, and a set was logged as very hard (effort ${pattern.hardest})`
+    : pattern.zero || !twice
+      ? ', and a set ended with none'
+      : ' in two sessions running at this load'
+  return `No set reached ${lo} ${word}${because}: ${then}`
+}
+
 /** At least half the sets at the working load fell short of the range, and no effort was logged on any of them. */
 function failedWithoutEffort(atLoad: GymSet[], lo: number): boolean {
   if (!atLoad.length || atLoad.some((s) => s.rpe !== undefined)) return false
@@ -373,6 +472,124 @@ export interface LoadSuggestion {
   repsToMoveUp?: number
   /** Set when the load is only the nearest this place can make to last time's (kg): the screen says so, never "up". */
   nearestTo?: number
+  /**
+   * At the heaviest weight here with every set at the top of the range: a movement that does the same job on other
+   * equipment listed here and can keep getting heavier, with where to start it (absent when the app will not guess, as
+   * for a machine). Present whatever the coach chose, so the athlete can always take it.
+   */
+  alternative?: { exerciseId: string; kg?: number }
+  /** How the next step is taken at the heaviest weight here: on the alternative, or in place with reps, tempo or a pause. */
+  progressBy?: 'switch' | 'reps' | Technique
+  /** A slower way to do the reps at the same load (`TECHNIQUE_LABEL`), kept until the load changes. */
+  technique?: Technique
+}
+
+/** How each slower way of doing the same reps is shown beside the target. */
+export const TECHNIQUE_LABEL: Record<Technique, string> = {
+  tempo: '3-second lowering',
+  pause: '3-second lowering, 1-second pause at the bottom',
+}
+
+/** Reps past the top of the range a lift at the heaviest weight here works up to before the next slower way of doing them. */
+export const TOP_WEIGHT_EXTRA_REPS = 5
+
+/** Movements done with a weight in each hand, or one hand at a time: a bar carries both hands' load. */
+const HAND_PAIR_PATTERNS = new Set<Pattern>(['horizontal-press', 'incline-press', 'vertical-press', 'horizontal-pull', 'chest-fly', 'lateral-raise', 'rear-delt', 'biceps'])
+const handLoads = (ex: GymExercise) => (ex.load === 'dumbbell' || ex.load === 'kettlebell') && HAND_PAIR_PATTERNS.has(ex.pattern) ? 2 : 1
+
+/**
+ * A movement that does the same job on other equipment listed at this place and can keep getting heavier, for a lift at
+ * its heaviest weight here: the same pattern and main muscle, as many sides at once, never bodyweight, never avoided,
+ * never a lift that needs coaching for an athlete under 18 unless they love it. Free weights come first among equal
+ * preferences, because an estimate carries to them (a machine's first load is never guessed), then movements led by the
+ * same muscle; anything marked hard to do here comes last.
+ */
+export function heavierEquivalent(
+  ex: GymExercise,
+  location: StampedLocation | undefined,
+  kg: number,
+  opts: { youth?: boolean; ratings?: Record<string, Rating> } = {},
+): GymExercise | undefined {
+  if (!location || !ex.stepFrom || ex.load === 'bodyweight' || ex.assisted || ex.dose || ex.count) return undefined
+  const have = new Set<string>(['floor', ...location.equipment])
+  const ratings = opts.ratings ?? {}
+  const carried = kg * handLoads(ex)
+  const candidates = GYM_EXERCISES.filter((c) => {
+    if (c.id === ex.id || c.pattern !== ex.pattern || c.compound !== ex.compound || !c.primary.includes(ex.primary[0])) return false
+    if (!c.stepFrom || c.stepFrom === ex.stepFrom || c.load === 'bodyweight' || c.assisted || c.dose || c.count) return false
+    if (Boolean(c.explosive) !== Boolean(ex.explosive) || (c.unilateral && !ex.unilateral)) return false
+    if (!c.needs.every((group) => group.some((item) => have.has(item)))) return false
+    if (ratings[c.id] === 'avoid' || (opts.youth && c.technical && ratings[c.id] !== 'love')) return false
+    // A listed top weight on the other equipment has to leave room above what both hands carried here.
+    const top = maxKgFor(c, location)
+    return top === undefined || top > carried + stepKgFor(c, location)
+  })
+  // Among equal preferences: free weights first, then a movement led by the same muscle (a floor press is led by the triceps).
+  const rank = (c: GymExercise) => RATING_ORDER[ratings[c.id] ?? 'unrated'] + (location.hardHere?.includes(c.id) ? 10 : 0) +
+    (isFreeWeight(c) ? 0 : 0.25) + (c.primary[0] === ex.primary[0] ? 0 : 0.3)
+  return candidates.sort((a, b) => rank(a) - rank(b))[0]
+}
+
+/** The latest visit that chose `altId` over `exerciseId` (a log of it with `swappedFrom` the alternative) since the last switch to it. */
+function keptOver(sessions: GymSession[], exerciseId: string, altId: string, now: number): boolean {
+  const from = Number.isFinite(now) ? now - LOAD_HISTORY_WINDOW : -Infinity
+  const ordered = sessions.filter((s) => s.startedAt < now && s.startedAt >= from).sort((a, b) => b.startedAt - a.startedAt)
+  for (const s of ordered) {
+    if (s.exercises.some((log) => log.exerciseId === altId && log.swappedFrom === exerciseId && log.swapReason === 'outgrown')) return false
+    if (s.exercises.some((log) => log.exerciseId === exerciseId && log.swappedFrom === altId && !log.swapReason)) return true
+  }
+  return false
+}
+
+/**
+ * The movement planned in place of `exerciseId` because it outgrew this place's heaviest weight, while that is still the
+ * latest of the two the athlete did here: the switch stands until they go back.
+ */
+export function outgrownReplacement(sessions: GymSession[], exerciseId: string, now: number, locationId?: string): string | undefined {
+  // Per place: a gym with heavier weights has not outgrown the lift.
+  const ordered = sessions.filter((s) => s.startedAt < now && (locationId === undefined || s.locationId === locationId)).sort((a, b) => b.startedAt - a.startedAt)
+  const worked = (log: GymExerciseLog) => log.sets.some((s) => !s.warmup && s.reps > 0)
+  for (const s of ordered) {
+    if (s.exercises.some((log) => log.exerciseId === exerciseId && worked(log))) return undefined
+    const swap = s.exercises.find((log) => log.swappedFrom === exerciseId && log.swapReason === 'outgrown' && worked(log))
+    if (swap && GYM_EXERCISE_BY_ID[swap.exerciseId]) return swap.exerciseId
+  }
+  return undefined
+}
+
+/** The heaviest load on the grid at or under `kg`, never under the lightest one. */
+function roundDownToStep(kg: number, stepKg: number, maxKg?: number, minKg = 0): number {
+  const step = stepKg > 0 ? stepKg : 0.25
+  const down = minKg + Math.floor((kg - minKg) / step + 1e-9) * step
+  return roundToStep(Math.max(minKg, down), step, maxKg, minKg)
+}
+
+/**
+ * Where a movement taken up in place of an outgrown one starts, from that lift's latest sets: the load both hands
+ * carried on it, moved to a bar, never more than they really lifted (a rough start, the app's own convention). A machine
+ * or a one-weight movement gets no number: machines differ and one dumbbell is not half a bar.
+ */
+function linkedStart(alt: GymExercise, original: GymExercise, location: StampedLocation | undefined, sessions: GymSession[], plan: RepPlan, now: number): LoadSuggestion | null {
+  const base = { reps: plan.range, targetRpe: plan.targetRpe }
+  const last = lastPerformance(sessions, original.id, undefined, now, (set) => !isUnloadedSet(original, set))
+  if (!last || (Number.isFinite(now) && last.session.startedAt < now - LOAD_HISTORY_WINDOW)) return null
+  const lifted = workingLoad(last.sets.map((s) => s.kg ?? 0), 'heaviest')
+  const atLoad = last.sets.filter((s) => (s.kg ?? 0) === lifted)
+  const unit = unitFor(original, location)
+  const reps = atLoad.map((s) => s.reps).join(', ')
+  const rir = Math.max(0, Math.round(10 - plan.targetRpe))
+  const unguessed: LoadSuggestion = { ...base, kind: 'first-time',
+    why: `First time on ${alt.name}, in place of ${original.name}: machines and setups differ, so pick a weight you can lift for ${plan.range[1]} controlled reps with ${rir === 1 ? 'one rep' : `${rir} reps`} to spare. Your log there starts its progress.` }
+  // A one-arm lift is not half of a two-arm bar lift: no number for it either.
+  if (alt.load !== 'barbell' || handLoads(original) !== 2 || original.unilateral || !(lifted > 0)) return unguessed
+  const estimate = Math.max(0, ...atLoad.map((s) => estimateOneRepMax(s, original.id) ?? 0))
+  const both = 2 * lifted
+  const start = Math.min(both, estimate > 0 ? 2 * loadForReps(estimate, plan.range[1], plan.targetRpe) : both)
+  const kg = roundDownToStep(start, stepKgFor(alt, location), maxKgFor(alt, location), minKgFor(alt, location))
+  // The lightest bar here can be heavier than both dumbbells were: then there is no start to suggest from them.
+  if (!(kg > 0) || kg > both + 0.01) return unguessed
+  return { ...base, kg, kind: 'from-estimate',
+    why: `First time on ${alt.name}, in place of ${original.name}: a rough start from your two ${formatLoad(lifted, unit)} ${original.load === 'kettlebell' ? 'kettlebells' : 'dumbbells'} together (${reps} reps), never more than they carried. Adjust after the first set.` }
 }
 
 /** The target shown beside the set fields, including an earned bodyweight starting dose. */
@@ -416,6 +633,12 @@ export function suggestLoad(input: {
   plan: RepPlan
   youth?: boolean
   now?: number
+  /** The athlete's ratings: an alternative they avoid is never offered. */
+  ratings?: Record<string, Rating>
+  /** The lift this one was taken up in place of because it outgrew the weights here: its history sets the first start. */
+  inPlaceOf?: string
+  /** Read the lift alone, without looking for an alternative (how the alternative's own start is read). */
+  noSwitch?: boolean
 }): LoadSuggestion {
   const { exerciseId, location, sessions, plan, youth = false, now = Infinity } = input
   const ex = GYM_EXERCISE_BY_ID[exerciseId]
@@ -469,6 +692,10 @@ export function suggestLoad(input: {
       }
       return { ...base, kg, kind: 'from-estimate', why: `First time here — started from your estimated max on this lift elsewhere.` }
     }
+    // Taken up in place of a lift that outgrew the weights here: that lift's history is where this one starts.
+    const original = input.inPlaceOf ? GYM_EXERCISE_BY_ID[input.inPlaceOf] : undefined
+    const linked = original && original.id !== ex.id ? linkedStart(ex, original, location, sessions, plan, now) : null
+    if (linked) return { ...linked, ...base }
     if (ex.load === 'bodyweight') {
       if (ex.count) return { ...base, kind: 'bodyweight', why: countedWhy(ex, plan) }
       if (unloadedLabel(ex) === 'Band') return { ...base, kind: 'bodyweight', why: `Choose a band that lets you do ${lo}–${hi} controlled reps. Note the band in your session notes.` }
@@ -529,7 +756,14 @@ export function suggestLoad(input: {
     const prior = before.sets.filter((s) => (s.kg ?? 0) === kg)
     return (prior.length >= 2 || repeatedSingle) && prior.every(hitTop)
   }
-  const anyShort = atLoad.some((s) => s.reps < lo)
+  // The sets at the working load are read as a pattern, never one at a time: a single low set beside one that reached
+  // the range never lowers the load, and a lighter load needs every set short plus either a very hard effort logged or
+  // a second short session in a row at this load. An effort that was never logged counts for nothing.
+  const pattern = readSetPattern(atLoad, lo)
+  const shortTwice = !pattern.reached && shortSessionBefore(sessions, exerciseId, location?.id, last.session, kg, 'heaviest', lo, keep)
+  const deload = !pattern.reached && (pattern.failed || shortTwice)
+  // A slower way of doing the reps prescribed last time at this load stays until the load changes.
+  const lastTechnique = last.session.exercises.find((log) => log.exerciseId === exerciseId && log.technique)?.technique
   const grinding = atLoad.some((s) => s.rpe !== undefined && s.rpe >= 9.5)
   // No effort was ever logged, so one session at the top of the range proves
   // nothing (it may have been a grind). The same load at the top of the range
@@ -542,8 +776,6 @@ export function suggestLoad(input: {
     const prior = before.sets.filter((s) => (s.kg ?? 0) === kg)
     return prior.length >= 2 && prior.every((s) => s.reps >= hi && (s.rpe === undefined || s.rpe <= plan.targetRpe + 0.5))
   })()
-  const failing = failedWithoutEffort(atLoad, lo)
-  const hardMisses = shortAtHighEffort(atLoad, lo, plan.targetRpe)
   const unit = unitFor(ex, location)
   // Two racks with the same nominal increment can include a half-size pair
   // or an extra plate. Compare the next grid stop to weights used here since
@@ -578,25 +810,34 @@ export function suggestLoad(input: {
     return observed ? v : roundToStep(v > 0 ? Math.max(v, min ?? step) : 0, step, top, min)
   }
   const incompleteWhy = unfinished ? `${unfinished} planned ${unfinished === 1 ? 'set of this lift was' : 'sets of this lift were'} unfinished. Repeat the prescription at the same load.` : undefined
-  if (ex.assisted) return assistedSuggestion(base, working, lo, hi, plan, step, adjacent, reach, { stale, away, weeksAway, incompleteWhy })
+  if (ex.assisted) {
+    const help = workingLoad(working.map((s) => s.kg ?? 0), 'lightest')
+    const atHelp = working.filter((s) => (s.kg ?? 0) === help)
+    const shortHelpTwice = !readSetPattern(atHelp, lo).reached && shortSessionBefore(sessions, exerciseId, location?.id, last.session, help, 'lightest', lo, keep)
+    return assistedSuggestion(base, working, lo, hi, plan, step, adjacent, reach, { stale, away, weeksAway, incompleteWhy, shortTwice: shortHelpTwice })
+  }
   if (external && ex.stepFrom !== 'sled' && min !== undefined && kg < min - 0.001) return changeLift('Your last working weight is lighter than the first weight listed here.')
   if (ex.pattern === 'carry' && ex.count === 'seconds') {
+    // The walk time aimed for: back to the bottom of the range after a short or hard set. The load itself only drops
+    // by the set-pattern rule above (`deload`), never for one short walk.
     const shortest = Math.min(...atLoad.map((s) => s.reps))
     const hard = atLoad.some((s) => (s.rpe ?? 0) > plan.targetRpe + 0.5) || shortest < lo
     const easier = adjacent(kg, false)
     const up = adjacent(kg, true)
     const largeStep = youth && up > kg * (1 + YOUTH_LARGE_STEP_SHARE) + 0.001
     const stepEarned = allTop && up > kg && (!largeStep || reachedTopOnPreviousVisit())
-    const reduce = (hard || away) && easier > 0 && easier < kg
-    if ((hard || away) && !reduce && (shortest <= lo || away)) {
+    const reduce = (deload || away) && easier > 0 && easier < kg
+    if ((deload || away) && !reduce) {
       return changeLift(`The lightest weight here is ${formatLoad(reach(kg), unit)}. This carry calls for a lighter load today.`)
     }
     const load = reduce ? easier : stepEarned ? up : reach(kg)
     const controlled = !stale && !unfinished && atLoad.every((s) => s.rpe !== undefined && s.rpe <= plan.targetRpe)
     const target = hard || stepEarned || away ? lo : Math.max(1, Math.min(hi, shortest + (controlled ? 5 : 0)))
-    const reason = reduce ? 'Use a lighter load to keep your steps steady.'
+    const reason = reduce ? (away ? 'Use a lighter load to keep your steps steady.' : `${deloadWhy(pattern, lo, 'seconds', shortTwice, 'use a lighter load to keep your steps steady.')}`)
       : stepEarned ? 'Every working set reached the top of the time range. Try the next weight.'
       : largeStep && allTop ? `The next weight is a large jump. Repeat ${hi} seconds on every set at target effort on a second visit first.`
+      : !pattern.reached && !incompleteWhy ? shortHoldWhy(pattern, lo, 'seconds', 'a lighter load')
+      : pattern.stray !== undefined && !incompleteWhy ? strayNote(pattern, 'seconds')
       : incompleteWhy ?? 'Keep your posture and stop while you can still walk smoothly.'
     return { ...base, kg: load, targetReps: target, kind: reduce ? 'decrease' : stepEarned ? 'increase' : 'repeat',
       why: `Aim for ${target} seconds${ex.unilateral ? ' on each side' : ''} per set. ${reason}` }
@@ -610,7 +851,9 @@ export function suggestLoad(input: {
   if (ex.load === 'bodyweight' && !(kg > 0)) {
     if (ex.count === 'seconds') {
       const times = atLoad.map((s) => s.reps)
-      const shortest = Math.min(...times)
+      // A single hold far under the others (`readSetPattern`) is left aside: it is not the hold the athlete could repeat.
+      const strayAt = pattern.stray !== undefined ? times.indexOf(pattern.stray) : -1
+      const shortest = Math.min(...times.filter((_, i) => i !== strayAt))
       const hard = shortest === 0 || atLoad.some((s) => s.rpe !== undefined && s.rpe > plan.targetRpe + 0.5)
       const controlled = !hard && !stale && !unfinished && atLoad.length >= 2 &&
         atLoad.every((s) => s.rpe !== undefined && s.rpe <= plan.targetRpe)
@@ -628,11 +871,12 @@ export function suggestLoad(input: {
         : controlled && shortest >= hi ? 'You reached the top of the range. Keep that position steady or explore a harder version in the exercise guide.'
         : 'Repeat a duration you can control across sets.'
       return { ...base, kind: 'bodyweight', targetReps,
-        why: `Last time you held ${times.join(', ')} seconds. Aim for ${targetReps} seconds${ex.unilateral ? ' on each side' : ' per set'}. ${reason}` }
+        why: `Last time you held ${times.join(', ')} seconds. Aim for ${targetReps} seconds${ex.unilateral ? ' on each side' : ' per set'}. ${reason}${pattern.stray !== undefined ? ` One short hold (${pattern.stray} s) is left aside: a fluke, or a warm-up?` : ''}` }
     }
     if (ex.count) return { ...base, kind: 'bodyweight', why: countedWhy(ex, plan) }
     const reps = atLoad.map((s) => s.reps).sort((a, b) => a - b)
-    const typical = reps[Math.floor((reps.length - 1) / 2)]
+    // The middle set, a single stray low one left aside (`readSetPattern`): one bad set is not the athlete's level.
+    const typical = pattern.typical
     const easy = !stale && !unfinished && atLoad.every((s) => s.reps > 0 && s.rpe !== undefined && s.rpe <= plan.targetRpe)
     // The printed range is a starting point. An easier variation can already be
     // well below the athlete's capacity, even on the first visit.
@@ -641,18 +885,22 @@ export function suggestLoad(input: {
       unloadedLabel(ex) !== 'Band' && (reps[0] > hi || easyAtTop) ? Math.min(30, reps[0] + (easyAtTop ? 1 : 0)) : undefined
     const targetReps = repeatable ?? Math.max(1, Math.min(hi, typical + (easy ? 1 : grinding || away ? -1 : 0)))
     let why = `Last time you did ${atLoad.map((s) => s.reps).join(', ')} reps. Aim for ${targetReps} clean reps per set.${incompleteWhy ? ' ' + incompleteWhy : ''}`
-    if (reps[0] === 0 || (grinding && typical < lo)) why += ` Swap to an easier version if you need help reaching ${lo} with reps to spare.`
+    if ((reps[0] === 0 && pattern.stray === undefined) || (grinding && typical < lo)) why += ` Swap to an easier version if you need help reaching ${lo} with reps to spare.`
+    else if (pattern.stray !== undefined) why += ` One low set (${pattern.stray}) is left aside: a fluke, or a warm-up?`
     if (allTop) why += ' When every set feels controlled, try a harder variation.'
     return { ...base, kind: 'bodyweight', targetReps, why }
   }
   const lower = adjacent(kg, false)
   const atMinimum = external && step > 0 && kg > 0 && (lower <= 0 || lower >= kg - 0.001)
   const lowestReps = Math.min(...atLoad.map((set) => set.reps))
-  if (atMinimum && (away || anyShort)) {
+  const reps = atLoad.map((s) => s.reps).join(', ')
+  if (atMinimum && (away || deload)) {
     const reserve = Math.max(1, Math.round(10 - plan.targetRpe))
-    const controlled = atLoad.every((set) => set.rpe !== undefined && set.rpe <= plan.targetRpe)
-    const target = grinding || hardMisses || failing || away ? lowestReps - reserve : lowestReps + (controlled && !unfinished && !stale ? 1 : 0)
-    const why = `The next lighter weight is unavailable here. Your shortest set at ${formatLoad(kg, unit)} was ${lowestReps} reps.`
+    // Time away reads the shortest set, as a return always has. A lighter load the set pattern calls for reads the
+    // middle set (`readSetPattern`), never one bad set.
+    const basis = away ? lowestReps : pattern.typical
+    const target = basis - reserve
+    const why = `The next lighter weight is unavailable here. Last time at ${formatLoad(kg, unit)}: ${reps} reps.`
     if (target < Math.min(lo, youth ? YOUTH_REP_FLOOR : 5)) return changeLift(why)
     const targetReps = Math.max(1, Math.min(lo, target))
     return { ...base, kind: 'at-minimum-weight', kg, targetReps, ...(easier ? { easierId: easier } : {}),
@@ -666,8 +914,10 @@ export function suggestLoad(input: {
       why: `First time in ${weeksAway} weeks: a step lighter, then build back.`,
     }
   }
-  if (kg > 0 && step > 0 && lowestReps === 0) {
-    return { ...base, kg: lower, kind: 'decrease', why: 'A working set ended with zero reps at this weight. Try a lighter step and leave reps in reserve.' }
+  // A lighter load only when the whole pattern says so (`deload`): no set reached the range, and a short set was logged
+  // as very hard or ended with no reps, or the visit before at this load fell short too. Missing effort never counts.
+  if (deload && step > 0 && kg > 0) {
+    return { ...base, kg: lower, kind: 'decrease', why: deloadWhy(pattern, lo, 'reps', shortTwice, 'one step lighter, then build back.') }
   }
   if (working.some((set) => set.reps === 0 && (set.kg ?? 0) > kg)) {
     return { ...base, kg: reach(kg), kind: 'repeat', targetReps: Math.max(1, Math.min(hi, lowestReps)),
@@ -677,11 +927,9 @@ export function suggestLoad(input: {
   const here = reach(kg)
   const next = adjacent(kg, true)
   if (step > 0 && top !== undefined && next <= kg + 0.001 && lowestReps >= hi) {
-    const ceiling = hi + 5
-    const targetReps = Math.max(lo, Math.min(ceiling, lowestReps + (wantsUp ? 1 : grinding ? -1 : 0)))
-    const cue = targetReps === ceiling ? 'When this stays comfortable, try a harder variation.' : 'Keep the same weight and leave reps in reserve.'
-    return { ...base, kg: here, targetReps, kind: 'at-top-weight',
-      why: `This is the heaviest weight here. Aim for ${targetReps} reps per set. ${incompleteWhy ?? cue}` }
+    return topWeightSuggestion({ ex, location, sessions, plan, youth, now, ratings: input.ratings, noSwitch: input.noSwitch,
+      base, here, kg, lowestReps, atLoad, lastTechnique, ready: !incompleteWhy && !stale && (atLoad.length >= 2 || repeatedSingle),
+      grinding, incompleteWhy })
   }
   // A step that fell short lately is not tried again on the same evidence: the sets that earned it last time did
   // not hold at the heavier load. Reps past the top of the range are the proof that there is room (double
@@ -727,17 +975,7 @@ export function suggestLoad(input: {
       }
     }
   }
-  if (anyShort && grinding && step > 0) {
-    return { ...base, kg: lower, kind: 'decrease', why: `Last time fell short of ${lo} reps at a near-max effort: one step lighter, then build back.` }
-  }
-  if (failing && step > 0 && kg > 0) {
-    return { ...base, kg: lower, kind: 'decrease', why: `Half the sets fell short of ${lo} reps and no effort was logged: one step lighter, then build back.` }
-  }
-  if (hardMisses && step > 0 && kg > 0) {
-    return { ...base, kg: lower, kind: 'decrease', why: `Several sets fell below ${lo} reps above your target effort of RPE ${plan.targetRpe}. Use the next lighter weight.` }
-  }
   const repeatKg = reach(kg)
-  const reps = atLoad.map((s) => s.reps).join(', ')
   if (single && !allTop && !away && repeatKg === kg) return { ...base, kg: repeatKg, kind: 'repeat', targetReps: hi,
     why: `You completed the single prescribed set. Repeat ${hi} at the same weight and effort on a second visit to earn a step.` }
   if (heldBack) {
@@ -752,6 +990,10 @@ export function suggestLoad(input: {
           : `Every set reached ${hi}, but the next step here is more than a quarter of this weight: stay until every set reaches ${moveUpBar} reps, or every set reaches ${hi} again next time, then step up (the app's own rule for under 18s on top of double progression, a coaching convention; the quarter is a design choice).`,
     }
   }
+  // Nothing above moved the load, so it holds. What the sets showed is said: every set short with too little evidence
+  // for a lighter weight, or one stray low set beside sets that reached the range.
+  const lighter = atMinimum ? 'an easier variation, as nothing lighter is listed here' : 'one step lighter'
+  const holdNote = incompleteWhy ? '' : !pattern.reached ? ` ${shortHoldWhy(pattern, lo, 'reps', lighter)}` : pattern.stray !== undefined ? ` ${strayNote(pattern, 'reps')}` : ''
   // This place's steps may not reach last time's exact load (a unit change, other plates): say so.
   if (kg > 0 && Math.abs(repeatKg - kg) > 0.01) {
     const there = formatLoad(kg, atLoad[0]?.unit ?? unitFor(ex, location))
@@ -761,10 +1003,83 @@ export function suggestLoad(input: {
       kg: repeatKg,
       kind: 'repeat',
       nearestTo: kg,
-      why: `Nearest load here to last time’s ${there}${grown ? ' (not a step up: the next real step is further than an under-18 jump allows)' : ''}: aim to add a rep to last time’s ${reps}.`,
+      why: `Nearest load here to last time’s ${there}${grown ? ' (not a step up: the next real step is further than an under-18 jump allows)' : ''}: aim to add a rep to last time’s ${reps}.${holdNote}`,
     }
   }
-  return { ...base, kg: repeatKg, kind: 'repeat', why: incompleteWhy ?? `Same weight: aim to add a rep to last time’s ${reps}.` }
+  // A slower way of doing the reps, prescribed at the heaviest weight here, stays while the load does.
+  const technique = lastTechnique && repeatKg === kg ? lastTechnique : undefined
+  return { ...base, kg: repeatKg, kind: 'repeat', ...(technique ? { technique } : {}),
+    why: incompleteWhy ?? `Same weight: aim to add a rep to last time’s ${reps}${technique ? `, keeping the ${TECHNIQUE_LABEL[technique]}` : ''}.${holdNote}` }
+}
+
+/**
+ * At the heaviest weight here with every set at the top of the range, the next step cannot be a heavier weight of the
+ * same thing. Two ways on, and the coach picks one (the athlete can take the other):
+ *  - switch to a movement that does the same job on other equipment listed here and can keep getting heavier
+ *    (`heavierEquivalent`), started from this lift's numbers where they carry (`linkedStart`), unless the athlete
+ *    went back to this lift over it, dislikes it, or marked it hard to do here;
+ *  - or progress in place: a rep more up to `TOP_WEIGHT_EXTRA_REPS` past the range, then the range again with a
+ *    3-second lowering, then with a pause at the bottom as well.
+ * Ways to make the same load harder are a coaching convention (CONSENSUS); their order and the ceiling are the app's
+ * own. A session harder than the target effort, unfinished or long ago holds the reps instead.
+ */
+function topWeightSuggestion(a: {
+  ex: GymExercise
+  location: StampedLocation | undefined
+  sessions: GymSession[]
+  plan: RepPlan
+  youth: boolean
+  now: number
+  ratings?: Record<string, Rating>
+  noSwitch?: boolean
+  base: Pick<LoadSuggestion, 'reps' | 'targetRpe' | 'basedOnSessionId'>
+  here: number
+  kg: number
+  lowestReps: number
+  atLoad: GymSet[]
+  lastTechnique?: Technique
+  ready: boolean
+  grinding: boolean
+  incompleteWhy?: string
+}): LoadSuggestion {
+  const { ex, location, plan, base, here, lowestReps, lastTechnique } = a
+  const [lo, hi] = plan.range
+  const ceiling = hi + TOP_WEIGHT_EXTRA_REPS
+  const kept = lastTechnique ? { technique: lastTechnique } : {}
+  const doing = lastTechnique ? ` with a ${TECHNIQUE_LABEL[lastTechnique]}` : ''
+  // Harder than the target effort, a set left unfinished, a single set, or time away: the same reps at the same weight.
+  const overEffort = a.atLoad.some((s) => s.rpe !== undefined && s.rpe > plan.targetRpe + 0.5)
+  if (!a.ready || overEffort) {
+    const targetReps = Math.max(lo, Math.min(ceiling, lowestReps - (a.grinding ? 1 : 0)))
+    return { ...base, kg: here, targetReps, kind: 'at-top-weight', ...kept,
+      why: `This is the heaviest weight here. Aim for ${targetReps} reps per set${doing}. ${a.incompleteWhy ?? 'Keep the same weight and leave reps in reserve.'}` }
+  }
+  const room = lowestReps < ceiling
+  const step: { by: 'reps' | Technique; technique?: Technique; targetReps: number; line: string } =
+    room
+      ? { by: lastTechnique ?? 'reps', ...kept, targetReps: lowestReps + 1, line: `aim for ${lowestReps + 1} reps per set${doing}` }
+      : lastTechnique === undefined
+        ? { by: 'tempo', technique: 'tempo', targetReps: hi, line: `${hi} reps per set with a ${TECHNIQUE_LABEL.tempo}` }
+        : lastTechnique === 'tempo'
+          ? { by: 'pause', technique: 'pause', targetReps: hi, line: `${hi} reps per set with a ${TECHNIQUE_LABEL.pause}` }
+          : { by: 'pause', technique: 'pause', targetReps: ceiling, line: `keep ${ceiling} reps${doing}, and add a set or try a harder variation` }
+  const alt = a.noSwitch ? undefined : heavierEquivalent(ex, location, a.kg, { youth: a.youth, ratings: a.ratings })
+  const start = alt ? suggestLoad({ exerciseId: alt.id, location, sessions: a.sessions, plan, youth: a.youth, now: a.now, ratings: a.ratings, inPlaceOf: ex.id, noSwitch: true }) : undefined
+  const alternative = alt && start ? { exerciseId: alt.id, ...(start.kg !== undefined ? { kg: start.kg } : {}) } : undefined
+  const declined = alt ? keptOver(a.sessions, ex.id, alt.id, a.now) : false
+  const good = alt && alternative && !declined && a.ratings?.[alt.id] !== 'dislike' && !location?.hardHere?.includes(alt.id)
+  const reached = `This is the heaviest weight here and every set reached ${hi}${doing}`
+  const common = { ...base, kg: here, targetReps: step.targetReps, kind: 'at-top-weight' as const, ...(step.technique ? { technique: step.technique } : {}) }
+  if (good) {
+    const from = alternative.kg !== undefined ? ` from ${formatLoad(alternative.kg, unitFor(alt, location))}` : ''
+    return { ...common, alternative, progressBy: 'switch',
+      why: `${reached}: switch to ${alt.name}${from}, which can keep getting heavier. Staying with ${ex.name}? Then ${step.line}.` }
+  }
+  const other = alt && alternative
+    ? declined ? ` You kept ${ex.name} over ${alt.name}, so it progresses here.` : ` Or switch to ${alt.name} to keep adding weight.`
+    : ''
+  return { ...common, progressBy: step.by, ...(alternative ? { alternative } : {}),
+    why: `${reached}: next, ${step.line}.${other}` }
 }
 
 /**
@@ -782,20 +1097,19 @@ function assistedSuggestion(
   step: number,
   adjacent: (kg: number, up: boolean) => number,
   repeatLoad: (value: number) => number,
-  gap: { stale: boolean; away: boolean; weeksAway: number; incompleteWhy?: string },
+  gap: { stale: boolean; away: boolean; weeksAway: number; incompleteWhy?: string; shortTwice: boolean },
 ): LoadSuggestion {
   const help = workingLoad(working.map((s) => s.kg ?? 0), 'lightest')
   const atHelp = working.filter((s) => (s.kg ?? 0) === help)
-  if (atHelp.some((s) => s.reps === 0) && step > 0) {
-    return { ...base, kg: adjacent(help, true), kind: 'decrease', why: 'You logged a set with zero reps at this assistance. Add a step of help for your next set.' }
-  }
+  // The same set-pattern rule as a load (`readSetPattern`): more help only when no set reached the range and a short set
+  // was logged as very hard or ended with no reps, or the visit before at this help fell short too.
+  const pattern = readSetPattern(atHelp, lo)
+  const deload = !pattern.reached && (pattern.failed || gap.shortTwice)
   if (gap.away && step > 0) {
     return { ...base, kg: adjacent(help, true), kind: 'decrease', why: `First time in ${gap.weeksAway} weeks: a step more help, then build back.` }
   }
   const allTop = !gap.stale && !gap.incompleteWhy && !working.some((s) => s.reps === 0 && (s.kg ?? 0) < help) &&
     atHelp.length >= 2 && atHelp.every((s) => s.reps >= hi && s.rpe !== undefined && s.rpe <= plan.targetRpe + 0.5)
-  const anyShort = atHelp.some((s) => s.reps < lo)
-  const grinding = atHelp.some((s) => s.rpe !== undefined && s.rpe >= 9.5)
   if (allTop) {
     if (help === 0) {
       return { ...base, kg: 0, kind: 'at-top-weight', why: `Every set reached ${hi} with no help: time for the unassisted version.` }
@@ -812,16 +1126,12 @@ function assistedSuggestion(
           : `Every set reached ${hi} with one step of help left: try it with none, or with the lightest band.`,
     }
   }
-  if (anyShort && grinding && step > 0) {
-    return { ...base, kg: adjacent(help, true), kind: 'decrease', why: `Last time fell short of ${lo} reps at a near-max effort: one step more help, then build back.` }
+  if (deload && step > 0) {
+    return { ...base, kg: adjacent(help, true), kind: 'decrease', why: deloadWhy(pattern, lo, 'reps', gap.shortTwice, 'one step more help, then build back.') }
   }
-  if (failedWithoutEffort(atHelp, lo) && step > 0) {
-    return { ...base, kg: adjacent(help, true), kind: 'decrease', why: `Half the sets fell short of ${lo} reps and no effort was logged: one step more help, then build back.` }
-  }
-  if (shortAtHighEffort(atHelp, lo, plan.targetRpe) && step > 0) {
-    return { ...base, kg: adjacent(help, true), kind: 'decrease', why: `Several sets fell below ${lo} reps above RPE ${plan.targetRpe}. Use one more step of assistance.` }
-  }
-  return { ...base, kg: repeatLoad(help), kind: 'repeat', why: gap.incompleteWhy ?? `Aim to add a rep to last time’s ${atHelp.map((s) => s.reps).join(', ')} with this assistance.` }
+  const note = gap.incompleteWhy ? '' : !pattern.reached ? ` ${shortHoldWhy(pattern, lo, 'reps', 'one step more help', 'the help stays')}`
+    : pattern.stray !== undefined ? ` ${strayNote(pattern, 'reps')}` : ''
+  return { ...base, kg: repeatLoad(help), kind: 'repeat', why: gap.incompleteWhy ?? `Aim to add a rep to last time’s ${atHelp.map((s) => s.reps).join(', ')} with this assistance.${note}` }
 }
 
 export interface GymRecord {

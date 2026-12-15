@@ -418,7 +418,8 @@ function sanitizeLog(raw: unknown, lose: Lose = noLoss, where = 'an exercise'): 
     sets,
     ...(typeof r.plannedWorkingSets === 'number' && Number.isInteger(r.plannedWorkingSets) && r.plannedWorkingSets > 0 && r.plannedWorkingSets <= 1000 ? { plannedWorkingSets: r.plannedWorkingSets } : {}),
     ...(typeof r.swappedFrom === 'string' && r.swappedFrom ? { swappedFrom: r.swappedFrom,
-      ...(r.swapReason === 'equipment' ? { swapReason: r.swapReason } : {}) } : {}),
+      ...(r.swapReason === 'equipment' || r.swapReason === 'outgrown' ? { swapReason: r.swapReason } : {}) } : {}),
+    ...(r.technique === 'tempo' || r.technique === 'pause' ? { technique: r.technique } : {}),
     ...(range ? { repRange: range } : {}),
     ...(validTargetCount(r.targetCount, id) ? { targetCount: r.targetCount } : {}),
     ...(typeof r.targetRpe === 'number' && r.targetRpe >= 5 && r.targetRpe <= 10 ? { targetRpe: r.targetRpe } : {}),
@@ -460,6 +461,10 @@ function sanitizeRemainder(raw: unknown, lose: Lose, where: string, exercises: G
         kind: rack.kind, why: rack.why.slice(0, 500),
         ...(Number.isInteger(rack.reps) && rack.reps > 0 && rack.reps <= maxCountFor(it.exerciseId) ? { reps: rack.reps } : {}),
         ...(rack.kind === 'at-minimum-weight' && rack.chooseAlternative === true ? { chooseAlternative: true } : {}),
+        ...(rack.kind === 'at-top-weight' && (rack.technique === 'tempo' || rack.technique === 'pause') ? { technique: rack.technique } : {}),
+        ...(rack.kind === 'at-top-weight' && typeof rack.alternative?.exerciseId === 'string' && Object.hasOwn(GYM_EXERCISE_BY_ID, rack.alternative.exerciseId)
+          ? { alternative: { exerciseId: rack.alternative.exerciseId,
+            ...(Number.isFinite(rack.alternative.kg) && rack.alternative.kg > 0 && rack.alternative.kg <= 1000 ? { kg: rack.alternative.kg } : {}) } } : {}),
       } : undefined
     if (sets.length) items.push({
       exerciseId: it.exerciseId, sets, unit: it.unit, restSec: clamp(it.restSec, 0, 1800, 90),

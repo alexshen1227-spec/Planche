@@ -25,8 +25,10 @@ import { partnerIndex, restoreSetRest } from './pairedSets'
  * 9: an introductory Upper workout uses available pressing and pulling directions before repeating a press.
  * 10: short starter Upper and Full workouts fit a second pulling direction when possible and use logged work
  * and the week's rear-delt needs to choose a row or vertical pull when only one fits.
+ * 11: a lift at the heaviest weight here with every set at the top of its range can be planned as a movement on other
+ * equipment here that can keep getting heavier, linked to the lift it continues.
  */
-export const GYM_PLAN_REVISION = 10
+export const GYM_PLAN_REVISION = 11
 
 export function untouchedGymPlan(draft: GymDraft): boolean {
   return !!(draft.routine?.focus ?? focusFromName(draft.name)) && !draft.edited && draft.resumeFrom === undefined && !draft.stopReport &&

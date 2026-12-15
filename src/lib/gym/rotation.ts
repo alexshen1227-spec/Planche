@@ -18,6 +18,8 @@ import type { GymExerciseLog, GymSession, Rating } from './types'
  * The day's main compounds never rotate (the caller passes accessory slots only), so their progress stays comparable.
  */
 
+/** The order ratings put movements in: liked ones first, disliked ones after the unrated, avoided ones last. */
+export const RATING_ORDER: Record<Rating | 'unrated', number> = { love: 0, like: 0.5, fine: 1, unrated: 2, dislike: 2.5, avoid: 3 }
 export const RATING_WEIGHT: Record<Exclude<Rating, 'avoid'>, number> = { love: 4, like: 2, fine: 1, dislike: 0.25 }
 /** How much worse than the best fit (before ratings) a movement may be and still share the slot. */
 export const COMPARABLE_FIT = 0.5
@@ -43,7 +45,8 @@ export interface RotationResult {
 
 const logged = (log: GymExerciseLog) => log.sets.some((s) => !s.warmup && s.reps > 0)
 function declinedLift(log: GymExerciseLog): log is GymExerciseLog & { swappedFrom: string } {
-  return log.swapReason !== 'equipment' && Boolean(log.swappedFrom)
+  // A busy station is not a choice, and neither is a lift that outgrew the weights here.
+  return log.swapReason !== 'equipment' && log.swapReason !== 'outgrown' && Boolean(log.swappedFrom)
 }
 
 /**

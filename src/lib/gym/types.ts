@@ -31,6 +31,8 @@ export interface GymLocation {
  * now and then; the day's main lifts keep their single pick.
  */
 export type Rating = 'love' | 'like' | 'fine' | 'dislike' | 'avoid'
+/** A slower way of doing the same reps, prescribed at the heaviest weight a place has: a 3-second lowering, then a pause as well. */
+export type Technique = 'tempo' | 'pause'
 
 /** Targets in effect for a finished set before a later check-in changed the rest of that lift. */
 export interface OriginalSetTarget {
@@ -76,8 +78,13 @@ export interface GymExerciseLog {
   plannedWorkingSets?: number
   /** What it replaced on the day ("this machine is taken"). */
   swappedFrom?: string
-  /** A temporarily busy station does not express a preference against the original lift. */
-  swapReason?: 'equipment'
+  /**
+   * A temporarily busy station does not express a preference against the original lift, and neither does a lift taken
+   * up because the original outgrew the heaviest weight here (`outgrown`): its history stays linked through `swappedFrom`.
+   */
+  swapReason?: 'equipment' | 'outgrown'
+  /** The slower way of doing the reps it was prescribed with, at the heaviest weight here. */
+  technique?: Technique
   /** The rep range and effort it was programmed with. */
   repRange?: [number, number]
   targetRpe?: number
@@ -109,12 +116,15 @@ export interface RemainingLift {
   unit: Unit
   sets: GymSetEntry[]
   swappedFrom?: string
-  swapReason?: 'equipment'
+  swapReason?: 'equipment' | 'outgrown'
   trialReps?: number
   variationTrial?: { id: string; reps: number }
   /** An individual working target, in this lift's own unit, retained across a saved interruption. */
   countTarget?: { count: number; toMoveUp?: true; why: string }
-  rackTarget?: { kind: 'at-minimum-weight' | 'at-top-weight'; reps?: number; why: string; chooseAlternative?: boolean }
+  rackTarget?: {
+    kind: 'at-minimum-weight' | 'at-top-weight'; reps?: number; why: string; chooseAlternative?: boolean
+    technique?: Technique; alternative?: { exerciseId: string; kg?: number }
+  }
   easierId?: string
 }
 

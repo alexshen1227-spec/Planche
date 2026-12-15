@@ -1255,6 +1255,24 @@ across on its own. The PNG icons come from `scripts/make-icons.mjs`.
     `GYM_PLAN_REVISION` 5. Add an invariant with any new rule; a failing seed
     rebuilds with `caseFor(seed)`, and `STRESS_N=20000` widens the sweep.
     The report is `docs/generator-stress-2026-11-26.md`.
+  - **"Next time" reads the set pattern (2026-12, the athlete's bug report;
+    `gym/nextTimeRules.test.ts`).** `readSetPattern` decides, never one set:
+    if any set at the working load reached the bottom of the range the load
+    holds (a single far-low set is a `stray`, named "a fluke, or a
+    warm-up?"); a lighter load needs every set short *and* a short set at
+    `VERY_HARD_RPE` (9) or ending at zero, or the visit before at that load
+    mostly short (`shortSessionBefore`). A missing effort is never evidence.
+    Loads, carries and assistance use the same rule. At the heaviest weight
+    here with every set at the top, `topWeightSuggestion` picks: switch to
+    `heavierEquivalent` (same pattern and main muscle, other kit listed here,
+    room above what both hands carried; no technical lift under 18) started by
+    `linkedStart` (a bar from two dumbbells, never heavier than both; no number
+    for machines or one-arm lifts), or in place — a rep a session to
+    `TOP_WEIGHT_EXTRA_REPS` past the range, then `tempo`, then `pause`
+    (`GymExerciseLog.technique`). A switch is `swapReason: 'outgrown'` (not a
+    decline in `rotation`), stays planned per place (`outgrownReplacement`,
+    `PlannedExercise.inPlaceOf`), and going back records the original with
+    `swappedFrom` the alternative (`keptOver`). `GYM_PLAN_REVISION` 11.
 
 ## The design system (Phase 5)
 
