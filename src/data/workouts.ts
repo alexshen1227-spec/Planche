@@ -1006,19 +1006,25 @@ export function restrictTemplate(workout: Workout, plan: CoachPlan): Workout {
   const blocks = workout.blocks.map((block) => {
     if (!block.userPlanned && (block.section === 'warmup' || block.section === 'cooldown')) return block
     const loaded = upperLoaded(block.exerciseId)
-    const targetFactor = reduced && loaded ? 0.8 : 1
+    // Remaining rounds already reflect the previous check-in. Never compound
+    // an identical adjustment, or increase a previously reduced prescription.
+    const prior = block.userPlanned && workout.continuation ? block.routineAdjustment : undefined
+    const factor = prior ? Math.min(1, volume / prior.volume) : volume
+    const targetFactor = reduced && loaded && !prior?.reduced ? 0.8 : 1
     // Only ever lowers: a 2s hold must not become a 3s one on a reduced day.
     const target =
       block.target.kind === 'hold'
         ? hold(Math.min(block.target.sec, Math.max(1, Math.round(block.target.sec * targetFactor))))
         : reps(Math.min(block.target.reps, Math.max(1, Math.round(block.target.reps * targetFactor))))
-    return {
-      ...block,
-      sets: Math.max(1, Math.round(block.sets * volume)),
-      target,
-      light: true,
-      restSec: reduced && loaded ? Math.max(block.restSec, 90) : block.restSec,
-    }
+    // New plans still use sets per side. Continuations already list individual
+    // rounds. Scale complete pairs and preserve the one side still owed.
+    const paired = workout.continuation && block.userPlanned && EXERCISE_BY_ID[block.exerciseId]?.perSide
+    const sets = paired && block.sets > 1
+      ? 2 * Math.max(1, Math.round(Math.floor(block.sets / 2) * factor)) + block.sets % 2
+      : Math.max(1, Math.round(block.sets * factor))
+    const routineAdjustment = { volume: Math.min(prior?.volume ?? 1, volume), reduced: reduced || !!prior?.reduced }
+    return { ...block, sets, target, light: true, ...(block.userPlanned ? { routineAdjustment } : {}),
+      restSec: reduced && loaded ? Math.max(block.restSec, 90) : block.restSec }
   })
   const why = reduced
     ? plan.signals.persistentComplaint
@@ -1041,7 +1047,7 @@ export function restrictTemplate(workout: Workout, plan: CoachPlan): Workout {
   return {
     ...workout,
     id: `${workout.id}-readiness-adjusted`,
-    name: `${workout.name} · Adjusted`,
+    name: workout.name.endsWith(' · Adjusted') ? workout.name : `${workout.name} · Adjusted`,
     focus: `${workout.focus} Scaled for ${why}; stop any set that worsens symptoms.`,
     minutes: estimateMinutes(blocks),
     blocks,

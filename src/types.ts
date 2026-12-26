@@ -485,6 +485,8 @@ export interface Block {
   exerciseId: string
   /** Keep explicitly chosen work resumable even when it is a stretch or prep drill. */
   userPlanned?: true
+  /** On continuation only a stricter check-in may further reduce a personal prescription. */
+  routineAdjustment?: { volume: number; reduced: boolean }
   sets: number
   target: BlockTarget
   restSec: number

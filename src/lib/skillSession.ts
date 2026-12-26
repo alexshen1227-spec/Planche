@@ -196,6 +196,9 @@ export function readSkillRemainder(raw: unknown): SkillRemainder | undefined {
     if (!target || !(target.kind === 'hold' && inRange(target.sec, 1, 3600) || target.kind === 'reps' && inRange(target.reps, 1, 1000))) return undefined
     blocks.push({ exerciseId: b.exerciseId, section: b.section, sets: b.sets, restSec: b.restSec, target,
       ...(b.userPlanned === true ? { userPlanned: true } : {}),
+      ...(b.userPlanned === true && b.light === true && b.routineAdjustment &&
+        inRange(b.routineAdjustment.volume, 0.001, 1) && typeof b.routineAdjustment.reduced === 'boolean'
+        ? { routineAdjustment: { volume: b.routineAdjustment.volume, reduced: b.routineAdjustment.reduced } } : {}),
       ...(b.skill && SKILL_IDS.includes(b.skill) ? { skill: b.skill } : {}), ...(b.role && roles.has(b.role) ? { role: b.role } : {}),
       ...(b.firstSide === 'left' || b.firstSide === 'right' ? { firstSide: b.firstSide } : {}),
       ...(typeof b.note === 'string' ? { note: b.note.slice(0, 2000) } : {}),

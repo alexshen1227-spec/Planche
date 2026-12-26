@@ -25,6 +25,8 @@ export const CHANGELOG: ChangeEntry[] = [
       'Open Build a session in Train to pick your calisthenics exercises, set their order and choose sets, seconds or reps, and rest. Save a routine to run it again.',
       'Review the plan and choose whether to film supported sets. Each exercise shows whether you can use the form judge, review a replay or just use the timer.',
       'Start session opens the usual guided player with your check-in, lead-in, timers, rest and session history. Your filming choices apply to this run only.',
+      'When you continue a saved session, you can change the training place. Lighter days keep left and right sets paired, and repeating the same check-in won’t cut your work twice.',
+      'If your browser can’t record video, you’ll see a heads-up before you start.',
       'Quick log is still available when you want to record sets as you go.',
     ],
   },

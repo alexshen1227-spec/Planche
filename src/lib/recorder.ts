@@ -176,6 +176,12 @@ interface Recording {
   chunks: BlobPart[]
 }
 
+/** Feature detection only. Opening the session builder should never request camera access. */
+export function canRecordForm(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function' &&
+    typeof MediaRecorder !== 'undefined'
+}
+
 export function useFormRecorder() {
   const [status, setStatus] = useState<RecorderStatus>('off')
   /** Frame shape actually being delivered, from the live video when it can be read. */
@@ -199,10 +205,7 @@ export function useFormRecorder() {
   const openGenerationRef = useRef(0)
   const mountedRef = useRef(true)
 
-  const supported =
-    typeof navigator !== 'undefined' &&
-    !!navigator.mediaDevices?.getUserMedia &&
-    typeof MediaRecorder !== 'undefined'
+  const supported = canRecordForm()
 
   const publish = useCallback((next: RecorderStatus) => {
     if (mountedRef.current) setStatus(next)

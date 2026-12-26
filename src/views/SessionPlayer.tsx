@@ -2335,6 +2335,9 @@ export function SessionPlayer({
               </div>
             ) : null}
           </div>
+          {filmable && cameraOn && !recorder.supported && (
+            <p role="status" className="mx-auto mt-3 max-w-sm text-footnote text-ink2">This browser can’t record video. You can still time holds and log reps.</p>
+          )}
           {filmable && recorder.supported ? (
             <div className="mx-auto mt-3 w-full max-w-sm">
               <div className="flex items-center justify-between gap-3 rounded-card border border-line bg-surface py-1 pl-4 pr-1">

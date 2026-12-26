@@ -11,11 +11,15 @@ import { conservative } from './gym/draft'
 export const isMaximumRound = (block: Workout['blocks'][number]) => block.role === 'attempt' || block.retest === true
 
 /** Start, or recheck, the actual remaining rounds using the equipment and readiness available now. */
-export function resumeSkillWorkout(state: AppState, id: string, checkIn?: CheckIn, now = Date.now()) {
+export function resumeSkillWorkout(state: AppState, id: string, checkIn?: CheckIn, now = Date.now(), pickedPlace?: string) {
   const session = latestSkillPartial(state.sessions, now, state.gym?.sessions)
   const left = session?.remaining
   if (!left || !session || session.id !== id) return undefined
-  const placeId = readTodayChoice(now).placeId ?? left.placeId ?? state.gym?.activeLocationId
+  // Personal sessions can have their own venue independent of the Today card.
+  const personal = left.blocks.some((block) => block.userPlanned)
+  const preferred = personal ? pickedPlace ?? left.placeId : undefined
+  const placeId = state.gym?.locations.some((p) => p.id === preferred) ? preferred
+    : readTodayChoice(now).placeId ?? left.placeId ?? state.gym?.activeLocationId
   const location = state.gym?.locations.find((place) => place.id === placeId)
   const kit = location ? hereKit(state, location) : state.profile.equipment
   const youth = conservative(state.profile, now)

@@ -189,7 +189,7 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
   const startWorkout = (request: WorkoutRequest) => {
     setResuming(false)
     const now = Date.now()
-    const session = request.resumeSessionId ? resumeSkillWorkout(state, request.resumeSessionId, undefined, now) : finalizeWorkoutWithPlan(state, request, undefined, now)
+    const session = request.resumeSessionId ? resumeSkillWorkout(state, request.resumeSessionId, undefined, now, request.placeId) : finalizeWorkoutWithPlan(state, request, undefined, now)
     if (!session) {
       pushToast('This session has no working rounds available here right now. Check its saved workout, equipment and readiness before continuing.', 'info')
       return
@@ -349,7 +349,7 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
             // safely rebuilt — from the same request, so a 15-minute version
             // stays a 15-minute version after the answer.
             const request = requestFor(activeWorkout)
-            setActiveWorkout(request.resumeSessionId ? resumeSkillWorkout(state, request.resumeSessionId, c)?.workout ?? null : finalizeWorkout(state, request, c))
+            setActiveWorkout(request.resumeSessionId ? resumeSkillWorkout(state, request.resumeSessionId, c, c.at, request.placeId)?.workout ?? null : finalizeWorkout(state, request, c))
           }}
           onExit={(savedSessionId) => {
             setResuming(false)

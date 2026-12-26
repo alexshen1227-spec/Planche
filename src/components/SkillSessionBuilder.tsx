@@ -10,6 +10,7 @@ import { useStore, newId } from '../lib/store'
 import { exerciseWords, matchesExercise } from '../lib/exerciseSearch'
 import { activeSkills, stepOfSkill } from '../lib/skills'
 import { isFilmable } from '../lib/poseForm'
+import { canRecordForm } from '../lib/recorder'
 import { isReviewOnly } from '../lib/progression'
 import { rungInPlay } from '../lib/repLadder'
 import { atPlanPlace, skillWorkoutKit } from '../lib/plan/trainingPlace'
@@ -116,7 +117,9 @@ function Builder({ initial, canEdit, startWorkout, placeId, onClose }: Props & {
   const [picker, setPicker] = useState<number | null>(null)
   const [confirm, setConfirm] = useState<string | null>(null)
   const [storageError, setStorageError] = useState(false)
-  const [film, setFilm] = useState(state.settings.recordForm)
+  const supportsVideo = canRecordForm()
+  const [filmChoice, setFilm] = useState(state.settings.recordForm)
+  const film = supportsVideo && filmChoice
   const [autoAnalyze, setAutoAnalyze] = useState(state.settings.autoAnalyze)
   const [preview, setPreview] = useState(false)
   const added = useRef<number | null>(null)
@@ -298,9 +301,10 @@ function Builder({ initial, canEdit, startWorkout, placeId, onClose }: Props & {
               <label className={toggle}><input type="checkbox" className={checkbox} checked={routine.warmup || requiredPrep} disabled={requiredPrep}
                 onChange={(e) => edit({ warmup: e.target.checked })} />Include warm-up</label>
               {requiredPrep && <p className="pb-2 text-caption text-ink2">Skill preparation is included for your age setting.</p>}
-              {camera && <label className={toggle}><input type="checkbox" className={checkbox} checked={film} onChange={(e) => setFilm(e.target.checked)} />Film supported sets</label>}
+              {camera && !supportsVideo && <p role="status" className="py-2 text-footnote text-ink2">This browser can’t record video. Timers and rep logging still work. For camera review, open the app in a browser with video recording.</p>}
+              {camera && supportsVideo && <label className={toggle}><input type="checkbox" className={checkbox} checked={film} onChange={(e) => setFilm(e.target.checked)} />Film supported sets</label>}
               {film && hasJudge && <label className={toggle}><input type="checkbox" className={checkbox} checked={autoAnalyze} onChange={(e) => setAutoAnalyze(e.target.checked)} />Auto form check</label>}
-              {camera && <p className="pb-2 text-caption text-ink2">Camera choices apply to this session only.</p>}
+              {camera && supportsVideo && <p className="pb-2 text-caption text-ink2">Camera choices apply to this session only.</p>}
             </div>
             {storageError && <p role="status" className="text-footnote text-danger-text">This device couldn’t save the draft. Keep the editor open.</p>}
             {active && changed && <Button full variant="ghost" disabled={!checked} onClick={() => save(true)}>Save a copy</Button>}

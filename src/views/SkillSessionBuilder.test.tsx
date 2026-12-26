@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import type { AppState, SkillRoutine, WorkoutRequest } from '../types'
+import type { AppState, CheckIn, SkillRoutine, WorkoutRequest } from '../types'
 import TrainingApp from '../TrainingApp'
 import { SessionPlayer } from './SessionPlayer'
 import { StoreProvider, mergeExternalState, normalizeState, reducer } from '../lib/store'
@@ -10,6 +10,7 @@ import { remainingSkillWork } from '../lib/skillSession'
 import { resumeSkillWorkout } from '../lib/resumeSkillWorkout'
 import { SKILL_BUILDER_KEY, STORAGE_KEY } from '../lib/storageKeys'
 import { makeAthlete } from '../lib/plan/wholeAthleteLoop'
+import { writeTodayChoice } from '../lib/plan/todayChoice'
 import { readSkillRoutine } from '../lib/skillRoutine'
 import { adjustsSetToSet } from '../lib/autoregulate'
 import { finalizeWorkout, isPainSafe, requestFor } from '../data/workouts'
@@ -193,6 +194,8 @@ it('keeps youth warm-ups, readiness reductions and unavailable equipment checks 
 })
 
 it('allows repeated blocks and rearranging, persists drafts and keeps camera choices local to the run', () => {
+  vi.stubGlobal('MediaRecorder', class {})
+  vi.stubGlobal('navigator', { userAgent: navigator.userAgent, mediaDevices: { getUserMedia: vi.fn() } })
   const start = vi.fn()
   const open = () => render(<StoreProvider><SkillSessionBuilder onClose={() => {}} startWorkout={start} placeId="home" /></StoreProvider>)
   open()
@@ -220,6 +223,73 @@ it('allows repeated blocks and rearranging, persists drafts and keeps camera cho
   ] }, routineCamera: { film: true, autoAnalyze: true } })
   expect(stored().settings.recordForm).toBe(false)
   expect(JSON.parse(localStorage.getItem(SKILL_BUILDER_KEY)!).routineCamera).toBeUndefined()
+})
+
+it('explains unsupported recording before starting and falls back to a timer', () => {
+  vi.stubGlobal('MediaRecorder', undefined)
+  const state = athlete()
+  state.settings.recordForm = true
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+  const start = vi.fn()
+  render(<StoreProvider><SkillSessionBuilder onClose={() => {}} startWorkout={start} placeId="home" /></StoreProvider>)
+  add('Straddle Planche')
+  expect(screen.getByText(/browser can’t record video/)).toBeTruthy()
+  expect(screen.queryByLabelText('Film supported sets')).toBeNull()
+  click('Review session')
+  expect(screen.getByText('Timer')).toBeTruthy()
+  click('Start session')
+  expect(start.mock.calls[0][0].routineCamera.film).toBe(false)
+})
+
+it('continues at the routine venue and scales complete left/right pairs after a lighter check-in', () => {
+  const state = athlete()
+  writeTodayChoice({ placeId: 'home' }, now)
+  const routine = { ...sample, items: [
+    { exerciseId: 'pushup', sets: 1, target: 5, restSec: 40 },
+    sample.items[0],
+    { exerciseId: 'active-hang', sets: 1, target: 8, restSec: 45 },
+  ] }
+  const workout = finalizeWorkout(state, { ...request, placeId: 'gym', routine }, ready, now)
+  const set = { at: now, exerciseId: 'pushup', value: 5, target: 5, kind: 'reps', section: 'strength' } as const
+  const remaining = remainingSkillWork(workout, [set], { 0: [now] })
+  state.sessions = [{ id: 'pairs', workoutName: workout.name, workoutKind: 'template', stepId: state.stepId,
+    startedAt: now - 60_000, endedAt: now, completion: 'partial', sets: [set], remaining }]
+  const tired = { ...ready, at: now + 1000, energy: 'tired' } as const
+  const resumed = resumeSkillWorkout(state, 'pairs', tired, tired.at)
+  expect(resumed?.workout.request?.placeId).toBe('gym')
+  expect(resumed?.workout.blocks.map((b) => b.exerciseId)).toEqual(['one-leg-planche', 'active-hang'])
+  const pairs = resumed!.workout.blocks[0]
+  expect(pairs.firstSide).toBe('right')
+  expect(pairs.sets % 2).toBe(0)
+  const home = resumeSkillWorkout(state, 'pairs', tired, tired.at, 'home')
+  expect(home?.workout.request?.placeId).toBe('home')
+  expect(home?.workout.deferredBlocks?.map((b) => b.exerciseId)).toEqual(['active-hang'])
+  remaining!.blocks[0] = { ...remaining!.blocks[0], sets: 5, firstSide: 'left' }
+  const odd = resumeSkillWorkout(state, 'pairs', tired, tired.at)!.workout.blocks[0]
+  expect(odd.firstSide).toBe('left')
+  expect(odd.sets % 2).toBe(1)
+})
+
+it('applies a reduced check-in once across save, reload and continuation', () => {
+  const state = athlete()
+  const routine = { ...sample, items: [
+    { exerciseId: 'pushup', sets: 1, target: 5, restSec: 40 },
+    { exerciseId: 'straddle-planche', sets: 8, target: 10, restSec: 100 },
+  ] }
+  const check: CheckIn = { ...ready, joints: 'niggle', regions: ['wrist'] }
+  const workout = finalizeWorkout(state, { ...request, routine }, check, now)
+  const planned = workout.blocks.find((b) => b.exerciseId === 'straddle-planche' && b.userPlanned)!
+  expect(planned.target).toMatchObject({ sec: 8 })
+  expect(planned.sets).toBeLessThan(8)
+  const set = { at: now, exerciseId: 'pushup', value: 4, target: 4, kind: 'reps', section: 'strength' } as const
+  const before = workout.blocks.findIndex((b) => b.exerciseId === 'pushup')
+  const remaining = remainingSkillWork(workout, [set], { [before]: [now] },
+    Object.fromEntries(workout.blocks.slice(0, before).map((b, i) => [i, b.sets])))
+  state.sessions = [{ id: 'once', workoutName: workout.name, workoutKind: 'template', stepId: state.stepId,
+    startedAt: now - 60_000, endedAt: now, completion: 'partial', sets: [set], remaining }]
+  const continued = resumeSkillWorkout(normalizeState(state), 'once', { ...check, at: now + 1000 }, now + 1000)
+  expect(continued?.workout.name).toBe(workout.name)
+  expect(continued?.workout.blocks).toMatchObject([{ exerciseId: 'straddle-planche', target: planned.target, sets: planned.sets }])
 })
 
 it('restores personal plans from backups, merges independently and keeps deletion over a stale tab', () => {
