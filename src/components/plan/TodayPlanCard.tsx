@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { FOCUS_LABEL } from '../../lib/gym/builder'
 import { AFTER_OPENER_WARM_UP_MIN, type ReadinessLevel } from '../../lib/plan/planner'
 import { weekForChoice } from '../../lib/plan/currentWeek'
@@ -9,9 +9,11 @@ import {
   dayStage,
   gymPlaceLine,
   gymPreset,
+  gymTimeLine,
   openerLine,
   remainingLifts,
   resolveGymPlace,
+  trainedToday,
   type GymEntry,
   type GymPreset,
 } from '../../lib/plan/screens'
@@ -20,10 +22,11 @@ import { endTheDay, useDayMarks, useNextBlock } from '../../lib/plan/nextBlock'
 import { useTodayChoice } from '../../lib/plan/todayChoice'
 import { useStore } from '../../lib/store'
 import { useToday } from '../../lib/useToday'
-import { latestPartialToday, type GymDraft } from '../../lib/gym/draft'
+import type { GymDraft } from '../../lib/gym/draft'
 import { OpenGymWorkout, PartialWorkout } from '../gym/PartialWorkout'
 import { PartialSkillWorkout } from './PartialSkillWorkout'
-import { countsSkillDay, latestSkillPartial } from '../../lib/skillSession'
+import { OvernightWorkout } from './OvernightWorkout'
+import { savedWorkout } from '../../lib/plan/savedWorkout'
 import type { WorkoutRequest } from '../../types'
 import { Button, Card, Sheet, ToggleChip } from '../ds'
 import { Icon } from '../Icon'
@@ -58,7 +61,7 @@ export function TodayPlanCard({
   // "I have X minutes" and "Rather do … today?" are today's choice on every
   // screen (Home, Train, the Gym tab), for the calendar day it was made on.
   const todayKey = useToday()
-  usePlanClock()
+  const clock = usePlanClock()
   const [choice, setChoice] = useTodayChoice(todayKey)
   const override = choice.minutes
   const [sheet, setSheet] = useState<'settings' | 'activity' | 'setup' | null>(null)
@@ -67,22 +70,29 @@ export function TodayPlanCard({
   const pickedId = choice.placeId
   const week = weekForChoice(state, choice)
   const plan = week.days[0].plan
+  const alternative = useMemo(() => {
+    if (!plan.gymUnavailable || !choice.gymFocus) return undefined
+    const auto = { ...choice, gymFocus: undefined, routineId: undefined, minutes: choice.minutes ?? plan.minutes }
+    const gym = weekForChoice(state, auto).days[0].plan.gym
+    return gym && { focus: gym.focus, choice: auto }
+  }, [state, choice, plan.gymUnavailable, plan.minutes, todayKey, clock])
   const lastSheet = useRef(sheet)
   if (sheet) lastSheet.current = sheet
   const shown = sheet ?? lastSheet.current
   // Today's parts tick off as they are done, and the next one takes the button.
-  const todayStart = new Date()
-  todayStart.setHours(0, 0, 0, 0)
-  const skillDone = state.sessions.some((s) => s.startedAt >= todayStart.getTime() && s.startedAt <= Date.now() && countsSkillDay(s))
-  const gymDone = (state.gym?.sessions ?? []).some((s) => s.startedAt >= todayStart.getTime() && s.startedAt <= Date.now())
+  const now = Date.now()
+  const trained = trainedToday(state, now)
+  const skillDone = trained && trained.skill
+  const gymDone = trained && trained.gym
   // Today's main session done: nothing more is recommended, only a quiet way to train again.
   const marks = useDayMarks(todayKey)
   const remembered = useNextBlock<GymPreset>(todayKey)
-  const stage = dayStage(state, plan, Date.now(), marks)
+  const saved = savedWorkout(state.gym?.sessions, state.sessions, now)
+  const stage = dayStage(state, plan, now, marks, saved)
   const allDone = stage === 'done'
   const endedAtRest = marks.ended && !skillDone && !gymDone
-  const skillPartial = stage === 'skill-partial' ? latestSkillPartial(state.sessions) : undefined
-  const partial = allDone ? latestPartialToday(state.gym?.sessions) : undefined
+  const skillPartial = stage === 'skill-partial' && saved?.kind === 'skill' ? saved.session : undefined
+  const partial = allDone && saved?.kind === 'gym' && !saved.overnight ? saved.session : undefined
   // A gym day whose opener is saved: the lifts are what is left, whatever the planner now calls the day.
   const liftsNext = stage === 'lifts-next'
   const opener = plan.kind === 'gym' && plan.skill?.opener ? plan.skill : undefined
@@ -95,7 +105,7 @@ export function TodayPlanCard({
     plan.kind === 'calisthenics' && plan.skill
       ? { ...calisthenicsTitle(plan.skill), place: calisthenicsPlaceLine(state, plan.skill, pickedId) }
       : plan.kind === 'gym' && plan.gym
-        ? { title: `Gym · ${plan.gym.routine?.name ?? FOCUS_LABEL[plan.gym.focus]} · ${(opener?.minutes ?? 0) + plan.gym.minutes} min`, line: '', place: gymPlaceLine(where) }
+        ? { title: `Gym · ${plan.gym.routine?.name ?? FOCUS_LABEL[plan.gym.focus]}`, line: gymTimeLine(plan.gym, opener?.minutes), place: gymPlaceLine(where) }
         : null
   const liftsLine = plan.gym
     ? plan.gym.deload
@@ -137,7 +147,7 @@ export function TodayPlanCard({
     <Card className="mb-5">
       <div className="flex items-center justify-between gap-2">
         <h2 className="font-display text-title3 font-semibold">
-          {openGym ? 'Your open workout' : partial || skillPartial ? 'Today’s saved workout' : endedAtRest ? 'Day ended' : allDone ? 'Today: done' : liftsNext ? 'Today: the lifts are next' : plan.rest ? 'Today: rest' : `Today: ${plan.minutes} minutes`}
+          {openGym ? 'Your open workout' : partial || skillPartial ? 'Today’s saved workout' : endedAtRest ? 'Day ended' : allDone ? 'Today: done' : liftsNext ? 'Today: the lifts are next' : plan.rest ? 'Today: rest' : plan.gym || plan.gymUnavailable ? 'Today’s workout' : `Today: ${plan.minutes} minutes`}
         </h2>
         <button onClick={() => setSheet('settings')} className="min-h-11 px-1 text-footnote font-medium text-accent-text">
           Goals and schedule
@@ -164,7 +174,12 @@ export function TodayPlanCard({
         ))}
       </div>
 
-      {plan.gymUnavailable && !openGym && !allDone && !liftsNext && <p className="mt-3 rounded-control bg-raised p-3 text-footnote text-ink2">{plan.gymUnavailable}</p>}
+      {plan.gymUnavailable && !openGym && !allDone && !liftsNext && <div className="mt-3 rounded-control bg-raised p-3 text-footnote text-ink2">
+        <p>{plan.gymUnavailable}</p>
+        {alternative && <Button variant="secondary" className="mt-2" onClick={() => setChoice(alternative.choice)}>
+          Use the coach’s {FOCUS_LABEL[alternative.focus]} workout
+        </Button>}
+      </div>}
       {plan.readiness && !plan.rest ? (
         <p className="mt-3 flex items-start gap-2 text-footnote leading-snug text-ink2">
           <span
@@ -178,6 +193,7 @@ export function TodayPlanCard({
         </p>
       ) : null}
 
+      {!openGym && saved?.overnight && <OvernightWorkout saved={saved} startWorkout={startWorkout} onStartGym={onStartGym} />}
       {openGym ? (
         <section className="mt-4 rounded-inner bg-raised p-4" aria-label="Today’s session">
           <OpenGymWorkout draft={openGym} onContinue={() => onStartGym({ openDraftId: openGym.id })} />
@@ -205,7 +221,7 @@ export function TodayPlanCard({
             <span className="min-w-0 flex-1">
               <span className="block text-body font-semibold">Your skill opener is saved. The lifts are next.</span>
               <span className="block text-caption text-ink3">
-                {liftsPreset ? `${liftsPreset.routine?.name ?? FOCUS_LABEL[liftsPreset.focus]} · ${liftsPreset.minutes} min — the day is not done until they are.` : 'Pick the lifts on the Gym side — the day is not done until they are.'}
+                {liftsPreset ? `${liftsPreset.routine?.name ?? FOCUS_LABEL[liftsPreset.focus]} · ${liftsPreset.minutes} min available` : 'Choose your lifts on the Gym side.'}
               </span>
             </span>
             {marker(true, 1)}
@@ -242,7 +258,7 @@ export function TodayPlanCard({
                 {marker(gymDone, opener ? 2 : 1)}
                 <span className="min-w-0 flex-1">
                   <span className="block text-footnote font-semibold">
-                    {opener ? 'Then the lifts' : 'The lifts'} · {plan.gym.minutes} min
+                    {opener ? 'Then the lifts' : 'The lifts'} · {plan.gym.estimatedMin === undefined ? `${plan.gym.minutes} min available` : `about ${plan.gym.estimatedMin} min`}
                   </span>
                   <span className="block text-caption text-ink3">{liftsLine}</span>
                 </span>

@@ -107,8 +107,8 @@ export const TIPS: Tip[] = [
     basis: 'app',
   },
   {
-    title: 'Test on a rested day',
-    body: 'Plan max tests for days you have slept and recovered. Poor sleep tends to cost performance, and a test on a bad day measures the day, not you.',
+    title: 'Check your form on a rested day',
+    body: 'Choose a day when you feel rested. Notice whether your position stays steady at your working target, and come down sooner if the shape changes.',
     basis: 'consensus',
   },
   {

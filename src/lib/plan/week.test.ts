@@ -880,7 +880,7 @@ describe('one main session a day: the coach picks calisthenics or the gym', () =
     // No bar at home, one at the gym: the lever opens a pull day there (found by review), built with the gym's kit.
     const gymBar = planWeekAhead(real(['frontlever', 'planche'], { goals: GYM_HEAVY }, { place: gymA, equipment: ['floor', 'parallettes'] }), MON).days
     const lever = gymBar.find((d) => d.plan.skill?.opener && d.plan.skill.skills[0] === 'frontlever')
-    expect(new Set(lever?.plan.skill?.kit)).toEqual(new Set(['floor', 'parallettes', ...gymA.equipment]))
+    expect(new Set(lever?.plan.skill?.kit)).toEqual(new Set(['floor', ...gymA.equipment]))
     // Calisthenics happens where the athlete is (round four): a lever on a calisthenics day there is built with the bar.
     for (const d of gymBar.filter((x) => x.kind === 'calisthenics' && x.plan.skill!.skills.includes('frontlever'))) {
       expect(d.plan.skill!.kit, d.day).toContain('pullup-bar')
@@ -910,7 +910,10 @@ describe('one main session a day: the coach picks calisthenics or the gym', () =
     // 25 minutes from an hour up (round three), with the whole kit at the place: the gym's list and the portable kit.
     // The block says where it is planned (round five).
     expect(gymOpener(s, 'push', gymA, MON, 60)).toEqual({ minutes: openerMinutes(60), skills: ['planche'], hard: ['push'], opener: true, kit: expect.any(Array), placeId: gymA.id })
-    expect(new Set(gymOpener(s, 'push', gymA, MON, 60)!.kit)).toEqual(new Set(['floor', 'parallettes', 'rings', ...gymA.equipment]))
+    expect(new Set(gymOpener(s, 'push', gymA, MON, 60)!.kit)).toEqual(new Set(['floor', 'rings', ...gymA.equipment]))
+    const withBars: GymLocation = { ...gymA, equipment: [...gymA.equipment, 'parallettes'] }
+    const barsAtGym = real(['planche', 'frontlever'], { goals: BALANCED }, { place: withBars })
+    expect(gymOpener(barsAtGym, 'push', withBars, MON, 60)?.kit).toContain('parallettes')
     // The first priority's opener is the long one from 45 minutes (round five); another skill's keeps 18 under an hour.
     expect(gymOpener(s, 'push', gymA, MON, 45)?.minutes).toBe(openerMinutesFor(true, 45))
     expect(gymOpener(s, 'pull', gymA, MON, 45)?.minutes).toBe(17)

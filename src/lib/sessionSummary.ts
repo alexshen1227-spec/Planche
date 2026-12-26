@@ -1,5 +1,6 @@
 import type { Section, SetLog } from '../types'
 import { countsAsSkillHold } from './progressTotals'
+import { isRecordSet } from './records'
 import { stopLatencySecondsFor } from './sessionTiming'
 import { fmtHold } from './time'
 
@@ -149,7 +150,7 @@ export function holdTotalCaption(sets: readonly SetLog[]): string | null {
 /** The note under a record: the best hold's timer reading beside what it counted, when they differ. */
 export function recordNote(sets: readonly SetLog[], exerciseId: string, valueSec: number, walkBackSec?: number): string | null {
   const hit = sets
-    .filter((set) => set.exerciseId === exerciseId && set.kind === 'hold' && Math.abs(set.value - valueSec) < 0.06)
+    .filter((set) => set.exerciseId === exerciseId && set.kind === 'hold' && isRecordSet(set) && Math.abs(set.value - valueSec) < 0.06)
     .map((set) => countedNote(set, walkBackSec))
     .find((note) => note !== null)
   return hit ?? null

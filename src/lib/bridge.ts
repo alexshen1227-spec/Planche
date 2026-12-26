@@ -1,7 +1,9 @@
 import type { AppState, Session, StepDef, StepId } from '../types'
 import { STEP_BY_ID, stepAfter } from '../data/progressions'
-import { defaultSurface } from '../data/equipment'
-import { capacityTimerBest, learningSeries, measuredLevel, qualifyingProgress } from './progression'
+import { EXERCISE_BY_ID } from '../data/exercises'
+import { defaultSurface, isSurfaceAware } from '../data/equipment'
+import { reportedHold } from './assessment'
+import { capacityTimerBest, learningSeries, measuredLevel, MEASUREMENT_FRESH_DAYS, qualifyingProgress, recentSideCapacity } from './progression'
 
 /**
  * The bridge between one step and the next — the part of the road where
@@ -54,17 +56,29 @@ const BRIDGE_FROM_DAY_ONE = new Set<StepId>(['lean'])
  * of their latest session, so a reading from months before cannot hold the cap
  * up through a real drop.
  */
-export function capacityOn(state: AppState, stepId: StepId): number | undefined {
+export function capacityOn(state: AppState, stepId: StepId, now = Date.now()): number | undefined {
   const surface = defaultSurface(state.profile.equipment, state.profile.preferredSurface)
-  const series = learningSeries(state, stepId, surface)
+  const told = toldHold(state, stepId)
+  if (EXERCISE_BY_ID[STEP_BY_ID[stepId].keyExerciseId]?.perSide) {
+    const sides = recentSideCapacity(state, stepId, surface, now)
+    if (sides?.paired && !sides.transferred) return sides.value
+    // This placement question explicitly asks for the weaker side. A recent answer
+    // can stand until both sides have logged work, within any lower ceiling seen.
+    const at = state.assessment?.at
+    if (told === undefined || at === undefined || at > now || now - at > MEASUREMENT_FRESH_DAYS * 86_400_000) return undefined
+    return Math.min(told, sides?.value ?? Infinity)
+  }
+  const series = learningSeries(state, stepId, surface, now)
   const recent = series.points.slice(-6).map((p) => p.value)
   const newest = series.points[series.points.length - 1]
-  const told = toldHold(state, stepId)
   if (newest) {
     const shown = Math.max(...recent, measuredLevel(series.points, newest.at) ?? 0)
+    if (series.transferred && isSurfaceAware(EXERCISE_BY_ID[STEP_BY_ID[stepId].keyExerciseId])) {
+      return Math.min(shown, told ?? STEP_BY_ID[stepId].startSec)
+    }
     return !settled(series.points) && told !== undefined ? Math.max(shown, told) : shown
   }
-  const timerBest = capacityTimerBest(state, stepId)
+  const timerBest = capacityTimerBest(state, stepId, now, surface)
   if (timerBest !== undefined && timerBest > 0) return timerBest
   return told
 }
@@ -94,7 +108,7 @@ export function settled(points: readonly { cappedAt?: number }[]): boolean {
 
 /** What the athlete said they hold on a step's key hold at placement, when they said they can. */
 export function toldHold(state: Pick<AppState, 'assessment'>, stepId: StepId): number | undefined {
-  const answered = state.assessment?.answers[STEP_BY_ID[stepId].keyExerciseId]
+  const answered = reportedHold(state.assessment?.answers, STEP_BY_ID[stepId].keyExerciseId)
   return answered !== undefined && answered > 0 ? answered : undefined
 }
 
@@ -118,11 +132,11 @@ export interface BridgeStatus {
 }
 
 /** Where the athlete stands between this step and the next; null at the summit. */
-export function bridgeStatus(state: AppState, stepId: StepId = state.stepId): BridgeStatus | null {
+export function bridgeStatus(state: AppState, stepId: StepId = state.stepId, now = Date.now()): BridgeStatus | null {
   const step = STEP_BY_ID[stepId]
   const next = stepAfter(stepId)
   if (!step || !next) return null
-  const currentSec = capacityOn(state, stepId)
+  const currentSec = capacityOn(state, stepId, now)
   const openAtSec = BRIDGE_FROM_DAY_ONE.has(stepId) ? 0 : step.unlockSec * BRIDGE_SHARE
   return {
     next,

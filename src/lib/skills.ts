@@ -55,9 +55,7 @@ export function isSkillWork(exercise: Exercise | undefined): boolean {
  * each: the planche line and the 90° hold. A bar, a wall and a pole have no
  * second surface to compare.
  */
-export function isSurfaceAware(exercise: Exercise | undefined): boolean {
-  return Boolean(exercise && (exercise.category === 'planche' || exercise.category === 'ninety'))
-}
+export { isSurfaceAware } from '../data/equipment'
 
 /** Holds whose support is the point of them, so "any assistance?" has no answer worth storing. */
 const NEVER_ASSISTED = new Set(['ppp-hold', 'wall-plank', 'wall-handstand', 'wall-float', 'bent-arm-lean-hold', 'elbow-lever'])

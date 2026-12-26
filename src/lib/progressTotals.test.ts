@@ -3,7 +3,12 @@ import type { AppState, Session, SetLog } from '../types'
 import type { GymSession } from './gym/types'
 import { initialState } from './store'
 import { defaultGym } from './gym/state'
-import { weeklySummary } from './plan/weekly'
+import { gymBadges, weeklySummary } from './plan/weekly'
+import { dayStage, trainedToday, trainingWeek } from './plan/screens'
+import { recordedTrainingDay } from './plan/skillWeek'
+import { asTodayBegan } from './plan/planner'
+import { dayKey } from './time'
+import { goalDaysInWeekOf } from './stats'
 import { countsAsSkillHold, historyEntries, progressTotals, skillHoldSecOf, workingSkillSets } from './progressTotals'
 
 /**
@@ -95,5 +100,61 @@ describe('Progress counts what it says (review round four, M4)', () => {
     const entries = historyEntries(state.sessions, state.gym!.sessions)
     expect(entries.map((entry) => `${entry.kind}:${entry.id}`)).toEqual(['gym:gym-day', 'skill:planche-day'])
     expect(entries.length).toBe(progressTotals(state).sessions)
+  })
+
+  it('credits the new week when sets in a saved workout span Sunday and Monday', () => {
+    const sunday = new Date(2025, 10, 2, 18).getTime(), monday = new Date(2025, 10, 3, 17).getTime()
+    const workout: GymSession = { ...gymDay, startedAt: sunday, endedAt: monday + 12 * MIN,
+      exercises: [{ exerciseId: 'goblet-squat', sets: [
+        { at: sunday + MIN, reps: 6, kg: 14 }, { at: monday, reps: 4, kg: 8, warmup: true },
+        { at: monday + MIN, reps: 10, kg: 16 }, { at: monday + 10 * MIN, reps: 8, kg: 16 },
+      ] }] }
+    const state = athlete()
+    state.sessions = []
+    state.gym!.sessions = [workout]
+    expect(trainingWeek(state, sunday + 2 * MIN)).toMatchObject({ days: 1, gymSessions: 1, gymSets: 1 })
+    const beforeLast = monday + 5 * MIN
+    expect(trainingWeek(state, beforeLast)).toMatchObject({ days: 1, gymSessions: 1, gymSets: 1 })
+    expect(weeklySummary(state, beforeLast)).toMatchObject({ gymSessions: 1, gymSets: 1 })
+    expect(trainedToday(state, beforeLast)).toEqual({ gym: true, skill: false })
+    expect(dayStage(state, { kind: 'gym' }, beforeLast, { openerDay: false, ended: false })).toBe('done')
+    const beforeToday = asTodayBegan(state, beforeLast).gym!.sessions
+    expect(beforeToday[0].exercises[0].sets.map((set) => set.reps)).toEqual([6])
+    expect(beforeToday[0].endedAt).toBe(sunday + MIN)
+    expect(recordedTrainingDay(state, workout.endedAt).visits).toMatchObject([{ id: workout.id, at: monday, sets: 2 }])
+    const currentWeek = trainingWeek(state, workout.endedAt)
+    expect([...currentWeek.kinds]).toEqual([[dayKey(monday), 'gym']])
+    expect(currentWeek.gymSets).toBe(2)
+    expect(progressTotals(state)).toMatchObject({ gymSessions: 1, gymSets: 3 })
+    expect(gymBadges(state).find((badge) => badge.id === 'gym-step')?.at).toBe(workout.endedAt)
+  })
+
+  it('counts a skill visit on the date of its first working set and only shows sets already performed there', () => {
+    const sunday = new Date(2026, 10, 29, 23, 55).getTime(), monday = new Date(2026, 10, 30, 0, 2).getTime()
+    const session: Session = { ...plancheDay, startedAt: sunday, endedAt: monday + 65 * MIN, placeId: 'home', sets: [
+      { ...plancheDay.sets[0], at: sunday }, { ...plancheDay.sets[2], at: monday, value: 0, placeId: 'gym' },
+      { ...plancheDay.sets[2], at: monday + MIN, value: 4, placeId: 'gym' },
+      { ...plancheDay.sets[2], at: monday + 60 * MIN, value: 6, placeId: 'gym' },
+    ] }
+    const state = athlete()
+    state.gym!.sessions = []
+    state.gym!.locations.push({ ...state.gym!.locations[0], id: 'gym', name: 'Club' })
+    state.sessions = [session]
+    expect(trainedToday(state, sunday + MIN)).toBe(false)
+    expect(trainedToday(state, monday)).toBe(false)
+    const now = monday + 2 * MIN
+    expect(trainedToday(state, now)).toEqual({ skill: true, gym: false })
+    expect(weeklySummary(state, now)).toMatchObject({ skillSessions: 1, holdSec: 4 })
+    expect(recordedTrainingDay(state, now).visits).toMatchObject([{ sets: 1, places: ['Club'] }])
+    expect(goalDaysInWeekOf(state, sunday, now).size).toBe(0)
+    state.sessions = [{ ...session, workoutKind: 'micro' }]
+    expect(trainedToday(state, now)).toBe(false)
+    expect(goalDaysInWeekOf(state, now, now).size).toBe(0)
+    expect(weeklySummary(state, now)).toMatchObject({ skillSessions: 1, holdSec: 4 })
+    state.sessions = [{ ...session, sets: [], completion: undefined }]
+    expect(trainedToday(state, sunday + MIN)).toEqual({ skill: true, gym: false })
+    expect(trainedToday(state, now)).toBe(false)
+    state.sessions = [{ ...session, sets: [], completion: 'partial' }]
+    expect(trainedToday(state, sunday + MIN)).toBe(false)
   })
 })

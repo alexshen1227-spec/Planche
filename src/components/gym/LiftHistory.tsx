@@ -4,21 +4,25 @@ import { useStore } from '../../lib/store'
 import { ExerciseHistory } from './ExerciseHistory'
 import { SessionDetail } from './SessionDetail'
 import { Sheet } from '../ds'
+import { performedSetVisits } from '../../lib/gym/performedVisits'
 
 export function LiftHistory() {
   const { state } = useStore()
   const sessions = state.gym?.sessions
   const exercises = useMemo(() => {
-    const ids = new Set<string>()
-    for (const visit of [...(sessions ?? [])].sort((a, b) => b.startedAt - a.startedAt)) {
-      for (const log of visit.exercises) {
-        if (GYM_EXERCISE_BY_ID[log.exerciseId] && log.sets.some((s) => !s.warmup && s.reps > 0)) ids.add(log.exerciseId)
+    const latest = new Map<string, number>()
+    for (const session of [...(sessions ?? [])].sort((a, b) => b.startedAt - a.startedAt)) {
+      for (const id of new Set(session.exercises.map((log) => log.exerciseId))) {
+        if (!GYM_EXERCISE_BY_ID[id]) continue
+        for (const visit of performedSetVisits(session, id)) {
+          if (visit.sets.some((set) => !set.warmup && set.reps > 0)) latest.set(id, Math.max(latest.get(id) ?? -Infinity, visit.at))
+        }
       }
     }
-    return [...ids]
+    return [...latest.keys()].sort((a, b) => latest.get(b)! - latest.get(a)!)
   }, [sessions])
   const [picked, setPicked] = useState<string>()
-  const [review, setReview] = useState<{ sessionId: string; exerciseId: string }>()
+  const [review, setReview] = useState<{ sessionId: string; exerciseId: string; at: number }>()
   const visit = sessions?.find((s) => s.id === review?.sessionId)
   const selected = picked && exercises.includes(picked) ? picked : exercises[0]
 
@@ -32,10 +36,10 @@ export function LiftHistory() {
             {exercises.map((id) => <option key={id} value={id}>{GYM_EXERCISE_BY_ID[id].name}</option>)}
           </select>
         </label>
-        <ExerciseHistory key={selected} exerciseId={selected} embedded onOpenSession={(sessionId) => setReview({ sessionId, exerciseId: selected })} />
+        <ExerciseHistory key={selected} exerciseId={selected} embedded onOpenSession={(sessionId, at) => setReview({ sessionId, exerciseId: selected, at })} />
       </> : <p className="text-footnote text-ink2">Log a working set in a gym workout to start your lift history.</p>}
       <Sheet open={Boolean(visit)} onClose={() => setReview(undefined)} label="Review lift">
-        {visit && review && <SessionDetail key={visit.id} session={visit} exerciseId={review.exerciseId} onClose={() => setReview(undefined)} />}
+        {visit && review && <SessionDetail key={`${visit.id}/${review.at}`} session={visit} exerciseId={review.exerciseId} reviewedAt={review.at} onClose={() => setReview(undefined)} />}
       </Sheet>
     </section>
   )

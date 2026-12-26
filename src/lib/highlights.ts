@@ -1,21 +1,22 @@
 import type { AppState, SetLog, SkillId, StepId } from '../types'
 import { ALL_STEPS, STEP_BY_ID } from '../data/progressions'
 import { skillOfExercise } from '../data/skills'
-import { progressionCredit } from './progression'
+import { progressionCredit, requiresFlightConfirmation } from './progression'
+import { isAssisted } from './records'
 import { verifiedReps } from './repLadder'
-import { listClips, setPinned, notifyClipLibrary, type ClipMeta } from './clips'
+import { maintainClipPins, setPinned, notifyClipLibrary, type ClipMeta } from './clips'
 
 /**
  * Clips worth keeping past the 30-day window.
  *
  * Footage is deleted after a month to keep storage bounded, which quietly
  * took the most valuable clips with it: the first time a position was
- * filmed, and the best verified hold of it. Per step, those two are kept —
- * where you started, and where you are now.
+ * filmed, the first confirmed free hold after assisted practice, and the
+ * best verified hold of that step.
  */
 export interface MilestoneClip {
   stepId: StepId
-  kind: 'first' | 'best'
+  kind: 'first' | 'first-free' | 'best'
   clipKey: string
   /** Logged seconds for the first clip; verified (credited) seconds for the best. */
   value: number
@@ -27,10 +28,16 @@ export function milestoneClips(state: Pick<AppState, 'sessions'>, available?: Re
   const recorded = new Map<string, SetLog[]>()
   for (const session of state.sessions) for (const set of session.sets) {
     const key = set.clipKey ?? set.form?.clipKey
-    if (!key || (available && available.get(key)?.exerciseId !== set.exerciseId) || set.kind !== 'hold' || set.section !== 'main' || !(set.value > 0)) continue
-    const group = recorded.get(set.exerciseId) ?? []
+    // The prescribed band straddle is logged under its own movement in the strength block.
+    // It is the same shape with assistance. A generic band front lever does not specify a shape.
+    const bandStraddle = set.exerciseId === 'band-straddle-planche'
+    if (!key || (available && available.get(key)?.exerciseId !== set.exerciseId) || set.kind !== 'hold' ||
+        (set.section !== 'main' && !(bandStraddle && set.section === 'strength')) ||
+        session.workoutName === 'Quick Log' || session.workoutKind === 'micro' || set.repaired?.length || !(set.value > 0)) continue
+    const keyExercise = bandStraddle ? 'straddle-planche' : set.exerciseId
+    const group = recorded.get(keyExercise) ?? []
     group.push(set.clipKey ? set : { ...set, clipKey: key })
-    recorded.set(set.exerciseId, group)
+    recorded.set(keyExercise, group)
   }
   for (const step of ALL_STEPS) {
     const filmed = recorded.get(step.keyExerciseId)
@@ -38,15 +45,24 @@ export function milestoneClips(state: Pick<AppState, 'sessions'>, available?: Re
     filmed.sort((a, b) => a.at - b.at)
     // A review or frame marks establish usable footage even when the athlete
     // skipped camera analysis. A later camera reading cannot displace it.
-    const first = filmed.find((set) => set.form?.confirmed || set.timing?.method === 'video' ||
+    const supported = (set: SetLog) => set.exerciseId !== step.keyExerciseId || isAssisted(set)
+    const first = filmed.find((set) => supported(set) || set.form?.confirmed || set.timing?.method === 'video' ||
       (set.form?.auto && !set.form.auto.malformed)) ?? filmed[0]
     out.push({ stepId: step.id, kind: 'first', clipKey: first.clipKey!, value: first.value, at: first.at })
+    // Keep the first free flight after assisted training, even after the athlete beats it.
+    const confirmedFree = requiresFlightConfirmation(step.keyExerciseId)
+      ? filmed.find((set) => !supported(set) && set.form?.confirmed && set.form.flightConfirmed)
+      : undefined
+    const firstFree = confirmedFree && filmed.some((set) => set.at < confirmedFree.at && supported(set)) ? confirmedFree : undefined
+    if (firstFree && firstFree.clipKey !== first.clipKey) {
+      out.push({ stepId: step.id, kind: 'first-free', clipKey: firstFree.clipKey!, value: firstFree.value, at: firstFree.at })
+    }
     let best: { set: SetLog; credit: number } | null = null
     for (const set of filmed) {
       const credit = progressionCredit(set, step.keyExerciseId)
       if (credit > 0 && (!best || credit > best.credit)) best = { set, credit }
     }
-    if (best && best.set.clipKey !== first.clipKey) {
+    if (best && best.set.clipKey !== first.clipKey && best.set.clipKey !== firstFree?.clipKey) {
       out.push({ stepId: step.id, kind: 'best', clipKey: best.set.clipKey!, value: best.credit, at: best.set.at })
     }
   }
@@ -56,7 +72,9 @@ export function milestoneClips(state: Pick<AppState, 'sessions'>, available?: Re
 export interface ProgressClip extends ClipMeta {
   skill?: SkillId
   set?: SetLog
-  reason?: 'first hold' | 'best verified hold' | 'first rep set' | 'best reviewed reps' | 'timeline' | 'latest'
+  reason?: 'first hold' | 'starting reference' | 'first free hold' | 'best verified hold' | 'first rep set' | 'best reviewed reps' | 'timeline' | 'latest'
+  /** A manual pin or unpin takes precedence even when this recording has historical significance. */
+  autoPin?: true
   credited?: number
 }
 
@@ -76,18 +94,26 @@ export function progressClips(state: Pick<AppState, 'sessions'>, stored: ClipMet
     return { ...meta, at: owner?.set.at ?? meta.at, skill: owner?.skill ?? skillOfExercise(meta.exerciseId), set: owner?.set }
   }).sort((a, b) => a.at - b.at || a.key.localeCompare(b.key))
   const excluded = new Set(decided)
-  const auto = clips.filter((c) => c.pinSource !== 'manual' && !excluded.has(c.key) && owners.get(c.key)?.eligible && c.set && c.set.value > 0)
+  const canAutoPin = (c: ProgressClip) => c.pinSource !== 'manual' && !excluded.has(c.key)
+  const recorded = clips.filter((c) => owners.get(c.key)?.eligible && c.set && c.set.value > 0)
   // One first/best hold per step and one first/reviewed best per rep movement.
   // Only a small, spaced selection of intervening sessions is retained for each skill.
-  const eligible = new Map(auto.map((c) => [c.key, c]))
+  const eligible = new Map(recorded.map((c) => [c.key, c]))
+  const firstMovement = new Map<string, ProgressClip>()
+  const firstAutomatic = new Map<string, ProgressClip>()
+  for (const clip of recorded) {
+    if (!firstMovement.has(clip.exerciseId)) firstMovement.set(clip.exerciseId, clip)
+    if (canAutoPin(clip) && !firstAutomatic.has(clip.exerciseId)) firstAutomatic.set(clip.exerciseId, clip)
+  }
   for (const mark of milestoneClips(state, eligible)) {
     const clip = eligible.get(mark.clipKey)!
-    clip.reason = mark.kind === 'first' ? 'first hold' : 'best verified hold'
+    clip.reason = mark.kind === 'first' ? (firstMovement.get(clip.exerciseId) === clip ? 'first hold' : 'starting reference')
+      : mark.kind === 'first-free' ? 'first free hold' : 'best verified hold'
     if (mark.kind === 'best') clip.credited = mark.value
   }
   const reps = new Map<string, ProgressClip[]>()
   const bySkill = new Map<SkillId, ProgressClip[]>()
-  for (const clip of auto) {
+  for (const clip of recorded) {
     if (clip.set?.kind === 'reps') {
       const group = reps.get(clip.exerciseId) ?? []
       group.push(clip)
@@ -112,12 +138,25 @@ export function progressClips(state: Pick<AppState, 'sessions'>, stored: ClipMet
   for (const group of bySkill.values()) {
     const latest = group[group.length - 1]
     latest.reason ??= 'latest'
-    const anchors = group.filter((c) => c.reason)
+    // Keep a usable comparison after a manual unpin, without calling a different clip the first or the best.
+    for (const clip of group) {
+      if (!clip.pinned && !canAutoPin(clip) && (clip.reason === 'first hold' || clip.reason === 'starting reference' || clip.reason === 'first rep set')) {
+        const alternative = firstAutomatic.get(clip.exerciseId)
+        if (alternative) alternative.reason ??= 'timeline'
+      }
+    }
+    const available = group.filter(canAutoPin)
+    const anchors = group.filter((c) => canAutoPin(c) ? c.reason : c.pinned)
+    if (!anchors.length && available.length) {
+      const reference = available[available.length - 1]
+      reference.reason = 'timeline'
+      anchors.push(reference)
+    }
     // Fill at most three gaps, taking the clip furthest from its nearest retained reference.
     for (let i = 0; i < 3; i++) {
       let next: ProgressClip | undefined
       let gap = 14 * 86_400_000 - 1
-      for (const clip of group) {
+      for (const clip of available) {
         if (clip.reason) continue
         const distance = Math.min(...anchors.map((anchor) => Math.abs(anchor.at - clip.at)))
         if (distance > gap) { next = clip; gap = distance }
@@ -127,6 +166,7 @@ export function progressClips(state: Pick<AppState, 'sessions'>, stored: ClipMet
       anchors.push(next)
     }
   }
+  for (const clip of recorded) if (clip.reason && canAutoPin(clip)) clip.autoPin = true
   return clips.reverse()
 }
 
@@ -169,19 +209,13 @@ export function chooseClipPin(key: string, pinned: boolean): Promise<boolean> {
   })
 }
 
-/** Apply `planMilestonePins` to the clip store. */
-export function syncMilestonePins(state: Pick<AppState, 'sessions'>): Promise<void> {
-  return changePins(async () => {
-    const clips = await listClips()
-    if (!clips.length) return
-    const plan = planMilestonePins(
-      progressClips(state, clips).filter((c) => c.reason).map((c) => c.key),
+/** Resolve true when this call completes its requested expiry sweep. */
+export function syncMilestonePins(
+  state: Pick<AppState, 'sessions'>, sweepExpired = false, canRelease: () => boolean = () => true,
+): Promise<boolean> {
+  return changePins(() => maintainClipPins((clips) => planMilestonePins(
+      progressClips(state, clips).filter((c) => c.autoPin).map((c) => c.key),
       clips.filter((c) => c.pinSource === 'auto' && c.pinned).map((c) => c.key),
       clips, clips.filter((c) => c.pinSource === 'manual').map((c) => c.key),
-    )
-    let changed = false
-    for (const key of plan.pin) if (await setPinned(key, true, 'auto')) changed = true
-    for (const key of plan.unpin) if (await setPinned(key, false, 'auto')) changed = true
-    if (changed) notifyClipLibrary('auto-pins')
-  })
+  ), sweepExpired, canRelease))
 }

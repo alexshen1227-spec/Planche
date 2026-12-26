@@ -38,6 +38,43 @@ const keyBlock = (s: AppState, skill: keyof typeof steps, minutes = 30, check?: 
   next(s, skill, minutes, check).workout.blocks.find((b) => b.exerciseId === STEP_BY_ID[steps[skill]].keyExerciseId && b.section === 'main')
 
 describe('side-specific practice across saved workouts', () => {
+  it('shares twelve equal rounds across four independently planned short visits, even with older paired practice', () => {
+    let state = log(teen, 21, flag, [5, 5, 5, 5])
+    state = log(state, 40, flag, [6, 6, 6, 6], ['right', 'right', 'right', 'right'])
+    const rounds: SetLog['side'][] = []
+    for (const [i, daysAgo] of [14, 10, 6, 2].entries()) {
+      const at = addDays(now, -daysAgo)
+      const generated = finalizeWorkoutWithPlan(state, { source: 'auto', skills: ['flag'], minutes: 35 }, undefined, at)
+      const block = generated.workout.blocks.find((b) => b.exerciseId === flag && b.role === 'skill' && b.section === 'main')!
+      const first = block.firstSide ?? 'left'
+      const other = first === 'left' ? 'right' : 'left'
+      expect(first).toBe(i % 2 ? 'right' : 'left')
+      expect(block.sets).toBeGreaterThan(3)
+      if (i % 2) {
+        expect(generated.plan.signals.owedSide).toBe('right')
+        expect(generated.plan.decisions.some((d) => d.text.includes('Start on the right'))).toBe(true)
+        expect(generated.plan.signals.sideGap).toBeNull()
+      }
+      const visit = [first, other, first] as const
+      rounds.push(...visit)
+      state = log(state, daysAgo, flag, [5, 5, 5], visit, { form: undefined }, flag)
+    }
+    expect(rounds.filter((s) => s === 'right')).toHaveLength(6)
+    expect(rounds.filter((s) => s === 'left')).toHaveLength(6)
+    expect(keyBlock(state, 'frontlever')?.firstSide).toBeUndefined()
+  })
+
+  it('keeps a real weak-side lead for a single extra turn and bounds a growing deficit on the other side', () => {
+    const weakRight = log(teen, 11, flag, [10, 4, 10, 4])
+    const oneExtra = log(weakRight, 8, flag, [4, 10, 4], ['right', 'left', 'right'])
+    expect(unilateralPractice(oneExtra.sessions, now).get(flag)).toMatchObject({ firstSide: 'right', reason: 'gap' })
+    const twoExtra = log(oneExtra, 4, flag, [4, 10, 4], ['right', 'left', 'right'])
+    expect(unilateralPractice(twoExtra.sessions, now).get(flag)).toMatchObject({ firstSide: 'left', reason: 'rounds', gap: { weakSide: 'right' } })
+    const plan = next(twoExtra, 'flag')
+    expect(plan.plan.decisions.some((d) => d.text.includes('Start on the left'))).toBe(true)
+    expect(plan.workout.blocks.find((b) => b.exerciseId === flag && b.role === 'skill')?.firstSide).toBe('left')
+  })
+
   it('starts opposite sides on the flag and lever, and records the prescribed side', () => {
     const flagWork = log(log(teen, 9, flag, [10, 4, 10, 4]), 7, flag, [10, 4])
     const state = log(flagWork, 4, lever, [3, 8, 3, 8])

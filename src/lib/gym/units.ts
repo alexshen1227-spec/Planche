@@ -1,6 +1,6 @@
 import { GYM_EQUIPMENT_BY_ID, LB_PER_KG, type Unit } from '../../data/gym/catalog'
 import type { GymExercise } from '../../data/gym/exercises'
-import type { GymLocation } from './types'
+import type { GymLocation, GymSet } from './types'
 
 export function toKg(value: number, unit: Unit): number {
   return unit === 'kg' ? value : value / LB_PER_KG
@@ -20,6 +20,19 @@ export function takesAddedLoad(exercise: GymExercise, location: GymLocation | un
   return exercise.stepFrom !== 'dumbbells' || Boolean(location?.equipment.includes('dumbbells'))
 }
 
+export function usesBandResistance(ex?: GymExercise): boolean {
+  return ex?.load === 'bodyweight' && ex.needs.some((group) => group.length === 1 && group[0] === 'band')
+}
+
+/** A band’s tension depends on its stretch. Older numeric band entries are kept in history. */
+export function comparableLoadKg(ex: GymExercise | undefined, set: Pick<GymSet, 'kg'>): number | undefined {
+  return usesBandResistance(ex) ? undefined : set.kg
+}
+
+export function canEnterLoad(ex: GymExercise | undefined, location: GymLocation | undefined, savedLoad?: number): boolean {
+  return !usesBandResistance(ex) && (savedLoad !== undefined || Boolean(ex && (ex.load !== 'bodyweight' || takesAddedLoad(ex, location))))
+}
+
 /** Summarise estimates to half units, preserving an actual quarter-unit plate. */
 export function displayLoad(kg: number, unit: Unit): number {
   const v = entryLoad(kg, unit)
@@ -30,7 +43,7 @@ export function displayLoad(kg: number, unit: Unit): number {
 export function unloadedLabel(ex?: GymExercise): string {
   if (ex?.assisted) return 'No assistance'
   if (ex?.stepFrom === 'sled') return 'Empty sled'
-  return ex?.needs.some((group) => group.length === 1 && group[0] === 'band') ? 'Band' : 'Bodyweight'
+  return usesBandResistance(ex) ? 'Band' : 'Bodyweight'
 }
 
 /** Zero is a measured setting on an assistance machine and on a sled with no added plates. */
@@ -39,6 +52,7 @@ export function recordsZeroLoad(ex?: Pick<GymExercise, 'assisted' | 'stepFrom'>)
 }
 
 export function formatLoad(kg: number | undefined, unit: Unit, ex?: GymExercise): string {
+  if (usesBandResistance(ex)) return 'Band'
   if (kg === undefined && ex?.assisted) return 'Assistance unrecorded'
   if (kg === undefined && ex?.stepFrom === 'sled') return 'Plate load unrecorded'
   if (kg === undefined || kg <= 0) return unloadedLabel(ex)

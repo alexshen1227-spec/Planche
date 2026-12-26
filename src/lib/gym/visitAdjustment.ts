@@ -5,9 +5,10 @@ import { readyForBodyweight, type BodyweightCapacity } from './bodyweight'
 import { catchUpMuscles } from './catchUp'
 import { draftItemFromRemaining, remainingLift, type DraftItem, type DraftSet, type GymDraft } from './draft'
 import { replacementItem } from './draftItem'
-import { splitCoverage, type GymFocus } from './focus'
+import { fitsGymFocus, splitCoverage, type GymFocus } from './focus'
 import { lastWorkingSet, nextPairAt, partnerIndex, useStraightSets } from './pairedSets'
 import { countUnit, plyoGate } from './progression'
+import { gymWarmUp } from './warmUp'
 import type { GoalWeights, GymLocation, GymSession, Rating } from './types'
 
 export interface VisitOptions {
@@ -33,8 +34,7 @@ function workSeconds(item: DraftItem, set: DraftSet): number {
 
 /** Estimate working time, changes of station and prescribed rests. The last set needs no post-workout rest. */
 export function remainingSeconds(draft: GymDraft, now: number, previous?: GymSession): number {
-  const started = previous?.exercises.some((e) => e.sets.length) || draft.items.some((it) => it.sets.some((set) => set.done))
-  const warmUp = started ? 0 : (draft.warmUpMin ?? 6) * 60
+  const warmUp = gymWarmUp(draft, now, previous).remainingMin * 60
   let clock = Math.max(now, draft.rest?.until ?? 0) + warmUp * 1000, lastRest = 0, stations = 0
   const taken = new Set<number>()
   for (const [i, item] of draft.items.entries()) {
@@ -168,6 +168,7 @@ export function adjustVisit(source: GymDraft, options: VisitOptions, unavailable
     const replacement = restore ? original : row.count && alternativesFor(ex.id, here, options.ratings, [...used], { ...options, now })
       .find((alt) => Boolean(ex.explosive) === Boolean(alt.explosive) && (!alt.technical || (!options.youth && !options.capacity?.introductory)) &&
         !jointsToRest(alt.id).some((j) => draft.avoidJoints?.includes(j)) && !alt.primary.some((m) => draft.musclesOff?.includes(m)) &&
+        (!options.focus || item.catchUp || !fitsGymFocus(options.focus, ex) || fitsGymFocus(options.focus, alt)) &&
         (!item.catchUp || catchUpMuscles(alt).includes(item.catchUp.muscle)))
     if (replacement) {
       row.replacement = replacementItem(item, replacement, here, options.sessions, options.youth,

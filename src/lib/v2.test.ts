@@ -95,8 +95,10 @@ function historyOf(
 }
 
 function stateWith(stepId: StepId, sessions: Session[], patch: Partial<AppState> = {}): AppState {
+  const base = initialState()
   return {
-    ...initialState(),
+    ...base,
+    profile: { ...base.profile, birthYear: 1990 }, // Adult coaching scenarios include maximum tests.
     onboarded: true,
     stepId,
     baseStepId: stepId,

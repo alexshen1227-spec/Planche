@@ -1,5 +1,6 @@
 import type { ActivityKind, GymState, OutsideActivity, SportLoadAreas, SportSlot } from '../gym/types'
-import { dayKey } from '../time'
+import { dayKey, parseLocalDateTime as sportStart } from '../time'
+export { sportStart }
 
 /**
  * The athlete's sport, as the planner sees it: what they logged, plus their
@@ -17,16 +18,9 @@ export interface SportEvent extends OutsideActivity {
   movedFrom?: string
 }
 
-/** Read local calendar input without accepting an invalid date or a missing hour at a clock change. */
-export function sportStart(value: string): number | undefined {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return undefined
-  const date = new Date(value)
-  if (!Number.isFinite(date.getTime()) || dayKey(date.getTime()) !== value.slice(0, 10) ||
-      date.getHours() !== Number(value.slice(11, 13)) || date.getMinutes() !== Number(value.slice(14))) return undefined
-  return date.getTime()
-}
-
 const DEFAULT_HOUR = 17
+/** Calendar days protect the lead-up. Recovery after a leg-heavy sport is measured from its start. */
+export const LEG_SPORT_RECOVERY_HOURS = 48
 
 export const SPORT_KINDS: ({ id: ActivityKind; label: string } & SportLoadAreas)[] = [
   { id: 'sprint', label: 'Sprinting', legs: true },

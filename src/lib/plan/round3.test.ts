@@ -200,7 +200,8 @@ describe('the opener scales with the day', () => {
       expect(g.opener!.minutes).toBe(openerMinutesFor(true, minutes))
       expect(g.opener!.minutes + g.plan.gym!.minutes).toBeLessThanOrEqual(minutes)
       // The opener builds with everything usable at the place: the gym's list and the athlete's portable kit.
-      expect(g.opener!.kit).toEqual(expect.arrayContaining(['parallettes', 'pullup-bar']))
+      expect(g.opener!.kit).toContain('pullup-bar')
+      expect(g.opener!.kit).not.toContain('parallettes')
       const built = finalizeWorkout(s, skillRequest(g.opener!), undefined, NOW)
       expect(built.minutes).toBeLessThanOrEqual(g.opener!.minutes + 1)
       const lifts = buildGymSession({ location: gymA, minutes: g.plan.gym!.minutes, focus: 'push', sessions: [], youth: true, warmUpMin: 2, now: NOW })

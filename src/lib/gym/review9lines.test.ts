@@ -18,6 +18,7 @@ import {
   unfinishedLine,
 } from './sessionLines'
 import type { GymLocation, GymSession } from './types'
+import { initialState } from '../store'
 
 const DAY = 86_400_000
 const NOW = new Date(2026, 10, 2, 17).getTime()
@@ -97,6 +98,18 @@ describe('6. next time, for every lift, from the builder own rule', () => {
     const line = nextTimeLines(earlier, [earlier, away, warm, missing], KG, false, now)[0]
     expect(line.superseded).toBeUndefined()
     expect(line.text).toBe(nextTimeLines(earlier, [earlier], KG, false, now)[0].text)
+  })
+
+  it('shows which dated sets in a workout have since been superseded', () => {
+    const open = lift('first', 0, 15, 12, 8)
+    const middle = lift('middle', 1, 16, 12, 8)
+    const later = lift('later', 2, 18, 12, 8)
+    open.exercises[0].sets.push(...later.exercises[0].sets)
+    open.endedAt = later.endedAt
+    const all = [open, middle], now = open.endedAt + 60_000
+    expect(nextTimeLines(middle, all, KG, false, now)[0].superseded).toBe(true)
+    expect(nextTimeLines(open, all, KG, false, now)[0].superseded).toBeUndefined()
+    expect(nextTimeLines(open, all, KG, false, now, { state: initialState(), reviewedAt: open.startedAt })[0].superseded).toBe(true)
   })
 
   it('uses the plan the lift was programmed with, else the usual one', () => {

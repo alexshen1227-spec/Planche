@@ -54,10 +54,12 @@ import { Modal, SectionTitle } from '../components/ui'
 import { WeeklySummary } from '../components/plan/WeeklySummary'
 import { pressMilestoneProgress } from '../components/PressMilestone'
 import { gymBadges } from '../lib/plan/weekly'
+import { conservative } from '../lib/gym/draft'
 import { pushToast } from '../lib/toast'
 import type { AppState, Exercise, SkillId, TrainingSurface } from '../types'
 import { surfaceLabel, TRAINING_SURFACES } from '../data/equipment'
 import { ASSIST_LABEL } from '../components/SetupRow'
+import { SideRecords } from '../components/SideRecords'
 import { PRESS_LADDER, pressingChoiceFor, twinOf } from '../data/pressing'
 import { capacityOn } from '../lib/bridge'
 import { END_REASON_LABEL } from '../components/AttemptEnd'
@@ -517,7 +519,7 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
     }
     return `${logged} set${logged === 1 ? '' : 's'} of this hold logged, but none is form-qualified yet. This chart plots the credit that counts toward unlocking — sets you rated Clean that also passed a filmed check, up to the camera's clean window${
       EXERCISE_BY_ID[chartEx]?.perSide ? ', and the weaker side when both were trained' : ''
-    }. Your records and totals still count everything.`
+    }. You can see every logged set in History.`
   }, [series, state.sessions, chartEx, chartIsPlanche, chartIsCredit, chartIsPractice, chartSurface])
 
   const arms = useMemo(() => armStats(state), [state])
@@ -591,10 +593,11 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
   const listedAchievements = useMemo(
     () =>
       ACHIEVEMENTS.filter(
-        (achievement) => !achievement.skill || skills.includes(achievement.skill) || whole.achievements[achievement.id],
+        (achievement) => whole.achievements[achievement.id] ||
+          ((!achievement.skill || skills.includes(achievement.skill)) && (achievement.id !== 'tester' || !conservative(whole.profile))),
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [skills.join(','), whole.achievements],
+    [skills.join(','), whole.achievements, whole.profile.birthYear, todayKey],
   )
   // The gym's badges sit in the same cabinet: "First lift" once unlocked
   // while the count beside it still read 0 of 41.
@@ -991,8 +994,8 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
       <SectionTitle>Personal records</SectionTitle>
       {trackedPrs.length > 0 ? (
         <p className="-mt-1 mb-3 text-footnote leading-relaxed text-ink3">
-          Your best single set of each movement, as logged — a timed hold after its stop allowance. The totals above add
-          every working set together.
+          Your best working set for each movement. A timed hold uses the seconds after its stop allowance. History also
+          shows holds you did with a band, partner or foot support.
         </p>
       ) : null}
       {trackedPrs.length === 0 ? (
@@ -1008,14 +1011,15 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
               <div className="flex items-baseline justify-between gap-3">
                 <div className="min-w-0">
                   <div className="truncate text-body font-medium text-ink">{ex.name}</div>
-                  <div className="text-caption text-ink3">{fmtDate(pr.at)}</div>
+                  <div className="text-caption text-ink3">{ex.perSide ? 'Best single side · ' : ''}{fmtDate(pr.at)}</div>
                 </div>
                 <div className="shrink-0 font-display text-title2 font-semibold text-ink tnum">
                   {ex.type === 'hold' ? fmtHold(pr.value) : `${pr.value}`}
                   {ex.type === 'reps' ? <span className="text-footnote font-normal text-ink3"> reps</span> : null}
                 </div>
               </div>
-              {pr.bySurface ? (
+              {ex.perSide && <SideRecords exercise={ex} sessions={state.sessions} record={pr} />}
+              {pr.bySurface && !ex.perSide ? (
                 <div className="mt-2 space-y-1 border-t border-line pt-2">
                   {TRAINING_SURFACES.flatMap((item) => {
                     const mark = pr.bySurface?.[item.id]
@@ -1199,15 +1203,14 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2.5">
-                      <span className="text-body font-semibold text-ink">{s.workoutName}</span>
+                      <span className="text-body font-semibold text-ink">{s.workoutName === 'Quick Log' ? 'Outside practice' : s.workoutName}</span>
                       <span className="text-footnote text-ink3">
                         {fmtDate(s.startedAt)} · {fmtTime(s.startedAt)}{places.length ? ` · ${places.join(' / ')}` : ''}
                       </span>
                     </div>
                     <div className="mt-0.5 text-footnote text-ink2 tnum">
                       {workingSkillSets(s)} working set{workingSkillSets(s) === 1 ? '' : 's'} · {skillHoldSecOf(s.sets)}s
-                      skill hold time ·{' '}
-                      {fmtClock(sessionDurationSec(s))}
+                      skill hold time{s.workoutName === 'Quick Log' ? '' : ' · ' + fmtClock(sessionDurationSec(s))}
                       {s.rpe ? ` · RPE ${s.rpe}` : ''}
                       {s.completion === 'partial' ? (
                         <span className="ml-1.5 rounded-full border border-line bg-raised px-2 py-0.5 text-caption font-medium text-ink3">
@@ -1226,7 +1229,10 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
                         const ex = EXERCISE_BY_ID[set.exerciseId]
                         const tags = [
                           set.side ? (set.side === 'left' ? 'left' : 'right') : null,
+                          set.surface ? surfaceLabel(set.surface) : null,
                           set.assist && set.assist !== 'none' ? ASSIST_LABEL[set.assist].toLowerCase() : null,
+                          set.assistNote,
+                          set.rpe !== undefined ? 'RPE ' + set.rpe : null,
                           set.timing?.method === 'edited' ? 'entered by hand' : null,
                           set.timing?.method === 'interrupted' ? 'interrupted' : null,
                           set.endReason ? END_REASON_LABEL[set.endReason].toLowerCase() : null,

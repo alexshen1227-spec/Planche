@@ -31,6 +31,59 @@ function athlete() {
 }
 
 describe('one catch-up on a split with an established gap', () => {
+  it.each(['pull', 'push'] as const)('spends an eight-set %s allowance on both compounds and direct arms after six-set visits', (focus) => {
+    const state = athlete(), gym = state.gym!, prefs = gym.prefs!
+    prefs.focusByDay = [null, focus, null, 'lower', null, focus, null]
+    gym.sessions = [30, 19, 12, 9, 6, 3].map((days) => logged(`visit${days}`, days,
+      days >= 19 ? ['db-bench-press', 'lat-pulldown'] : days % 2 ? ['goblet-squat', 'leg-curl'] : ['lat-pulldown', 'db-row']))
+    const capacity = bodyweightCapacity(state, now)
+    expect(capacity.buildUpSetLimit).toBe(8)
+    const auto = planWeekAhead(state, now).days[0].plan.gym!
+    const manual = gymToday(state, { now, minutes: 55, focus, location: GYM_PLACE })
+    for (const limits of [gymPreset(auto), gymPreset({ ...manual, focus, minutes: 55 })]) {
+      expect(limits.focus).toBe(focus)
+      const input = { location: GYM_PLACE, minutes: 55, focus, sessions: gym.sessions, goals: prefs.goals, youth: true,
+        capacity, volumeFactor: limits.volumeFactor, musclesOff: limits.musclesOff, avoidJoints: limits.avoidJoints,
+        ...steerInput(limits, prefs.musclesPriority), now }
+      const plan = buildGymSession(input)
+      const moves = plan.items.map((it) => ({ ...it, ...GYM_EXERCISE_BY_ID[it.exerciseId] }))
+      const mains = moves.filter((it) => it.compound && !it.catchUp)
+      expect(mains).toHaveLength(2)
+      expect(mains.every((it) => it.sets >= 2)).toBe(true)
+      expect(mains.reduce((n, it) => n + it.sets, 0)).toBeGreaterThanOrEqual(5)
+      expect(moves.find((it) => it.pattern === (focus === 'pull' ? 'biceps' : 'triceps'))?.sets).toBe(2)
+      if (focus === 'pull') {
+        expect(mains.map((it) => it.pattern).sort()).toEqual(['horizontal-pull', 'vertical-pull'])
+        expect(moves.filter((it) => it.catchUp)).toMatchObject([{ sets: 1, catchUp: { muscle: 'chest', days: 19 } }])
+        expect(plan.notes.join(' ')).toMatch(/Catch-up for chest.+19 days/)
+      } else {
+        expect(mains.some((it) => it.pattern === 'vertical-press')).toBe(true)
+        expect(moves.find((it) => it.pattern === 'triceps')?.primary).toContain('triceps-long')
+      }
+      expect(moves.reduce((n, it) => n + it.sets, 0)).toBe(8)
+      expect(plan.estimatedMin).toBeLessThanOrEqual(55)
+      expect(planViolations(input, plan)).toEqual([])
+    }
+  })
+
+  it('keeps room for curls in a half-hour capped Pull after recovery and honours recent curls and routine anchors', () => {
+    const state = athlete()
+    const sixSetVisit = (days: number) => logged(`six${days}`, days, ['lat-pulldown', 'db-row'])
+    const capHistory = [12, 9, 6, 3].map(sixSetVisit)
+    const build = (daysSinceCurls: number, anchors: string[] = []) => {
+      state.gym!.sessions = [...capHistory, logged('arms', daysSinceCurls, ['db-curl', 'goblet-squat'])]
+      return buildGymSession({ focus: 'pull', minutes: 30, location: GYM_PLACE, sessions: state.gym!.sessions,
+        goals: state.gym!.prefs!.goals, capacity: bodyweightCapacity(state, now), youth: true, now,
+        ...(anchors.length ? { routine: { id: 'pull-a', name: 'Pull A', focus: 'pull', anchors, updatedAt: now } } : {}) })
+    }
+    const rested = build(4)
+    expect(rested.items.filter((it) => GYM_EXERCISE_BY_ID[it.exerciseId].pattern === 'biceps').map((it) => it.sets)).toEqual([2])
+    expect(rested.estimatedMin).toBeLessThanOrEqual(30)
+    expect(rested.items.reduce((n, it) => n + it.sets, 0)).toBe(8)
+    expect(build(1).items.some((it) => GYM_EXERCISE_BY_ID[it.exerciseId].pattern === 'biceps')).toBe(false)
+    expect(build(4, ['face-pull']).items.map((it) => it.exerciseId)).toContain('face-pull')
+  })
+
   it('keeps vertical pulling, rows and curls on both the recommended and manually selected Pull day', () => {
     const state = athlete()
     const gym = state.gym!

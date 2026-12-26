@@ -1,5 +1,5 @@
 import type { AppState } from '../types'
-import { MAX_EMPTY_DRAFT_AGE_MS, SKILL_DRAFT_KEY, type SessionDraft } from './draft'
+import { hasPendingHold, hasSavedSkillWork, MAX_EMPTY_DRAFT_AGE_MS, SKILL_DRAFT_KEY, type SessionDraft } from './draft'
 import { GYM_DRAFT_KEY, type GymDraft } from './gym/draft'
 
 export interface OpenBackupWorkout {
@@ -34,10 +34,10 @@ export function openBackupWorkouts(state: AppState, now = Date.now()): OpenBacku
   if (skill) try {
     const d = JSON.parse(skill) as SessionDraft
     if (d && (d.v === 1 || d.v === 2) && d.workout && Array.isArray(d.logs) && (!d.epoch || !state.epoch || d.epoch === state.epoch) &&
-        (d.logs.length || now - d.savedAt <= MAX_EMPTY_DRAFT_AGE_MS)) {
+        (hasSavedSkillWork(d) || now - d.savedAt <= MAX_EMPTY_DRAFT_AGE_MS)) {
       const id = d.sessionId ?? `skill-${d.startedAt || d.savedAt}`
       if (!state.deletedSessionIds?.includes(id) && !state.sessions.some((s) => s.id === id)) {
-        const pendingHold = d.wasHolding && d.holdElapsed > 1 || (d.interrupted ?? 0) > 0
+        const pendingHold = hasPendingHold(d)
         const resumable = Boolean(d.logs.length || pendingHold || d.attemptReport || Object.keys(d.skippedByBlock ?? {}).length)
         const name = typeof d.workout.name === 'string' && d.workout.name.trim() ? d.workout.name : 'Calisthenics workout'
         result.push({ kind: 'skill', id, name, sets: d.logs.length, ...(pendingHold ? { pendingHold: true } : {}), resumable, snapshot: skill })

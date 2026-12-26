@@ -1,9 +1,28 @@
 import { expect, it } from 'vitest'
 import { defaultGym, mergeGym, reduceGym, sanitizeGym } from './state'
-import { gymRecords } from './progression'
+import { gymRecords, suggestLoad } from './progression'
+import { draftItemFromRemaining, previousSets } from './draft'
+import { liftSeries } from './performance'
 import type { GymSet } from './types'
 
 const at = new Date(2026, 0, 5, 12).getTime()
+
+it('uses the reps from older band histories, keeps the place and ignores their numeric weight for coaching', () => {
+  const id = 'band-seated-row', state = defaultGym(['band'], 'kg', at)
+  const make = (locationId: string, reps: number, kg?: number) => ({ id: locationId, locationId, name: 'Pull', startedAt: at,
+    endedAt: at + 2000, exercises: [{ exerciseId: id, sets: [{ at: at + 1000, reps, rpe: 7, kg }] }] })
+  state.sessions = [make('home', 8, 20), make('school', 15)]
+  const location = state.locations.find((l) => l.id === 'home')!
+  const target = suggestLoad({ exerciseId: id, location, sessions: state.sessions, plan: { range: [6, 10], targetRpe: 8 }, youth: true, now: at + 4000 })
+  expect(target).toMatchObject({ kind: 'bodyweight', targetReps: 9, basedOnSessionId: 'home' })
+  expect(target.kg).toBeUndefined()
+  expect(gymRecords(state.sessions)[id].heaviest).toBeUndefined()
+  expect(previousSets(state.sessions, id, 'home', 'kg')).toEqual([{ reps: 8, rpe: 7 }])
+  expect(liftSeries(state.sessions, id).map((s) => [s.placeId, s.loadKg, s.points[0].value]).sort()).toEqual([['home', 0, 8], ['school', 0, 15]])
+  const op = { op: 'correctSet' as const, exerciseIndex: 0, setIndex: 0, sessionId: 'school' }
+  expect(reduceGym(state, { ...op, kg: 24 })).toBe(state)
+  expect(draftItemFromRemaining({ exerciseId: id, repRange: [6, 10], targetRpe: 8, restSec: 90, unit: 'kg', sets: [{ reps: 8, load: 20 }] }, true).sets[0].load).toBeUndefined()
+})
 const gym = { ...defaultGym([], 'kg', at), sessions: [{ id: 'visit', locationId: 'home', name: 'Pull', startedAt: at,
   endedAt: at + 1000, exercises: [{ exerciseId: 'db-row', sets: [{ at, kg: 20, reps: 6, rpe: 8,
     originalTarget: { rpe: 7, count: 6 } } as GymSet] }] }] }

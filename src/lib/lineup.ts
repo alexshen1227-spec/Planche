@@ -5,6 +5,7 @@ import { fullParts, roomIn, shortDoses } from './sessionRoom'
 import { readinessTimeline } from './signals'
 import { activeSkills, focusSkill, missingSkillKit, wholeState } from './skills'
 import { todaysDay, WEEKDAY_NAMES } from './weekPlan'
+import { conservative } from './gym/draft'
 
 /**
  * Which skills today's session trains, and how much of each.
@@ -547,7 +548,7 @@ export function lineupFor(stateIn: AppState, request: WorkoutRequest, now = Date
   const state = wholeState(stateIn)
   if (request.source === 'test') {
     const skill = request.stepId ? skillOfStep(request.stepId) : (request.skills?.[0] ?? focusSkill(state))
-    return [{ skill, role: 'lead', reason: `A max test on your ${SKILLS[skill].name.toLowerCase()}.` }]
+    return [{ skill, role: 'lead', reason: `A ${conservative(state.profile, now) ? 'form check' : 'max test'} on your ${SKILLS[skill].name.toLowerCase()}.` }]
   }
   if (request.source === 'micro' || request.source === 'template') {
     const skill = request.skills?.[0] ?? focusSkill(state)

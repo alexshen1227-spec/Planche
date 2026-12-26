@@ -25,14 +25,16 @@ import { partnerIndex, restoreSetRest } from './pairedSets'
  * 9: an introductory Upper workout uses available pressing and pulling directions before repeating a press.
  * 10: short starter Upper and Full workouts fit a second pulling direction when possible and use logged work
  * and the week's rear-delt needs to choose a row or vertical pull when only one fits.
- * 11: a lift at the heaviest weight here with every set at the top of its range can be planned as a movement on other
+ * 11: a split with a recent-volume ceiling keeps direct arm work and can fund a modest overdue movement.
+ * 12: resumed and outside practice dates guide recovery, limited kit has more lifts, and Lower requires leg work.
+ * 13: a lift at the heaviest weight here with every set at the top of its range can be planned as a movement on other
  * equipment here that can keep getting heavier, linked to the lift it continues.
  */
-export const GYM_PLAN_REVISION = 11
+export const GYM_PLAN_REVISION = 13
 
 export function untouchedGymPlan(draft: GymDraft): boolean {
   return !!(draft.routine?.focus ?? focusFromName(draft.name)) && !draft.edited && draft.resumeFrom === undefined && !draft.stopReport &&
-    !draft.notes && !draft.deferred?.length && !draft.rest && !draft.effortFor &&
+    !draft.notes && !draft.deferred?.length && !draft.rest && !draft.effortFor && !draft.warmUpProgress &&
     draft.items.every((it) => !it.held && !it.swappedFrom && it.sets.every((s) =>
       !s.done && !s.warmup && !s.repsEdited && !s.loadEdited))
 }
@@ -110,7 +112,8 @@ export function replanGymDraft(old: GymDraft, fresh: GymDraft, now: number): Gym
   }
   const items = [...completed, ...next.filter((item) => item.sets.length)]
   for (const [i, item] of items.entries()) if (item.pairedWith && partnerIndex(items, i) < 0) item.pairedWith = undefined
-  const result: GymDraft = { ...fresh, items, id: old.id, startedAt: old.startedAt, notes: old.notes, edited: true }
+  const result: GymDraft = { ...fresh, items, id: old.id, startedAt: old.startedAt, notes: old.notes, edited: true,
+    ...(old.warmUpProgress ? { warmUpProgress: old.warmUpProgress } : {}) }
   restoreSetRest(result, now)
   return result
 }

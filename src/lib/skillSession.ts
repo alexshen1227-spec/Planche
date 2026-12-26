@@ -2,13 +2,14 @@ import { SKILL_IDS, type Block, type Session, type SetLog, type SkillRemainder, 
 import { EXERCISE_BY_ID } from '../data/exercises'
 import { MUSCLE_BY_ID, type Joint, type Muscle } from '../data/gym/catalog'
 import type { GymFocus } from './gym/builder'
-import type { GymLocation } from './gym/types'
+import type { GymLocation, GymSession } from './gym/types'
 import type { GymPreset } from './plan/screens'
 import { readRoutine } from './gym/routines'
 import { mergeSetReview } from './setReview'
-import { dayKey } from './time'
+import { savedWorkout } from './plan/savedWorkout'
 
 const isWorking = (section: Block['section']) => section !== 'warmup' && section !== 'cooldown'
+const countsWorkingRound = (set: SetLog) => isWorking(set.section) && set.value > 0
 
 export function skillPlanVersion(session: Session): number {
   return Math.max(session.endedAt, session.prescriptionUpdatedAt ?? 0)
@@ -64,23 +65,55 @@ export function mergeSkillSession(a: Session, b: Session): Session {
 export function countsSkillDay(session: Session): boolean {
   if (session.workoutKind === 'micro') return false
   if (!session.sets?.length) return session.completion === undefined
-  return session.sets.some((set) => isWorking(set.section) && set.value > 0)
+  return session.sets.some(countsWorkingRound)
+}
+
+interface SkillVisit {
+  session: Session
+  at: number
+  sets: SetLog[]
+  countsDay: boolean
+}
+
+/** Local dates with logged skill sets inside [from, to). Legacy attendance has only a session date. */
+export function skillVisitsBetween(sessions: readonly Session[], from: number, to: number): SkillVisit[] {
+  const visits: SkillVisit[] = []
+  for (const session of sessions) {
+    if (session.startedAt >= to || session.endedAt < from) continue
+    if (!session.sets?.length) {
+      if (session.startedAt >= from) visits.push({ session, at: session.startedAt, sets: [], countsDay: countsSkillDay(session) })
+      continue
+    }
+    const nextDay = new Date(session.startedAt).setHours(24, 0, 0, 0)
+    const byDay = new Map<number, SkillVisit>()
+    for (const set of session.sets) {
+      const at = Math.max(session.startedAt, set.at ?? session.startedAt)
+      if (at < from || at >= to) continue
+      const day = at < nextDay ? session.startedAt : new Date(at).setHours(0, 0, 0, 0)
+      const visitAt = at < nextDay && session.startedAt >= from ? session.startedAt : at
+      let visit = byDay.get(day)
+      if (!visit) {
+        visit = { session, at: visitAt, sets: [], countsDay: false }
+        byDay.set(day, visit)
+        visits.push(visit)
+      }
+      visit.at = Math.min(visit.at, visitAt)
+      visit.sets.push(set)
+      if (session.workoutKind !== 'micro' && countsWorkingRound(set)) visit.countsDay = true
+    }
+  }
+  return visits
 }
 
 /** A session continued elsewhere can have a different place on each group of sets. */
-export function skillSessionPlaces(session: Session, locations: readonly GymLocation[]): string[] {
-  const ids = new Set([session.placeId, ...session.sets.map((s) => s.placeId)])
+export function skillSessionPlaces(session: Session, locations: readonly GymLocation[], sets = session.sets): string[] {
+  const ids = new Set(sets.length ? sets.map((s) => s.placeId ?? session.placeId) : [session.placeId])
   return locations.filter((p) => ids.has(p.id)).map((p) => p.name)
 }
 
-export function latestSkillPartial(sessions: Session[], now = Date.now()): Session | undefined {
-  let latest: Session | undefined
-  for (const session of sessions) {
-    if (session.workoutKind === 'micro' || session.startedAt > now ||
-        (dayKey(session.startedAt) !== dayKey(now) && (!session.endedAt || session.endedAt > now || dayKey(session.endedAt) !== dayKey(now)))) continue
-    if (!latest || session.startedAt > latest.startedAt) latest = session
-  }
-  return latest?.completion === 'partial' && latest.remaining ? latest : undefined
+export function latestSkillPartial(sessions: Session[], now = Date.now(), gym: GymSession[] = []): Session | undefined {
+  const saved = savedWorkout(gym, sessions, now)
+  return saved?.kind === 'skill' ? saved.session : undefined
 }
 
 /** Map work to its block (the same hold can occur twice), including drafts made before the player kept block timestamps. */
@@ -112,7 +145,7 @@ export function remainingSkillWork(workout: Workout, logs: SetLog[], byBlock: Re
   const recovery = workout.id.startsWith('pain-safe-recovery')
   return { blocks, ...(workout.skills?.length ? { skills: workout.skills } : {}), ...(workout.lineup?.length ? { lineup: workout.lineup } : {}),
     ...(recovery ? { recovery: true } : {}), ...(req?.placeId ? { placeId: req.placeId } : {}), ...(req?.gymAfter && !recovery ? { gymAfter: req.gymAfter } : {}),
-    ...(req?.focus ? { focus: req.focus } : {}) }
+    ...(req?.surface ? { surface: req.surface } : {}), ...(req?.focus ? { focus: req.focus } : {}) }
 }
 
 /** Keep the original denominator even after an athlete skips a block or
@@ -167,7 +200,8 @@ export function readSkillRemainder(raw: unknown): SkillRemainder | undefined {
   const gymAfter = readLifts(r.gymAfter)
   return { blocks, ...(skills.length ? { skills } : {}), ...(lineup.length ? { lineup } : {}),
     ...(r.recovery === true ? { recovery: true } : gymAfter ? { gymAfter } : {}),
-    ...(typeof r.placeId === 'string' ? { placeId: r.placeId } : {}), ...(r.focus === 'ladder' ? { focus: r.focus } : {}) }
+    ...(typeof r.placeId === 'string' ? { placeId: r.placeId } : {}), ...(r.surface === 'floor' || r.surface === 'parallettes' ? { surface: r.surface } : {}),
+    ...(r.focus === 'ladder' ? { focus: r.focus } : {}) }
 }
 
 /** Keep corrections and clips on the old sets. Time away from the workout stays out of active duration. */

@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import type { GymSession } from './types'
 import { liftSeries } from './performance'
 import { estimateOneRepMax } from './progression'
+import { sessionFromDraft } from './draft'
 
 function session(id: string, day: number, exerciseId: string, sets: { reps: number; kg?: number; warmup?: boolean }[], locationId = 'home'): GymSession {
   return { id, locationId, startedAt: day, endedAt: day + 1, name: 'Training', exercises: [{ exerciseId, sets: sets.map((s) => ({ ...s, at: day })) }] }
@@ -46,4 +47,19 @@ it('compares empty-sled trips separately from missing or loaded plate settings',
     { kind: 'distance', loadKg: 0, points: [{ at: 1, value: 45 }, { at: 4, value: 60 }] },
     { kind: 'distance', loadKg: 10, points: [{ at: 3, value: 30 }] },
   ])
+})
+
+it('dates points by when sets were logged and keeps separate workouts on the same date', () => {
+  const at = (day: number, hour: number) => new Date(2025, 10, day, hour).getTime()
+  const first = at(1, 18), second = at(2, 12), third = at(3, 18), early = at(3, 9)
+  const split = sessionFromDraft({
+    id: 'open', name: 'Full body', startedAt: first, locationId: 'home',
+    items: [{ exerciseId: 'sled-push', plan: { range: [1, 3], targetRpe: 7 }, restSec: 90, unit: 'kg',
+      sets: [{ reps: 1, load: 0, at: first + 5000, done: true }, { reps: 2, load: 0, at: third, done: true },
+        { reps: 2, load: 0, at: third + 150_000, done: true }, { reps: 3, load: 0, at: third + 270_000, warmup: true, done: true }] }],
+  }, third + 300_000)
+  const other = session('second', second, 'sled-push', [{ reps: 2, kg: 0 }])
+  const sameDate = session('morning', early, 'sled-push', [{ reps: 3, kg: 0 }])
+  const [distances] = liftSeries([other, sameDate, split], 'sled-push')
+  expect(distances.points).toEqual([{ at: first, value: 15 }, { at: second, value: 30 }, { at: early, value: 45 }, { at: third, value: 60 }])
 })

@@ -61,8 +61,10 @@ function climb(shift = 0): Session[] {
 }
 
 function athlete(sessions: Session[], symptoms: SymptomEvent[] = []): AppState {
+  const base = initialState()
   return {
-    ...initialState(),
+    ...base,
+    profile: { ...base.profile, birthYear: 1990 }, // The control is eligible for an adult maximum.
     onboarded: true,
     stepId: 'tuck',
     baseStepId: 'tuck',

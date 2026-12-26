@@ -1,11 +1,12 @@
-import { countsSkillDay } from '../skillSession'
-import { workingGymSets } from '../progressTotals'
+import { countsSkillDay, skillVisitsBetween } from '../skillSession'
+import { chronologicalLiftVisits, gymVisitsBetween, performedSetVisits, visitEndedAt } from '../gym/performedVisits'
 import { MUSCLE_BY_ID, MUSCLES } from '../../data/gym/catalog'
 import { GYM_EXERCISE_BY_ID } from '../../data/gym/exercises'
 import type { AppState } from '../../types'
 import { estimatedMaxGains } from '../gym/progression'
 import { defaultPrefs } from '../gym/state'
 import type { GymSession } from '../gym/types'
+import { comparableLoadKg } from '../gym/units'
 import { addDays, dayKey, weekStart } from '../time'
 import { setsPerMuscle, volumeStatus, volumeTarget } from './load'
 import { gymDeloadDue, planWeekAhead, PLANNABLE_MUSCLES, skillGoalPace, type WeekAhead } from './planner'
@@ -48,20 +49,18 @@ export function gymBadges(state: Pick<AppState, 'sessions' | 'gym'>): GymBadge[]
   // A step up earned: the same lift, same place, heavier working load than last time.
   let firstStep: number | undefined
   const lastLoad = new Map<string, number>()
-  for (const s of gym) {
-    const sessionLoads = new Map<string, number>()
-    for (const log of s.exercises) {
-      // An assisted lift gets easier as the help goes down: a bigger number is not a step up.
-      if (GYM_EXERCISE_BY_ID[log.exerciseId]?.assisted) continue
-      const key = `${s.locationId}:${log.exerciseId}`
-      const top = Math.max(0, ...log.sets.filter((x) => !x.warmup && x.reps > 0).map((x) => x.kg ?? 0))
-      if (top > 0) sessionLoads.set(key, Math.max(sessionLoads.get(key) ?? 0, top))
+  for (const visit of chronologicalLiftVisits(gym)) {
+    const ex = GYM_EXERCISE_BY_ID[visit.exerciseId]
+    if (ex?.assisted) continue
+    const top = Math.max(0, ...visit.sets.filter((set) => !set.warmup && set.reps > 0).map((set) => comparableLoadKg(ex, set) ?? 0))
+    if (!top) continue
+    const key = `${visit.session.locationId}:${visit.exerciseId}`
+    const had = lastLoad.get(key)
+    if (had !== undefined && top > had) {
+      firstStep = visitEndedAt(visit.session, visit)
+      break
     }
-    for (const [key, top] of sessionLoads) {
-      const had = lastLoad.get(key)
-      if (had !== undefined && top > had && firstStep === undefined) firstStep = s.endedAt
-      lastLoad.set(key, top)
-    }
+    lastLoad.set(key, top)
   }
   // Skills and the gym in the same calendar week.
   let together: number | undefined
@@ -71,8 +70,11 @@ export function gymBadges(state: Pick<AppState, 'sessions' | 'gym'>): GymBadge[]
     firstSkillEnd.set(week, Math.min(firstSkillEnd.get(week) ?? Infinity, skill.endedAt ?? skill.startedAt))
   }
   for (const s of gym) {
-    const skillAt = firstSkillEnd.get(weekStart(s.startedAt))
-    if (skillAt !== undefined) together = Math.min(together ?? Infinity, Math.max(skillAt, s.endedAt))
+    const visits = performedSetVisits(s)
+    for (const visit of visits.length ? visits : [{ at: s.startedAt, sets: [] }]) {
+      const skillAt = firstSkillEnd.get(weekStart(visit.at))
+      if (skillAt !== undefined) together = Math.min(together ?? Infinity, Math.max(skillAt, visitEndedAt(s, visit)))
+    }
   }
   const badge = (id: string, name: string, desc: string, icon: GymBadge['icon'], at?: number): GymBadge => ({
     id,
@@ -110,27 +112,27 @@ export interface WeeklySummary {
 
 function trainingDays(state: Pick<AppState, 'sessions' | 'gym'>, from: number, to: number): number {
   const days = new Set<string>()
-  for (const s of state.sessions) if (s.startedAt >= from && s.startedAt < to) days.add(dayKey(s.startedAt))
-  for (const s of state.gym?.sessions ?? []) if (s.startedAt >= from && s.startedAt < to) days.add(dayKey(s.startedAt))
+  for (const visit of skillVisitsBetween(state.sessions, from, to)) days.add(dayKey(visit.at))
+  for (const visit of gymVisitsBetween(state.gym?.sessions ?? [], from, to)) days.add(dayKey(visit.at))
   return days.size
 }
 
 export function weeklySummary(state: AppState, now = Date.now(), week?: WeekAhead): WeeklySummary {
   const from = weekStart(now)
-  const to = addDays(from, 7)
+  const to = Math.min(addDays(from, 7), now + 1)
   const gym: GymSession[] = state.gym?.sessions ?? []
-  const skill = state.sessions.filter((s) => s.startedAt >= from && s.startedAt < to)
-  const gymWeek = gym.filter((s) => s.startedAt >= from && s.startedAt < to)
+  const skill = skillVisitsBetween(state.sessions, from, to)
+  const gymWeek = gymVisitsBetween(gym, from, to)
   const holdSec = skill.reduce(
     (sum, s) => sum + s.sets.filter((x) => x.kind === 'hold' && (x.section === 'main' || x.section === 'strength')).reduce((a, x) => a + x.value, 0),
     0,
   )
-  const gymSets = gymWeek.reduce((n, s) => n + workingGymSets(s), 0)
+  const gymSets = gymWeek.reduce((n, visit) => n + visit.workingSets, 0)
   const newMaxes = [...new Set(estimatedMaxGains(gym).filter((g) => g.at >= from && g.at < to).map((g) => g.exerciseId))]
   let streakWeeks = 0
   for (let w = 0; w < 104; w++) {
     const start = addDays(from, -7 * w)
-    const days = trainingDays(state, start, addDays(start, 7))
+    const days = trainingDays(state, start, Math.min(addDays(start, 7), now + 1))
     if (days >= 2) streakWeeks++
     else if (w === 0) continue // this week is still under way
     else break
@@ -185,5 +187,5 @@ export function weeklySummary(state: AppState, now = Date.now(), week?: WeekAhea
       )
     }
   }
-  return { from, skillSessions: skill.length, gymSessions: gymWeek.length, holdSec, gymSets, newMaxes, streakWeeks, focus }
+  return { from, skillSessions: new Set(skill.map((visit) => visit.session.id)).size, gymSessions: new Set(gymWeek.map((visit) => visit.session.id)).size, holdSec, gymSets, newMaxes, streakWeeks, focus }
 }

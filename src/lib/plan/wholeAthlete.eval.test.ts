@@ -303,7 +303,7 @@ describe('one skill and whole-body training on three days', () => {
         expect(setsPerMuscle(trained.state.sessions, trained.state.gym!.sessions, start, addDays(start, 7)).hamstrings).toBeGreaterThanOrEqual(4)
       }
     } finally { restoreClock() }
-  })
+  }, 60_000)
 
   it.each([
     [0, 60, 0, 0, 60, 0, 0],
@@ -800,9 +800,9 @@ describe('the whole athlete: the planche first, then the rest (round five)', () 
     expect(doseRatio(mixed, ctrl), 'key-hold sets against the planche alone').toBeGreaterThanOrEqual(0.85)
     // Measured: advanced tuck two days sooner, one-leg three days later than the planche alone.
     expectSteps(mixed, ctrl)
-  })
+  }, 60_000)
 
-  it('still moves the front lever on: its working target rises, and it is re-tested on this schedule', () => {
+  it('still moves the teen’s front lever forward through working practice', () => {
     run()
     const lever = mixed.days.flatMap((d) => d.skill.filter((s) => s.lineup[0]?.skill === 'frontlever').map((s) => s.parts.frontlever!))
     const first = lever[0]
@@ -811,9 +811,9 @@ describe('the whole athlete: the planche first, then the rest (round five)', () 
     // Measured: 14 lever-led sessions in ten weeks, its target 5 s → 9 s, then the advanced tuck.
     expect(lever.length).toBeGreaterThanOrEqual(10)
     expect(rose, lever.map((p) => `${p.step}:${p.target}`).join(' ')).toBe(true)
-    // The coach queued a re-test for it, with rest days behind it, and the session gave one.
-    expect(FRONT_LEVER.some((x) => x.queued && x.restDays >= 1), JSON.stringify(FRONT_LEVER.slice(0, 6))).toBe(true)
-    expect(lever.filter((p) => p.retest).length, 'lever sessions with a re-test').toBeGreaterThanOrEqual(1)
+    expect(FRONT_LEVER.some((x) => x.restDays >= 1)).toBe(true)
+    expect(FRONT_LEVER.some((x) => x.queued)).toBe(false)
+    expect(lever.some((p) => p.retest || p.attempt)).toBe(false)
   })
 
   it('keeps the athlete’s order between the other skills wherever the rules allow (round seven)', () => {

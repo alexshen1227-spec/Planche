@@ -78,7 +78,10 @@ describe('milestone clips', () => {
       expect(chosen.find((c) => c.key === 'first')?.reason).toBe('first hold')
       expect(chosen.find((c) => c.key === 'later')?.reason).toBe('best verified hold')
       const manuallyUnpinned = stored.map((c) => c.key === 'first' ? { ...c, pinned: false, pinSource: 'manual' as const } : c)
-      expect(progressClips({ sessions }, manuallyUnpinned).find((c) => c.key === 'first')?.reason).toBeUndefined()
+      const afterChoice = progressClips({ sessions }, manuallyUnpinned)
+      expect(afterChoice.find((c) => c.key === 'first')).toMatchObject({ reason: 'first hold', pinned: false, pinSource: 'manual' })
+      expect(afterChoice.find((c) => c.key === 'first')?.autoPin).toBeUndefined()
+      expect(afterChoice.find((c) => c.key === 'later')).toMatchObject({ reason: 'best verified hold', autoPin: true })
     }
   })
 })
@@ -120,15 +123,69 @@ describe('keeping milestone clips pinned', () => {
 describe('the local progress library', () => {
   const meta = (s: SetLog) => ({ key: s.clipKey ?? s.form!.clipKey!, at: s.at, exerciseId: s.exerciseId, seconds: s.kind === 'hold' ? s.value : 0,
     ...(s.kind === 'reps' ? { reps: s.value } : {}), bytes: 20 })
+  it('retains an assisted start, the first free flight the athlete confirms, and the later verified best after a new record', () => {
+    const assisted = { ...tuck(20, 65, 'with-band', true), assist: 'band' as const }
+    const unknown = tuck(8, 60, 'timer', false)
+    const unconfirmed = { ...tuck(8, 59, 'camera', true), form: { ...tuck(8, 59, 'camera', true).form!, confirmed: false } }
+    const first = tuck(2, 57, 'first-free', true)
+    const improved = tuck(9, 2, 'best', true)
+    const clips = [assisted, unknown, unconfirmed, first, improved]
+    const sessions = clips.map((c) => session([c]))
+    const library = clips.map(meta)
+    expect(progressClips({ sessions }, library).map((c) => [c.key, c.reason])).toEqual([
+      ['best', 'best verified hold'], ['first-free', 'first free hold'], ['camera', undefined], ['timer', undefined], ['with-band', 'first hold'],
+    ])
+    const needed = progressClips({ sessions }, library, ['first-free']).filter((c) => c.autoPin).map((c) => c.key)
+    expect(needed).not.toContain('first-free')
+    expect(needed).toContain('best')
+    const repeated = milestoneClips({ sessions: sessions.slice(0, -1) })
+    expect(repeated.map((c) => c.clipKey)).toEqual(['with-band', 'first-free'])
+    expect(milestoneClips({ sessions: [
+      { ...session([first]), workoutName: 'Quick Log' }, { ...session([first]), workoutKind: 'micro' },
+      session([{ ...first, repaired: ['form'] }]), session([assisted]),
+    ] }).map((c) => c.clipKey)).toEqual(['with-band'])
+  })
   it('covers every calisthenics road, uses surviving footage and accepts older form-only clip links', () => {
     for (const skill of ['handstand', 'frontlever', 'planche', 'flag', 'ninety']) {
       const step = ALL_STEPS.find((s) => s.skill === skill)!
       const sets = ['gone', 'unpin', 'exists'].map((key, i) => ({ ...tuck(3, 20 - i, undefined, false), exerciseId: step.keyExerciseId,
         form: { rating: 'slipped' as const, clipKey: key } }))
       const library = progressClips({ sessions: [session(sets)] }, sets.slice(1).map(meta), ['unpin'])
-      expect(library.find((c) => c.reason === 'first hold')).toMatchObject({ key: 'exists', skill })
-      expect(library.find((c) => c.key === 'unpin')?.reason).toBeUndefined()
+      expect(library.find((c) => c.reason === 'first hold')).toMatchObject({ key: 'unpin', skill })
+      expect(library.find((c) => c.key === 'unpin')?.autoPin).toBeUndefined()
+      expect(library.find((c) => c.key === 'exists')).toMatchObject({ reason: 'latest', autoPin: true })
     }
+  })
+  it('keeps a prescribed band straddle as the starting clip and credits only the free exercise on the straddle path', () => {
+    const band: SetLog = { ...tuck(30, 70, 'prescribed-band', true), exerciseId: 'band-straddle-planche', section: 'strength' }
+    const first = { ...tuck(2, 60, 'first-free', true), exerciseId: 'straddle-planche' }
+    const best = { ...tuck(6, 10, 'best-free', true), exerciseId: 'straddle-planche' }
+    const sets = [band, first, best]
+    const sessions = sets.map((set) => session([set]))
+    const chosen = progressClips({ sessions }, sets.map(meta))
+    expect(chosen.map((c) => [c.key, c.reason, c.credited])).toEqual([
+      ['best-free', 'best verified hold', 6], ['first-free', 'first free hold', undefined], ['prescribed-band', 'first hold', undefined],
+    ])
+    const marks = milestoneClips({ sessions })
+    expect(marks.map((m) => m.stepId)).toEqual(['straddle', 'straddle', 'straddle'])
+    // An earlier camera reading with no confirmed flight can precede the band practice.
+    const earlier: SetLog = { ...first, at: band.at - DAY, clipKey: 'early', form: { rating: 'slipped', confirmed: true } }
+    expect(milestoneClips({ sessions: [session([earlier]), ...sessions] }).map((m) => m.clipKey)).toEqual(['early', 'first-free', 'best-free'])
+    // Later band work cannot turn an already established free hold into a new first.
+    expect(milestoneClips({ sessions: [session([first]), session([{ ...band, at: first.at + DAY }]), session([best])] })
+      .map((m) => m.kind)).toEqual(['first', 'best'])
+  })
+  it('keeps the dated left and right practice labels stable when an athlete pins or unpins the earlier clip', () => {
+    const left: SetLog = { ...tuck(3, 1, 'left', false), exerciseId: 'one-leg-planche', side: 'left' }
+    const right: SetLog = { ...left, at: left.at + 120_000, side: 'right', clipKey: 'right' }
+    const state = { sessions: [session([left, right])] }
+    for (const pinned of [true, false]) {
+      const library = progressClips(state, [{ ...meta(left), pinSource: 'manual', pinned }, meta(right)])
+      expect(library.map((c) => [c.key, c.reason, Boolean(c.autoPin)])).toEqual([
+        ['right', 'latest', true], ['left', 'first hold', false],
+      ])
+    }
+    expect(progressClips(state, [meta(right)])[0]).toMatchObject({ key: 'right', reason: 'first hold', autoPin: true })
   })
   it('shows one recording on its actual movement when an imported set reuses its clip key', () => {
     const filmed = tuck(5, 4, 'same-file', false)

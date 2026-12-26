@@ -1,5 +1,6 @@
 import type { AppState, EquipmentId, WorkoutRequest } from '../../types'
 import type { GymLocation } from '../gym/types'
+import { defaultSurface } from '../../data/equipment'
 
 /** The place the app is set to: the active one, or the first set up. */
 export function activePlace(state: AppState): GymLocation | undefined {
@@ -8,7 +9,7 @@ export function activePlace(state: AppState): GymLocation | undefined {
 }
 
 /** Kit an athlete can bring: a doorway bar or a wall at home is not at the gym. */
-const PORTABLE_KIT: EquipmentId[] = ['floor', 'parallettes', 'band', 'rings']
+export const PORTABLE_KIT: EquipmentId[] = ['floor', 'band', 'rings']
 
 /**
  * What can be used at a place: its own list, plus the athlete's kit that
@@ -32,6 +33,29 @@ export function placeKit(state: AppState): EquipmentId[] | undefined {
 }
 export function hereKit(state: AppState, place: GymLocation): EquipmentId[] {
   return place.id === 'home' ? [...new Set([...state.profile.equipment, ...kitAt(state, place)])] : kitAt(state, place)
+}
+
+/** A saved workout's kit is a snapshot. Older requests may name only their venue. */
+export function skillWorkoutKit(state: AppState, request?: WorkoutRequest): EquipmentId[] {
+  if (request?.kit?.length) return [...new Set<EquipmentId>(['floor', ...request.kit])]
+  const place = request?.placeId && state.gym?.locations.find((p) => p.id === request.placeId)
+  return place ? [...new Set<EquipmentId>(['floor', ...hereKit(state, place)])] : state.profile.equipment
+}
+
+/** Prefer the last hand support actually used at this venue, within the kit available today. */
+export function skillWorkoutSurface(state: AppState, request?: WorkoutRequest, now = Date.now()) {
+  const kit = skillWorkoutKit(state, request)
+  if (!kit.includes('parallettes') || request?.surface) return defaultSurface(kit, request?.surface)
+  let last: typeof state.sessions[number]['sets'][number] | undefined
+  if (request?.placeId) {
+    for (const session of state.sessions) {
+      for (const set of session.sets) {
+        if (set.surface && set.section === 'main' && (set.placeId ?? session.placeId) === request.placeId &&
+            set.at <= now && (!last || set.at > last.at)) last = set
+      }
+    }
+  }
+  return defaultSurface(kit, last?.surface ?? state.profile.preferredSurface)
 }
 
 /**

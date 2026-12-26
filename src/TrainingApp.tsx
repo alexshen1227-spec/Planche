@@ -1,5 +1,5 @@
 import { lazy, startTransition, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import type { CheckIn, Tab, Workout, WorkoutRequest } from './types'
+import type { CheckIn, SkillId, Tab, Workout, WorkoutRequest } from './types'
 import { useStore } from './lib/store'
 import { loadDraft } from './lib/draft'
 import { BACKUP_RESUME_EVENT, type OpenBackupWorkout } from './lib/backupWorkouts'
@@ -9,7 +9,7 @@ import { finalizeWorkout, finalizeWorkoutWithPlan, requestFor } from './data/wor
 import { LONG_GAP_DAYS } from './lib/signals'
 import type { CoachPlan } from './lib/coach'
 import { MeasurePrompt, measurementDue } from './components/MeasurePrompt'
-import { CLIP_LIBRARY_CHANGED, pruneClips } from './lib/clips'
+import { CLIP_LIBRARY_CHANGED } from './lib/clips'
 import { syncMilestonePins } from './lib/highlights'
 import { Icon, type IconName } from './components/Icon'
 import type { CheckInContext } from './views/SessionPlayer'
@@ -76,7 +76,7 @@ function checkInContextFor(plan: CoachPlan): CheckInContext {
 }
 
 export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNode; onWorkoutChange: (open: boolean) => void }) {
-  const { state, dispatch } = useStore()
+  const { state, dispatch, isHistoryCurrent } = useStore()
   const [tab, setTabNow] = useState<Tab>('home')
   const [gymEntry, setGymEntry] = useState<GymEntry | null>(null)
   // A transition keeps the current screen on show while a lazy one loads,
@@ -98,6 +98,7 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
   const [askCheckIn, setAskCheckIn] = useState(false)
   /** A just-saved session to open in History, from the celebration screen. */
   const [focusSessionId, setFocusSessionId] = useState<string | null>(null)
+  const [practiceSkill, setPracticeSkill] = useState<SkillId>()
   const [checkInContext, setCheckInContext] = useState<CheckInContext>({})
 
   useEffect(() => {
@@ -136,22 +137,30 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
 
   // Keep each step's milestone clips pinned (lib/highlights), then sweep
   // expired footage once per launch so storage does not creep up over months.
-  // Only once saved history is loaded: a sync against a still-empty state would
-  // unpin every milestone, and the sweep straight after would delete them.
+  // A stale tab can protect the footage it knows about. Retry expiry once its
+  // copy of the training log catches up with other tabs and the boot mirror.
   const swept = useRef(false)
   useEffect(() => {
-    const refreshPins = () => syncMilestonePins({ sessions: state.sessions }).catch(() => undefined)
-    const sync = refreshPins()
-    if (!swept.current) {
-      swept.current = true
-      void sync.then(() => pruneClips())
+    let current = true
+    const refreshPins = async () => {
+      try {
+        const completedSweep = await syncMilestonePins({ sessions: state.sessions }, !swept.current,
+          () => current && isHistoryCurrent(state.sessions))
+        if (current && completedSweep) swept.current = true
+      } catch { /* Keep the clips and retry on focus, a library change or the next saved practice. */ }
     }
+    void refreshPins()
     const libraryChanged = (event: Event) => {
       if ((event as CustomEvent).detail !== 'auto-pins') void refreshPins()
     }
     window.addEventListener(CLIP_LIBRARY_CHANGED, libraryChanged)
-    return () => window.removeEventListener(CLIP_LIBRARY_CHANGED, libraryChanged)
-  }, [state.sessions])
+    window.addEventListener('focus', refreshPins)
+    return () => {
+      current = false
+      window.removeEventListener(CLIP_LIBRARY_CHANGED, libraryChanged)
+      window.removeEventListener('focus', refreshPins)
+    }
+  }, [state.sessions, isHistoryCurrent])
   // Asked once on open when it comes due, never mid-workout.
   const [showMeasure, setShowMeasure] = useState(false)
   useEffect(() => {
@@ -270,7 +279,7 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
             />
           ) : null}
           {tab === 'train' ? <Train startWorkout={startWorkout} entryPreset={gymEntry} onEntryUsed={() => setGymEntry(null)} onGymWorkoutChange={setGymWorkoutOpen} /> : null}
-          {tab === 'path' ? <Path startWorkout={startWorkout} /> : null}
+          {tab === 'path' ? <Path startWorkout={startWorkout} initialSkill={practiceSkill} /> : null}
           {tab === 'library' ? <Library /> : null}
           {tab === 'stats' ? <Stats focusSessionId={focusSessionId} onFocused={() => setFocusSessionId(null)} /> : null}
           {tab === 'settings' ? <Settings go={setTab} /> : null}
@@ -346,6 +355,13 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
             setActiveWorkout(null)
             setFocusSessionId(sessionId)
             setTab('stats')
+          }}
+          onViewPractice={(skill) => {
+            setResuming(false)
+            setAskCheckIn(false)
+            setActiveWorkout(null)
+            setPracticeSkill(skill)
+            setTab('path')
           }}
         />
         </Suspense>

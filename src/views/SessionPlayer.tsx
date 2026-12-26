@@ -30,12 +30,13 @@ import type {
   SessionEvents,
   SetLog,
   SetTiming,
-  TrainingSurface,
   Workout,
 } from '../types'
 import { EXERCISE_BY_ID } from '../data/exercises'
 import { STEP_BY_ID } from '../data/progressions'
-import { describeBlock, describeTarget, primaryTargetBlock, isPainSafe } from '../data/workouts'
+import { describeBlock, describeTarget, finalizeWorkout, primaryTargetBlock, isPainSafe, withRequestKit } from '../data/workouts'
+import { skillWorkoutKit, skillWorkoutSurface } from '../lib/plan/trainingPlace'
+import { rebaseSurfaceHolds } from '../lib/skillSurface'
 import { debriefSession, type CoachDecision } from '../lib/coach'
 import { ACHIEVEMENT_BY_ID } from '../data/achievements'
 import { newId, useStore } from '../lib/store'
@@ -45,6 +46,8 @@ import { confetti } from '../lib/confetti'
 import { useWakeLock } from '../lib/wakeLock'
 import { clearDraft, loadDraft, restoredAttemptReport, restoredSessionSetup, saveDraft, type SessionDraft } from '../lib/draft'
 import { countsSkillDay, plannedMainRounds, remainingSkillWork, skillPlanVersion } from '../lib/skillSession'
+import { isMaximumRound } from '../lib/resumeSkillWorkout'
+import { conservative } from '../lib/gym/draft'
 import { endTheDay, rememberNextBlock } from '../lib/plan/nextBlock'
 import { useFormRecorder, type RecorderStatus } from '../lib/recorder'
 import { saveClip } from '../lib/clips'
@@ -65,7 +68,7 @@ import {
   stopSetupCredits,
 } from '../lib/sessionTiming'
 import { defaultSurface, surfaceLabel, TRAINING_SURFACES } from '../data/equipment'
-import { isRecordSet, recordForSurface, sideRecord } from '../lib/records'
+import { isRecordSet, lastAssistedPractice, recordForSurface, sideRecord } from '../lib/records'
 import { demoSearchUrl, movementVideo, youtubeId } from '../lib/video'
 import { MovementDemo } from '../components/MovementDemo'
 import { Icon } from '../components/Icon'
@@ -97,7 +100,7 @@ import {
 import { adjustsSetToSet, adviseNextHold, adviseNextReps, type NextSetAdvice, type SetOutcome } from '../lib/autoregulate'
 import { useLiveElbowCue } from '../components/useLiveElbowCue'
 import { POSE_PROFILES, withLockout, currentLockoutDeg, postureOf, type Posture } from '../lib/poseForm'
-import { isReviewOnly } from '../lib/progression'
+import { isCameraFreePracticeSet, isReviewOnly } from '../lib/progression'
 import { repSetsToReview, rungInPlay, rungOutcome, rungsOpenedBy, withRepCount } from '../lib/repLadder'
 import { RepReviewRow } from '../components/RepReviewRow'
 import { rolesTrained } from '../lib/lineup'
@@ -334,6 +337,7 @@ interface SessionPlayerProps {
   onExit: (savedSessionId?: string) => void
   /** Open the saved session in History. */
   onViewSession?: (sessionId: string) => void
+  onViewPractice?: (skill: SkillId) => void
   resumeFrom?: SessionDraft | null
   askCheckIn?: boolean
   checkInContext?: CheckInContext
@@ -365,9 +369,35 @@ export function SkillWorkoutGate(props: SessionPlayerProps) {
 }
 
 export function SessionPlayer({
-  workout, onExit, resumeFrom, askCheckIn = false, checkInContext, onCheckInAnswered, onViewSession, canEdit = editable,
+  workout: supplied, onExit, resumeFrom, askCheckIn = false, checkInContext, onCheckInAnswered, onViewSession, onViewPractice, canEdit = editable,
 }: SessionPlayerProps & { canEdit?: () => boolean }) {
   const { state, dispatch, persist, getState } = useStore()
+  const [openedAt] = useState(() => resumeFrom?.startedAt || Date.now())
+  const [checkIn, setCheckIn] = useState<CheckIn | null>(resumeFrom?.checkIn ?? null)
+  const [supportChoice, chooseSupport] = useState(() => ({
+    surface: resumeFrom?.surface ?? resumeFrom?.logs.slice().reverse().find((log) => log.surface)?.surface,
+    index: resumeFrom?.blockIndex ?? 0, started: Boolean(resumeFrom), inBlock: Boolean(resumeFrom?.setIndex),
+    firstSide: undefined as Block['firstSide'],
+  }))
+  const kit = useMemo(() => skillWorkoutKit(state, supplied.request), [state, supplied.request])
+  const plannedSurface = useMemo(() => skillWorkoutSurface(state, supplied.request, openedAt), [state, supplied.request, openedAt])
+  const surface = defaultSurface(kit, supportChoice.surface ?? plannedSurface)
+  const workout = useMemo(() => {
+    if (surface === plannedSurface || !supplied.request || supplied.kind === 'template' || isPainSafe(supplied)) return supplied
+    const request = { ...supplied.request, surface }
+    const fresh = finalizeWorkout(state, request, checkIn ?? undefined, openedAt)
+    if (!supportChoice.started && !supplied.continuation) return fresh
+    const adjusted = rebaseSurfaceHolds(supplied, fresh, supportChoice.index, supportChoice.inBlock)
+    if (supportChoice.inBlock && supportChoice.firstSide && adjusted.blocks[supportChoice.index]) {
+      const blocks = adjusted.blocks.map((b, i) => i === supportChoice.index ? { ...b, firstSide: supportChoice.firstSide } : b)
+      return { ...adjusted, request, blocks }
+    }
+    return { ...adjusted, request }
+  }, [supplied, surface, plannedSurface, state, checkIn, openedAt, supportChoice])
+  // A pre-update or adult-authored draft may contain a true maximum. The review screen can recover
+  // even an interrupted stopwatch reading without asking a younger athlete to repeat that effort.
+  const reviewOlderMaximum = Boolean(resumeFrom && conservative(state.profile) && (workout.kind === 'test' ||
+    (workout.kind === 'micro' && !workout.id.startsWith('micro-easy-')) || workout.blocks.some(isMaximumRound)))
   const [sessionId] = useState(() => resumeFrom ? restoredId(resumeFrom) : newId())
   const openedEpoch = useRef(state.epoch).current
   const [measuringWalk, setMeasuringWalk] = useState(false)
@@ -388,7 +418,7 @@ export function SessionPlayer({
   const [liveReportOpen, setLiveReportOpen] = useState(false)
   const [phase, setPhase] = useState<Phase>(
     resumeFrom
-      ? resumeFrom.phase === 'summary' || attemptReport
+      ? resumeFrom.phase === 'summary' || attemptReport || reviewOlderMaximum
         ? 'summary'
         : resumeFrom.phase === 'rest' && (resumeFrom.restEndsAt ?? 0) > Date.now()
           ? 'rest'
@@ -413,10 +443,6 @@ export function SessionPlayer({
   const [now, setNow] = useState(() => Date.now())
   const [leadEnd, setLeadEnd] = useState(0)
   const [holdStart, setHoldStart] = useState(0)
-  const [surface, setSurface] = useState<TrainingSurface>(() => {
-    const resumedSurface = [...(resumeFrom?.logs ?? [])].reverse().find((log) => log.surface)?.surface
-    return resumedSurface ?? defaultSurface(state.profile.equipment, state.profile.preferredSurface)
-  })
   const [restEnd, setRestEnd] = useState(resumeFrom?.restEndsAt ?? 0)
   /** Duration the current rest was started with — the ring's denominator. */
   const [restTotal, setRestTotal] = useState(resumeFrom?.restTotal ?? 0)
@@ -429,7 +455,7 @@ export function SessionPlayer({
    * to be dropped on the way, so a logged interruption looked like an
    * ordinary measured hold.
    */
-  const restoredHolding = Boolean(resumeFrom?.wasHolding && resumeFrom.holdElapsed > 1)
+  const restoredHolding = Boolean(resumeFrom?.wasHolding && resumeFrom.holdElapsed > 0)
   const [interrupted, setInterrupted] = useState<number | null>(
     resumeFrom?.interrupted !== undefined
       ? resumeFrom.interrupted
@@ -452,13 +478,13 @@ export function SessionPlayer({
   const [problemReportOpen, setProblemReportOpen] = useState(false)
   /** Fullscreen clip review is open: the session holds its rest clock and keyboard for it. */
   const [reviewOpen, setReviewOpen] = useState(false)
+  const [selfCheckOpen, setSelfCheckOpen] = useState(false)
   /**
    * The live preview shows the scene on its side: the phone has been turned as
    * asked, but rotation lock kept the frame portrait. The judge turns such a
    * clip back, so the "turn the phone" prompt stands down.
    */
   const [previewOnItsSide, setPreviewOnItsSide] = useState(false)
-  const [checkIn, setCheckIn] = useState<CheckIn | null>(resumeFrom?.checkIn ?? null)
   const [cameraOn, setCameraOn] = useState(restoredSetup.cameraOn)
   /**
    * Whether the athlete had to climb out of the position and walk to the phone
@@ -487,7 +513,8 @@ export function SessionPlayer({
   const [busyOps, setBusyOps] = useState<Set<string>>(() => new Set())
   /** The app is hidden; nothing that was running keeps running unseen. */
   const [suspended, setSuspended] = useState(false)
-  const [finishedEarly, setFinishedEarly] = useState(resumeFrom?.finishedEarly === true || Boolean(attemptReport?.returnTo))
+  const [finishedEarly, setFinishedEarly] = useState(resumeFrom?.finishedEarly === true || Boolean(attemptReport?.returnTo) ||
+    (reviewOlderMaximum && resumeFrom!.logs.length < workout.blocks.reduce((count, b) => count + b.sets, 0)))
   const recorder = useFormRecorder()
   const [showCheckIn, setShowCheckIn] = useState(askCheckIn && !resumeFrom)
   const [insight, setInsight] = useState<{ delta: number; label: string } | null>(null)
@@ -507,11 +534,11 @@ export function SessionPlayer({
    * reviewing clips, rating sets and writing notes is not training; saving
    * with Date.now() used to add all of it to the session's duration.
    */
-  const endedAtRef = useRef(resumeFrom?.endedAt ?? attemptReport?.at ?? 0)
+  const endedAtRef = useRef(resumeFrom?.endedAt ?? attemptReport?.at ?? (reviewOlderMaximum ? resumeFrom!.savedAt : 0))
   const restoredPausedMs =
     Math.max(0, resumeFrom?.pausedMs ?? 0) +
     (resumeFrom?.startedAt && resumeFrom.pausedAt
-      ? Math.max(0, (resumeFrom.endedAt || Date.now()) - resumeFrom.pausedAt)
+      ? Math.max(0, (endedAtRef.current || Date.now()) - resumeFrom.pausedAt)
       : 0)
   /** Completed time spent outside the app during training. */
   const pausedMsRef = useRef(restoredPausedMs)
@@ -549,15 +576,22 @@ export function SessionPlayer({
    * card would follow you to later exercises and could log a planche hold as
    * reps of whatever came next.
    */
-  const interruptedAt = useRef(
-    resumeFrom?.interruptedAt ?? (resumeFrom ? { bi: resumeFrom.blockIndex, si: resumeFrom.setIndex } : null),
+  const interruptedAt = useRef<SessionDraft['interruptedAt'] | null>(
+    resumeFrom && (resumeFrom.interrupted !== undefined || restoredHolding)
+      ? { bi: resumeFrom.blockIndex, si: resumeFrom.setIndex, ...resumeFrom.interruptedAt,
+          stoppedAt: resumeFrom.interruptedAt?.stoppedAt ?? resumeFrom.pausedAt ?? resumeFrom.savedAt }
+      : null,
   )
+  const interruptionHeading = useRef<HTMLHeadingElement>(null)
 
   useWakeLock(phase !== 'summary' && phase !== 'celebrate')
 
   useEffect(() => {
     sessionRef.current?.focus()
   }, [])
+  useEffect(() => {
+    if (interrupted !== null && !suspended) interruptionHeading.current?.focus()
+  }, [interrupted, suspended, phase])
 
   // A swipe that ran past the end of a session screen used to scroll the page
   // lying behind it.
@@ -580,7 +614,8 @@ export function SessionPlayer({
       if (!ats.length) return null
       const done: SetOutcome[] = ats
         .map((at) => current.find((log) => log.at === at))
-        .filter((log): log is SetLog => log !== undefined)
+        .filter((log): log is SetLog => log !== undefined && (!isSurfaceAware(EXERCISE_BY_ID[planned.exerciseId]) ||
+          log.surface === surface || (!log.surface && !supportChoice.surface)))
         .map((log) => ({
           value: log.value,
           target: log.target,
@@ -598,7 +633,7 @@ export function SessionPlayer({
       }
       return adviseNextReps(planned.target.reps, done)
     },
-    [workout, blockLogAts, state],
+    [workout, blockLogAts, state, surface, supportChoice.surface],
   )
   /** A block as it stands now: the plan, with the target the session has moved it to. */
   const blockAt = useCallback(
@@ -626,7 +661,7 @@ export function SessionPlayer({
    * still shows real rounds.
    */
   const perSide = Boolean(exercise?.perSide)
-  const practiceBySide = useMemo(() => unilateralPractice(state.sessions, startedAtRef.current || Date.now()), [state.sessions])
+  const practiceBySide = useMemo(() => unilateralPractice(state.sessions, openedAt, surface), [state.sessions, openedAt, surface])
   const sidePractice = block ? practiceBySide.get(block.exerciseId) : undefined
   const sideFor = useCallback(
     (setIndex: number, b?: Block): 'left' | 'right' => {
@@ -636,13 +671,19 @@ export function SessionPlayer({
     [practiceBySide],
   )
   const side = sideFor(si, block)
+  const setup = exercise && assistApplies(exercise) ? state.setups?.[exercise.id] : undefined
+  const assistedReference = useMemo(() => exercise && setup && lastAssistedPractice(state.sessions, {
+    exerciseId: exercise.id, surface: isSurfaceAware(exercise) ? surface : undefined, side: perSide ? side : undefined,
+    assist: setup.assist, assistNote: setup.note, placeId: workout.request?.placeId,
+  }, startedAtRef.current || Date.now()), [exercise, setup, state.sessions, surface, perSide, side, workout.request?.placeId])
+  const pendingHere = interrupted !== null && interruptedAt.current?.bi === bi && interruptedAt.current.si === si
   const roundsPerSet = perSide ? 2 : 1
   const displaySet = Math.floor(si / roundsPerSet) + 1
   const displayTotal = block ? Math.ceil(block.sets / roundsPerSet) : 0
   // The record to beat includes anything already set earlier in this session,
   // otherwise a second, weaker set would celebrate as a PR too.
   const bestBefore = useMemo(() => {
-    if (!exercise) return undefined
+    if (!exercise || (setup && setup.assist !== 'none')) return undefined
     const surfaceAware = isSurfaceAware(exercise)
     const stored = perSide ? sideRecord(state.sessions, exercise.id, side, surfaceAware ? surface : undefined) : surfaceAware
       ? recordForSurface(state.prs[exercise.id], surface)?.value
@@ -662,7 +703,7 @@ export function SessionPlayer({
     )
     if (stored === undefined && thisSession === 0) return undefined
     return Math.max(stored ?? 0, thisSession)
-  }, [exercise, state.prs, state.sessions, logs, surface, perSide, side])
+  }, [exercise, setup, state.prs, state.sessions, logs, surface, perSide, side])
   const leadSec = leadInSecondsFor(exercise?.id)
   // A warm-up drill or a cool-down stretch is done at its prescribed count:
   // nothing comes off it (a stretch once logged 2.1s of 4.4s held).
@@ -685,7 +726,6 @@ export function SessionPlayer({
   const cameraFailure = wantsFilm ? CAMERA_FAILURE[recorder.status] : undefined
   /** A filmed attempt waits for a live camera; a timer-only one never does. */
   const startWaitsForCamera = wantsFilm && (recorder.status === 'starting' || recorder.status === 'off')
-  const setup = exercise && assistApplies(exercise) ? state.setups?.[exercise.id] : undefined
 
   // Spin the pose model up while the athlete is still getting into position,
   // so an automatic check lands right after the clip instead of stalling on
@@ -746,6 +786,7 @@ export function SessionPlayer({
         logs,
         wasHolding: phase === 'hold',
         holdElapsed: elapsed,
+        ...(phase === 'hold' ? { interruptedAt: { bi, si, ...(perSide ? { side } : {}), ...(hiddenAtRef.current !== null ? { stoppedAt: hiddenAtRef.current } : {}) } } : {}),
         restEndsAt: phase === 'rest' || attemptReport?.returnTo === 'rest' ? restEnd : null,
         restTotal,
         ...(checkIn ? { checkIn } : {}),
@@ -754,6 +795,7 @@ export function SessionPlayer({
         // athlete explicitly switched off.
         walkedBack,
         cameraOn,
+        surface,
         phase: phase === 'rest' || phase === 'summary' ? phase : 'ready',
         ...(interrupted !== null && interruptedAt.current
           ? {
@@ -783,7 +825,8 @@ export function SessionPlayer({
         hiddenAtRef.current = Date.now()
       }
       if (phase === 'hold') {
-        const raw = Math.max(0, (Date.now() - holdStart) / 1000)
+        const stoppedAt = hiddenAtRef.current ?? Date.now()
+        const raw = Math.max(0, (stoppedAt - holdStart) / 1000)
         frozenElapsedRef.current = raw
         // Hidden time is unknowable. End the attempt now rather than letting a
         // locked phone manufacture a PR; the athlete can log or redo it. The
@@ -791,7 +834,7 @@ export function SessionPlayer({
         // moment the position was left is not known either.
         setInterrupted(Math.max(0, round1(raw - latency)))
         setInterruptedRaw(round1(raw))
-        interruptedAt.current = { bi, si }
+        interruptedAt.current = { bi, si, stoppedAt, ...(perSide ? { side } : {}) }
         stoppingHoldRef.current = true
         // Footage of an interrupted attempt is not kept: it cannot be lined
         // up with a value the athlete has not chosen yet.
@@ -859,6 +902,8 @@ export function SessionPlayer({
     phase,
     bi,
     si,
+    perSide,
+    side,
     logs,
     holdStart,
     restEnd,
@@ -873,6 +918,7 @@ export function SessionPlayer({
     checkIn,
     walkedBack,
     cameraOn,
+    surface,
     finishedEarly,
     attemptReport,
     blockLogAts,
@@ -904,17 +950,17 @@ export function SessionPlayer({
   useEffect(() => {
     if (suspended) return
     if (phase === 'ready') {
-      if (wantsFilm) void prepareCamera()
+      if (wantsFilm && !pendingHere) void prepareCamera()
       else releaseCamera()
     } else if (phase !== 'lead' && phase !== 'hold' && !(phase === 'reps' && filmAttemptRef.current)) {
       releaseCamera()
     }
-  }, [phase, wantsFilm, suspended, prepareCamera, releaseCamera])
+  }, [phase, wantsFilm, pendingHere, suspended, prepareCamera, releaseCamera])
 
   // Countdown cues for lead-in and rest: spoken when voice is on, ticks otherwise.
   useEffect(() => {
     if (phase !== 'lead' && phase !== 'rest') return
-    if (phase === 'rest' && (problemReportOpen || reviewOpen || editingSymptom || liveReportOpen)) return
+    if (phase === 'rest' && (problemReportOpen || reviewOpen || selfCheckOpen || editingSymptom || liveReportOpen)) return
     const remaining = phase === 'lead' ? leadRemaining : restRemaining
     const whole = Math.ceil(remaining)
     if (whole <= 3 && whole >= 1 && whole !== lastBeepRef.current) {
@@ -922,7 +968,7 @@ export function SessionPlayer({
       if (state.settings.voice) speak(String(whole))
       else if (state.settings.beeps) sfx.tick()
     }
-  }, [phase, leadRemaining, restRemaining, problemReportOpen, reviewOpen, editingSymptom, liveReportOpen, state.settings.beeps, state.settings.voice])
+  }, [phase, leadRemaining, restRemaining, problemReportOpen, reviewOpen, selfCheckOpen, editingSymptom, liveReportOpen, state.settings.beeps, state.settings.voice])
 
   // Lead-in finished → the hold starts.
   useEffect(() => {
@@ -959,13 +1005,13 @@ export function SessionPlayer({
   // Rest finished → back to ready. Never underneath an open review or report:
   // finishing the rest must not dismiss the clip someone is looking at.
   useEffect(() => {
-    if (phase === 'rest' && restRemaining <= 0 && !problemReportOpen && !reviewOpen && !editingSymptom && !liveReportOpen) {
+    if (phase === 'rest' && restRemaining <= 0 && !problemReportOpen && !reviewOpen && !selfCheckOpen && !editingSymptom && !liveReportOpen) {
       sfx.go()
       if (state.settings.voice) speak('Rest over')
       lastBeepRef.current = -1
       setPhase('ready')
     }
-  }, [phase, restRemaining, problemReportOpen, reviewOpen, editingSymptom, liveReportOpen, state.settings.voice])
+  }, [phase, restRemaining, problemReportOpen, reviewOpen, selfCheckOpen, editingSymptom, liveReportOpen, state.settings.voice])
 
   // The live elbow cue (beta): only on a filmed hold of a position whose
   // profile checks the elbows, and only when the athlete turned it on.
@@ -1125,6 +1171,7 @@ export function SessionPlayer({
         ...(ex.type === 'hold' && leadInSec !== undefined && leadInSec !== null ? { leadInSec: round1(leadInSec) } : {}),
         ...(ex.type === 'hold' && timing ? { timing } : {}),
         ...(remembered ? { assist: remembered.assist } : {}),
+        ...(remembered?.assist && remembered.assist !== 'none' && remembered.note ? { assistNote: remembered.note } : {}),
         ...(recordingOffsetSec !== undefined && recordingOffsetSec > 0.25
           ? { recordingOffsetSec: round1(recordingOffsetSec) }
           : {}),
@@ -1418,7 +1465,7 @@ export function SessionPlayer({
         event: { at: Math.max(Date.now(), attemptReport.at), ...symptom, source: 'attempt', correction: true, correctsAt: attemptReport.at },
       })
       setAttemptReport(null)
-      if (attemptReport.returnTo) {
+      if (attemptReport.returnTo && !reviewOlderMaximum) {
         pausedMsRef.current += Math.max(0, Date.now() - endedAtRef.current)
         endedAtRef.current = 0
         setFinishedEarly(false)
@@ -1426,7 +1473,7 @@ export function SessionPlayer({
         setPhase(attemptReport.returnTo === 'rest' && restEnd > Date.now() ? 'rest' : 'ready')
       }
     },
-    [dispatch, attemptReport, restEnd],
+    [dispatch, attemptReport, restEnd, reviewOlderMaximum],
   )
 
   const adjustLastLog = useCallback((delta: number) => {
@@ -1536,6 +1583,7 @@ export function SessionPlayer({
     const raw = interruptedRaw ?? undefined
     const allowanceSec = raw !== undefined ? round1(raw - interrupted) : 0
     const entry = buildLog(where.bi, where.si, interrupted, {
+      ...(where.stoppedAt !== undefined ? { at: where.stoppedAt } : {}),
       ...(raw !== undefined ? { raw } : {}),
       // The page was restored after this attempt, so its exact setup countdown
       // is unknowable. Leave it unspecified and let rest reconstruction use
@@ -1548,6 +1596,7 @@ export function SessionPlayer({
     })
     clearInterrupted()
     if (!entry) return
+    if (where.side && entry.side) entry.side = where.side
     setLogs((l) => [...l, entry])
     setBlockLogAts((m) => ({ ...m, [where.bi]: [...(m[where.bi] ?? []), entry.at] }))
     if (phaseRef.current === 'ready' && where.bi === bi && where.si === si) advance(true)
@@ -1589,10 +1638,15 @@ export function SessionPlayer({
     const savedAt = Date.now()
     const endedAt = endedAtRef.current || savedAt
     const partial = finishedEarly || logs.length < totalSets || Boolean(workout.deferredBlocks?.length)
-    const remaining = partial && !attemptReport && workout.kind !== 'micro'
-      ? remainingSkillWork({ ...workout, blocks: workout.blocks.map((b, i) => blockAt(i, logs) ?? b) }, logs, blockLogAts, skippedByBlock,
+    let remaining = partial && !attemptReport && workout.kind !== 'micro' && !(reviewOlderMaximum && workout.kind === 'test')
+      ? remainingSkillWork({ ...workout, request: { source: workout.kind, ...workout.request, surface },
+        blocks: workout.blocks.map((b, i) => blockAt(i, logs) ?? b) }, logs, blockLogAts, skippedByBlock,
         (b) => practiceBySide.get(b.exerciseId)?.firstSide ?? 'left')
       : undefined
+    if (remaining && reviewOlderMaximum) {
+      const practice = remaining.blocks.filter((b) => !isMaximumRound(b))
+      remaining = practice.some((b) => b.section !== 'warmup' && b.section !== 'cooldown') ? { ...remaining, blocks: practice } : undefined
+    }
     const current = getState()
     const original = workout.continuation && current.sessions.find((s) => s.id === workout.continuation!.id)
     const from = workout.continuation?.version ?? workout.continuation?.endedAt
@@ -1685,8 +1739,9 @@ export function SessionPlayer({
     session = next.sessions.find((s) => s.id === session.id) ?? session
     // The coach reacts to every finished session, whatever kind it was — read
     // as the skill that led it, so a front lever day is debriefed as one.
-    const before = skillView(current, lead)
-    const after = skillView(next, lead)
+    const atSupport = { source: workout.kind, ...workout.request, surface }
+    const before = skillView(withRequestKit(current, atSupport, savedAt), lead)
+    const after = skillView(withRequestKit(next, atSupport, savedAt), lead)
     const viewed = after.sessions.find((s) => s.id === session.id) ?? session
     const prescribed = workout.blocks.find((b) => b.section === 'main' && b.exerciseId === STEP_BY_ID[before.stepId]?.keyExerciseId && b.role === 'skill')?.target
     const targets = prescribed?.kind === 'hold' && after.stepId === before.stepId && !session.remaining
@@ -1735,7 +1790,7 @@ export function SessionPlayer({
     if (attemptReport || painReportedIn(next, session)) return
     if (ev.unlockedStep) confetti(2)
     else if (ev.prs.length > 0 || rungs.length > 0) confetti(1)
-  }, [workout, state, logs, rpe, notes, dispatch, getState, onExit, checkIn, finishedEarly, totalSets, blockLogAts, blockAt, attemptReport, skippedByBlock, skippedRounds, practiceBySide, canEdit, sessionId, openedEpoch, revisingOnly, recorder])
+  }, [workout, state, logs, rpe, notes, dispatch, getState, onExit, checkIn, finishedEarly, totalSets, blockLogAts, blockAt, attemptReport, skippedByBlock, skippedRounds, practiceBySide, canEdit, sessionId, openedEpoch, revisingOnly, recorder, reviewOlderMaximum, surface])
 
   // Keyboard shortcuts.
   useEffect(() => {
@@ -1761,7 +1816,7 @@ export function SessionPlayer({
         // run per phase. The claim is taken synchronously and cleared when the
         // phase actually changes.
         if (e.repeat || spaceClaimRef.current === phase) return
-        if (phase === 'ready' && startWaitsForCamera) return
+        if (phase === 'ready' && (startWaitsForCamera || pendingHere)) return
         spaceClaimRef.current = phase
         if (phase === 'intro') startSession()
         else if (phase === 'ready') beginSet(wantsFilm && cameraLive)
@@ -1790,6 +1845,7 @@ export function SessionPlayer({
     liveReportOpen,
     startSession,
     startWaitsForCamera,
+    pendingHere,
     wantsFilm,
     cameraLive,
     requestExit,
@@ -1857,12 +1913,16 @@ export function SessionPlayer({
   )
 
   /** The interrupted-hold card, on Ready for its own set and on the summary when still pending. */
+  const interruptedRound = interruptedAt.current
+  const interruptedBlock = interruptedRound ? workout.blocks[interruptedRound.bi] : undefined
+  const interruptedExercise = interruptedBlock && EXERCISE_BY_ID[interruptedBlock.exerciseId]
+  const interruptedSide = interruptedRound && interruptedExercise?.perSide ? interruptedRound.side ?? sideFor(interruptedRound.si, interruptedBlock) : undefined
   const interruptedCard = (where: 'ready' | 'summary') =>
     interrupted !== null ? (
-      <div className="mx-auto mt-3 max-w-sm rounded-inner border border-accent/30 bg-accent-soft p-4 text-left">
-        <div className="text-footnote font-semibold text-ink">Your last hold was interrupted</div>
-        <p className="mt-0.5 text-footnote leading-relaxed text-ink2">
-          The app was hidden mid-set
+      <section aria-labelledby="interrupted-hold-title" className="mx-auto mt-3 max-w-sm rounded-inner border border-accent/30 bg-accent-soft p-4 text-left">
+        <h2 ref={interruptionHeading} tabIndex={-1} id="interrupted-hold-title" aria-describedby="interrupted-hold-time" className="text-footnote font-semibold text-ink">Your last hold was interrupted</h2>
+        <p id="interrupted-hold-time" className="mt-0.5 text-footnote leading-relaxed text-ink2">
+          {interruptedExercise ? `${interruptedExercise.name}${interruptedSide ? ` · ${interruptedSide} side` : ''}. ` : ''}The app was hidden mid-set
           {interruptedRaw !== null ? (
             <>
               {' '}
@@ -1889,7 +1949,7 @@ export function SessionPlayer({
             {where === 'ready' ? 'Redo the set' : 'Leave it out'}
           </button>
         </div>
-      </div>
+      </section>
     ) : null
 
   const formRowFor = (log: SetLog, rest: boolean) => {
@@ -1920,6 +1980,7 @@ export function SessionPlayer({
         restReportAction={rest}
         onReportOpenChange={setProblemReportOpen}
         onReviewOpenChange={setReviewOpen}
+        onSelfCheckOpenChange={rest ? setSelfCheckOpen : undefined}
         onHuman={(review) => applyHuman(log.at, review)}
         onModel={(reading) => applyModel(log.at, reading)}
         onBusyChange={onBusyChange}
@@ -1959,6 +2020,22 @@ export function SessionPlayer({
       />
     )
   }
+
+  const supportPlace = state.gym?.locations.find((place) => place.id === workout.request?.placeId)
+  const handSupport = <div className="mt-3 text-footnote text-ink2">
+    <span className="font-semibold">Hand support{supportPlace ? ` at ${supportPlace.name}` : ''}</span>
+    {kit.includes('parallettes') ? <div className="mt-1 flex justify-center">
+      <div className="inline-flex overflow-hidden rounded-control border border-line" role="group" aria-label="Training surface">
+        {TRAINING_SURFACES.filter((option) => option.id === 'parallettes' || kit.includes('floor')).map((option) => <button
+          key={option.id} aria-pressed={surface === option.id} disabled={pendingHere}
+          onClick={() => chooseSupport({ surface: option.id, index: bi, started: phase !== 'intro', inBlock: si > 0,
+            firstSide: perSide && si > 0 ? sideFor(0, block) : undefined })}
+          className={`min-h-11 px-3.5 py-1.5 font-semibold transition ${surface === option.id ? 'bg-accent text-on-accent' : 'bg-surface text-ink2 hover:text-ink'}`}>
+          {option.label}
+        </button>)}
+      </div>
+    </div> : <span> · {surfaceLabel(surface)}</span>}
+  </div>
 
   function body() {
     if (phase === 'intro') {
@@ -2074,6 +2151,7 @@ export function SessionPlayer({
                 detail={describeBlock(primaryTarget)}
               />
             ) : null}
+            {workout.blocks.some((b) => b.section === 'main' && isSurfaceAware(EXERCISE_BY_ID[b.exerciseId])) && handSupport}
             {willFilm ? (
               <div className="mt-3 flex items-start gap-2.5 rounded-inner border border-line bg-raised px-4 py-3 text-left">
                 <Icon name="monitor" size={16} className="mt-0.5 shrink-0 text-accent-text" />
@@ -2179,6 +2257,7 @@ export function SessionPlayer({
 
     if (phase === 'ready') {
       const isHold = exercise.type === 'hold'
+      const selfCheck = isHold && block.section === 'main' && !block.light && (!wantsFilm || cameraFailure) ? currentStepForExercise(state, exercise.id) : undefined
       const target = block.target.kind === 'hold' ? `${block.target.sec}s` : `${block.target.reps} reps`
       const filmingThis = wantsFilm && cameraLive
       // Where the phone goes: the judged view for a hold, the shape of the rep for a rung.
@@ -2190,6 +2269,9 @@ export function SessionPlayer({
             {blockLabel(block) ?? SECTION_LABEL[block.section]} · Set {displaySet} of {displayTotal}
           </div>
           <h1 className="mt-1 font-display text-display font-bold text-ink">{exercise.name}</h1>
+          {selfCheck && <p className="mx-auto mt-2 max-w-sm text-footnote leading-relaxed text-ink2">
+            Form check · {selfCheck.formChecks[0]}. After the hold, rate the shape you kept. Your self-rated practice appears on Path.
+          </p>}
           {perSide ? (
             <div className="mt-1.5 inline-flex items-center gap-2 rounded-full bg-accent-soft px-3.5 py-1 text-body font-semibold text-accent-text">
               {side === 'left' ? 'Left side' : 'Right side'}
@@ -2198,7 +2280,7 @@ export function SessionPlayer({
                   ? workout.continuation
                     ? 'next side in your saved set'
                     : sidePractice?.firstSide === side
-                      ? sidePractice.reason === 'unpaired' ? 'this side was missing last visit' : 'shorter holds on this side'
+                      ? sidePractice.reason === 'unpaired' ? 'this side was missing last visit' : sidePractice.reason === 'rounds' ? 'fewer recent rounds on this side' : 'shorter holds on this side'
                       : `then you’ll do the ${side === 'left' ? 'right' : 'left'}`
                   : 'second half of this set'}
               </span>
@@ -2218,26 +2300,8 @@ export function SessionPlayer({
               {exercise.type === 'hold' ? fmtHold(bestBefore) : `${bestBefore} reps`}
             </div>
           ) : null}
-          {isSurfaceAware(exercise) && state.profile.equipment.includes('parallettes') ? (
-            <div
-              className="mt-2 inline-flex overflow-hidden rounded-control border border-line"
-              role="group"
-              aria-label="Training surface"
-            >
-              {TRAINING_SURFACES.map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => setSurface(item.id)}
-                  aria-pressed={surface === item.id}
-                  className={`min-h-11 px-3.5 py-1.5 text-footnote font-semibold transition ${
-                    surface === item.id ? 'bg-accent text-on-accent' : 'bg-surface text-ink2 hover:text-ink'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          ) : null}
+          {assistedReference && <p className="mt-1.5 text-footnote text-ink3">Last hold with this setup · {fmtHold(assistedReference.value)}</p>}
+          {isSurfaceAware(exercise) && handSupport}
           {assistApplies(exercise) ? (
             <SetupRow
               key={exercise.id}
@@ -2251,7 +2315,7 @@ export function SessionPlayer({
           ) : (
             <div className="mt-6" />
           )}
-          {interruptedAt.current?.bi === bi && interruptedAt.current?.si === si ? interruptedCard('ready') : null}
+          {pendingHere ? interruptedCard('ready') : null}
           <div className="mx-auto mt-2 max-w-sm divide-y divide-line overflow-hidden rounded-card border border-line bg-surface text-left empty:hidden">
             {exercise.cues.slice(0, 3).map((c) => (
               <div key={c} className="px-4 py-3 text-footnote text-ink2">
@@ -2391,10 +2455,10 @@ export function SessionPlayer({
             <button onClick={() => setShowDemo(true)} className="inline-flex min-h-11 items-center px-2 text-accent-text underline-offset-2 hover:underline">
               How do I do this?
             </button>
-            <button onClick={skipSet} className="inline-flex min-h-11 items-center px-2 text-ink3 underline-offset-2 hover:text-ink hover:underline">
+            <button onClick={skipSet} disabled={pendingHere} className="inline-flex min-h-11 items-center px-2 text-ink3 underline-offset-2 hover:text-ink hover:underline disabled:opacity-50">
               {perSide && si % 2 === 0 ? 'Skip this pair' : 'Skip set'}
             </button>
-            <button onClick={skipBlock} className="inline-flex min-h-11 items-center px-2 text-ink3 underline-offset-2 hover:text-ink hover:underline">
+            <button onClick={skipBlock} disabled={pendingHere} className="inline-flex min-h-11 items-center px-2 text-ink3 underline-offset-2 hover:text-ink hover:underline disabled:opacity-50">
               Skip exercise
             </button>
           </div>
@@ -2403,7 +2467,7 @@ export function SessionPlayer({
           <div className="sticky bottom-0 z-10 mx-auto mt-3 w-full max-w-sm bg-bg/85 pb-[max(env(safe-area-inset-bottom),14px)] pt-3 backdrop-blur-sm">
             <Button size="lg"
               onClick={() => beginSet(filmingThis)}
-              disabled={startWaitsForCamera}
+              disabled={startWaitsForCamera || pendingHere}
               className="inline-flex w-full items-center justify-center gap-2 disabled:cursor-wait disabled:opacity-60"
             >
               <Icon name="play" size={18} />
@@ -2611,7 +2675,7 @@ export function SessionPlayer({
       return (
         <div className="relative mx-auto flex w-full max-w-lg flex-col items-center px-5 pb-10 text-center">
           <div className="mt-4 text-body font-medium uppercase tracking-wide text-ink3">
-            {restRemaining <= 0 && (reviewOpen || problemReportOpen || editingSymptom) ? 'Rest over — finish reviewing to continue' : 'Rest'}
+            {restRemaining <= 0 && (reviewOpen || selfCheckOpen || problemReportOpen || editingSymptom) ? 'Rest over — finish reviewing to continue' : 'Rest'}
           </div>
           <ProgressRing value={restRemaining / Math.max(1, total)} size={Math.min(210, ringSize)} stroke={10} className="mt-4">
             <div>
@@ -2817,13 +2881,14 @@ export function SessionPlayer({
         </h1>
         <p className="mt-1 text-center text-footnote text-ink2">{attemptReport
           ? 'Your joint report is saved. Review and save the sets you completed.'
+          : reviewOlderMaximum ? 'Review the work you already did. Your next form check will use a comfortable working hold.'
           : revisingOnly ? 'Your earlier sets are saved. Review the rounds you skipped.' : logs.length ? 'Review your sets before saving.' : 'You can close this attempt without adding a session.'}</p>
         {attemptReport && attemptReport.setAt === undefined && <div className="mx-auto mt-3 max-w-sm">
           <JointReportNotice recorded={attemptReport} onUndo={undoAttemptSymptom} />
         </div>}
         {doneSets < totalSets ? (
           <p className="mx-auto mt-2 max-w-sm text-center text-footnote leading-relaxed text-ink3">
-            {doneSets} of {totalSets} planned rounds done. {skippedRounds > 0 && `${skippedRounds} explicitly skipped. `}{attemptReport
+            {doneSets} of {totalSets} planned rounds done. {skippedRounds > 0 && `${skippedRounds} explicitly skipped. `}{reviewOlderMaximum ? 'The maximum-effort rounds end here.' : attemptReport
               ? 'The remaining rounds have been dropped for this session.'
               : revisingOnly ? 'Your training time stays the same.' : !logs.length ? '' : doneSets + skippedRounds < totalSets ? 'Save the sets you logged. You can return to unfinished working rounds today.' : 'Save the sets you logged.'}
           </p>
@@ -2943,12 +3008,12 @@ export function SessionPlayer({
           ) : null}
           <Button size="lg"
             onClick={!logs.length && !revisingOnly ? discard : save}
-            disabled={waiting}
+            disabled={waiting || interrupted !== null}
             className="w-full disabled:cursor-not-allowed disabled:opacity-40"
           >
             {revisingOnly ? (attemptReport ? 'Close saved workout' : 'Save skipped rounds') : !logs.length ? 'Close session' : 'Save session'}
           </Button>
-          {waiting && logs.length > 0 ? (
+          {waiting && logs.length > 0 && interrupted === null ? (
             <button
               onClick={save}
               className="mt-2 min-h-11 w-full rounded-control border border-line-strong bg-raised py-3 text-body font-medium text-ink"
@@ -2963,7 +3028,7 @@ export function SessionPlayer({
             your gallery to check later.
           </p>
         ) : null}
-        {logs.length === 0 ? (
+        {logs.length === 0 && interrupted === null ? (
           <p className="mt-2 text-center text-footnote text-ink3">Nothing was logged, so there is nothing to save.</p>
         ) : null}
         <button
@@ -2978,6 +3043,8 @@ export function SessionPlayer({
 
   function celebrate() {
     if (!events || !savedSession) return null
+    const practiced = savedSession.workoutKind !== 'micro' && savedSession.sets.filter((set) => isCameraFreePracticeSet(set, Date.now()))
+      .map((set) => currentStepForExercise(state, set.exerciseId)).find((step) => step !== undefined)
     const { records, firsts } = splitRecords(events.prs)
     // Every step this session opened, on whichever road. One session can open
     // a step on two skills; the first is the hero and the rest follow it.
@@ -3137,6 +3204,9 @@ export function SessionPlayer({
         >
           Done
         </Button>
+        {practiced && onViewPractice && <Button variant="secondary" full className="mt-2" onClick={() => onViewPractice(practiced.skill)}>
+          View {SKILLS[practiced.skill].short} practice on Path
+        </Button>}
         {onViewSession ? (
           <button
             onClick={() => onViewSession(savedSession.id)}
@@ -3150,7 +3220,7 @@ export function SessionPlayer({
   }
 
   const holdRunning = phase === 'hold' && holdElapsed > 1
-  const canFinishEarly = phase !== 'summary' && (logs.length > 0 || holdRunning)
+  const canFinishEarly = phase !== 'summary' && (logs.length > 0 || holdRunning || interrupted !== null)
 
   return createPortal(
     <div

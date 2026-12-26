@@ -1,4 +1,4 @@
-import type { EquipmentId, TrainingSurface } from '../types'
+import type { EquipmentId, Exercise, TrainingSurface } from '../types'
 
 /**
  * `article` is what the name takes as the object of a sentence — "needs a
@@ -89,4 +89,9 @@ export function defaultSurface(equipment: EquipmentId[], preferred?: TrainingSur
 
 export function surfaceLabel(surface: TrainingSurface): string {
   return surface === 'parallettes' ? 'Parallettes' : 'Floor'
+}
+
+/** The planche and 90° lines can use either hand support. Bars, walls and poles are fixed setups. */
+export function isSurfaceAware(exercise: Exercise | undefined): boolean {
+  return exercise?.category === 'planche' || exercise?.category === 'ninety'
 }

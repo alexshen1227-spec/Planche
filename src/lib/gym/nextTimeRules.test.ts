@@ -78,6 +78,16 @@ describe('bug 1: consistent misses lower the load', () => {
     expect(s.kg).toBeCloseTo(lb(35), 6)
     expect(s.why).toContain('in two sessions running at this load')
   })
+  it('compares the prior visit with the resumed sets, even when the workout was opened earlier', () => {
+    const long = visit('resumed', T0, press, [set(40, 9), set(40, 9)])
+    long.endedAt = T0 + 4 * DAY
+    long.exercises[0].sets.push(set(40, 5, undefined, long.endedAt), set(40, 4, undefined, long.endedAt))
+    const between = visit('between', T0 + 2 * DAY, press, [set(40, 5), set(40, 4)])
+    const next = () => ask(press, [long, between], [6, 10], { now: T0 + 5 * DAY })
+    expect(next()).toMatchObject({ kind: 'decrease', basedOnAt: long.endedAt })
+    between.exercises[0].sets[1].reps = 8
+    expect(next()).toMatchObject({ kind: 'repeat', basedOnAt: long.endedAt })
+  })
   it('a set that ended with no reps among short sets is a failure', () => {
     const s = ask(press, [visit('a', T0, press, [set(40, 4), set(40, 0)])], [6, 10])
     expect(s.kind).toBe('decrease')

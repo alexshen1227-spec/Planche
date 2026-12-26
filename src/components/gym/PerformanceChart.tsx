@@ -47,11 +47,11 @@ export function PerformanceChart({ shown, unit, gymName }: { shown?: LiftSeries;
         ))}
       </dl>
       <p className="text-caption text-ink3">
-        {shown.kind === 'estimate' ? 'Estimated from each session’s best eligible working set, adjusted for effort.'
+        {shown.kind === 'estimate' ? 'Each point uses the best eligible working set in that entry, adjusted for effort.'
           : shown.kind === 'assistance' ? `Each point shows the least help you used for at least ${shown.minReps} reps on this machine.`
           : band ? 'Compare sessions using the same band and starting stretch.'
-          : shown.kind === 'contacts' || shown.kind === 'distance' ? 'Each point totals the working sets completed in one session.'
-          : 'Each point is your best working set in one session at the same load.'}
+          : shown.kind === 'contacts' || shown.kind === 'distance' ? 'Each point totals the working sets in that entry.'
+          : 'Each point is your best working set in that entry at the same load.'}
       </p>
     </section>
   )

@@ -19,6 +19,12 @@ Rules that hold at every step (from the goal and CLAUDE.md):
 - Under-18 athletes: no 1RM testing, conservative jumps, no weight-loss or
   calorie features, bodyweight tracking off by default.
 - Push to `main` in large, working steps, each with a changelog entry.
+- Give every quality rating to a new subagent with a fresh conversation and no
+  implementation work on the version under review. Supply the athlete's goals
+  and the frozen version. Keep earlier grades out of the brief. Ask the reviewer
+  to try to break real training flows, deduct for concrete gaps, and distinguish
+  what they tested from what they could only infer. On the athlete's scale, 75
+  already means the app can independently guide strength and skill progress.
 
 ## Phase 1 — camera judge fixes (the goal says: first)
 

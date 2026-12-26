@@ -144,7 +144,7 @@ const HAND_WRITTEN_GUIDES: Guide[] = [
         bullets: [
           'Train 3 days a week with at least one rest day between sessions.',
           'Sessions start with a short wrist preparation — a moment to notice how your wrists feel before loading them. It is preparation, not protection. Wrist pain is common among gymnasts, the closest group anyone has studied.',
-          'Come down at the target call — or sooner, the moment the shape goes. Working targets sit well inside your max on purpose, and coaches generally prefer practising seconds in a good position to grinding to failure. Your max is measured on its own, about every three weeks, with one max clean hold.',
+          'Come down at the target call, or sooner if the shape changes. A working hold should leave you some time in reserve. A form check uses that same comfortable target and can be done with or without a camera.',
           'Film yourself from the side once a week. Video can reveal what you cannot feel, but automated estimates can be wrong — confirm the position yourself.',
         ],
       },
@@ -180,8 +180,8 @@ const HAND_WRITTEN_GUIDES: Guide[] = [
         ],
       },
       {
-        heading: 'One maximal effort a session',
-        body: 'An unlock attempt or a max re-test is an all-out hold, and a session holds one. It is your lead skill’s by default; when the lead had it last time and another skill has one waiting, that skill takes today’s. Every skill is measured in turn, so no road’s targets are left to go stale.',
+        heading: 'How skill checks fit a session',
+        body: 'Teens and athletes with no age set can check their form on one comfortable working hold per side. Adults can also choose a max test. An adult session may open with one unlock attempt or re-test. The app rotates that opportunity between eligible skills.',
       },
       {
         heading: 'A sore joint changes every skill that loads it',
@@ -237,7 +237,7 @@ const HAND_WRITTEN_GUIDES: Guide[] = [
       },
       {
         heading: 'Why you hold below your maximum',
-        body: 'Working sets sit at roughly 60% of your recent best. That looks too easy, and it is meant to: it lets you collect seconds in a good position and leaves room to recover. The 60% is this app’s design choice, in line with common coaching practice rather than a measured optimum — and your ceiling is re-measured about every three weeks: a session that is due opens with one max clean hold, or you can run a full max test yourself.',
+        body: 'Working sets sit at roughly 60% of your recent best so you can practise a good position and leave room to recover. The percentage is this app’s design choice. Teen form checks use a comfortable working target. Adults can choose a max test or receive a re-test in a session about every three weeks.',
       },
       {
         heading: 'When to move up a step',
@@ -277,14 +277,14 @@ const HAND_WRITTEN_GUIDES: Guide[] = [
         bullets: [
           'Tuck → advanced tuck adds the open-and-close drill and arch holds for the flat back, and the Home screen shows the hip angle the camera measures on your filmed tucks moving toward the advanced tuck’s.',
           'Advanced tuck → one-leg swaps in one-leg leans; one-leg → straddle adds band-assisted straddle work and compression; straddle → full narrows the legs a little at a time.',
-          'Next-shape attempts only happen on days that allow a maximal effort, never beside an unlock attempt and never on an easy day.',
+          'Next-shape practice waits for a recovered day. Keep a teen’s entry short and comfortable, and skip it if the shape takes a strain to reach.',
         ],
       },
       {
         heading: 'A busy day still counts',
-        body: 'When a full session will not happen, the minimum dose on Home keeps the position trained: a short wrist warm-up, then five short, maximal holds at the hardest shape you can keep clean — the next shape once your bridge is open. Brief maximal holds raised strength in small trials on simpler movements; none tested the planche, so treat it as a way to keep the thread on a busy day, not a replacement for your sessions.',
+        body: 'The minimum dose on Home offers a little practice on a busy day. For teens and athletes with no age set, it uses the regular preparation and one short working hold per side with time in reserve. The adult version uses brief efforts at the hardest clean shape available that day.',
         bullets: [
-          'It is offered only on days a maximal effort would be: not after a hard session yesterday, not in an easy week, not while your form is being repaired, and once a day at most.',
+          'The app offers it once a day at most and waits during easy weeks, form repair and recovery from a hard session.',
           'It never changes your targets or counts toward your weekly sessions — it is extra.',
         ],
       },
@@ -591,7 +591,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     term: 'Progressive overload',
     short: 'Gradually asking for slightly more',
     detail:
-      'Adding a little time, a little lean, or a longer lever over weeks. The app handles this for you: working targets follow your recent bests, and a max clean hold about every three weeks — inside a session — re-measures the ceiling.',
+      'Adding a little time, a little lean, or a longer lever over weeks. Working targets follow your recent holds. Practising the next shape when you are ready also gives you a way to progress.',
   },
   {
     term: 'Front lever',

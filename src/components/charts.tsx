@@ -5,8 +5,9 @@ import { useToday } from '../lib/useToday'
 import type { WeekVolume } from '../lib/stats'
 import type { Session } from '../types'
 import type { GymSession } from '../lib/gym/types'
-import { countsSkillDay } from '../lib/skillSession'
-import { workingSkillSets, workingGymSets, skillHoldSecOf } from '../lib/progressTotals'
+import { skillVisitsBetween } from '../lib/skillSession'
+import { workingSkillSets, skillHoldSecOf } from '../lib/progressTotals'
+import { gymVisitsBetween } from '../lib/gym/performedVisits'
 import { Icon } from './Icon'
 
 function useWidth<T extends HTMLElement>() {
@@ -270,20 +271,18 @@ export function TrainingHeatmap({ sessions, gymSessions, weeks = 16 }: { session
       map.set(key, day)
       return day
     }
-    for (const s of sessions) {
-      if (s.startedAt < start || s.startedAt > now || !countsSkillDay(s)) continue
-      const day = dayOf(s.startedAt)
+    for (const visit of skillVisitsBetween(sessions, start, now + 1)) {
+      if (!visit.countsDay) continue
+      const day = dayOf(visit.at)
       day.skill++
-      day.sets += workingSkillSets(s)
-      day.sec += skillHoldSecOf(s.sets)
+      day.sets += workingSkillSets(visit)
+      day.sec += skillHoldSecOf(visit.sets)
     }
-    for (const s of gymSessions ?? []) {
-      if (s.startedAt < start || s.startedAt > now) continue
-      const sets = workingGymSets(s)
-      if (!sets) continue
-      const day = dayOf(s.startedAt)
+    for (const { at, workingSets } of gymVisitsBetween(gymSessions ?? [], start, now + 1)) {
+      if (!workingSets) continue
+      const day = dayOf(at)
       day.gym++
-      day.sets += sets
+      day.sets += workingSets
     }
     return { byDay: map, start }
     // eslint-disable-next-line react-hooks/exhaustive-deps

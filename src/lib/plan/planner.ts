@@ -17,10 +17,11 @@ import { daysSinceFullPart, todaysLineup } from '../lineup'
 import { fullParts, MIN_GYM_MINUTES, OPENER_MINUTES, shortDoses } from '../sessionRoom'
 import { readinessTimeline } from '../signals'
 import { missingSkillKit, skillView } from '../skills'
-import { addDays, dayKey, weekStart } from '../time'
+import { addDays, dayKey, fmtTime, weekStart } from '../time'
 import { readDay, weekdayOf } from '../weekPlan'
 import { planGymExercises, FOCUS_LABEL, focusMain, focusOpen, NAMED_PATTERNS, type GymFocus } from '../gym/builder'
 import { loggedFocus, trainedFocus } from '../gym/focus'
+import { gymVisitsBetween, performedAt } from '../gym/performedVisits'
 import { catchUpContext, catchUpLine, catchUpMuscles, type CatchUpContext } from '../gym/catchUp'
 import { conservative } from '../gym/draft'
 import { bodyweightCapacity } from '../gym/bodyweight'
@@ -43,6 +44,7 @@ import {
   restFamilyOf,
   setsPerMuscle,
   skillSetLoading,
+  trainedThroughWeek,
   volumeTarget,
   type Credit,
   type MuscleSetSources,
@@ -50,7 +52,7 @@ import {
 } from './load'
 import { dayReadiness, MIN_RATED_SETS, READINESS_FACTOR, type DayReadiness } from './readiness'
 import { fitLiftingPlace, fitPriorityLegs } from './placeWeek'
-import { isHardForLegs, isHardSport, namedSport, sportBetween, sportName, type SportEvent } from './sport'
+import { isHardForLegs, isHardSport, LEG_SPORT_RECOVERY_HOURS, namedSport, sportBetween, sportName, type SportEvent } from './sport'
 
 export type { DayReadiness, ReadinessLevel } from './readiness'
 
@@ -236,8 +238,15 @@ export function asTodayBegan(state: AppState, now: number): AppState {
   const t0 = startOfDay(now)
   const before = (s: { startedAt: number }) => s.startedAt < t0
   const gym = state.gym
-  if (state.sessions.every(before) && (gym?.sessions ?? []).every(before)) return state
-  return { ...state, sessions: state.sessions.filter(before), ...(gym ? { gym: { ...gym, sessions: gym.sessions.filter(before) } } : {}) }
+  if (state.sessions.every(before) && (gym?.sessions ?? []).every((s) => before(s) && s.endedAt < t0)) return state
+  const priorGym = gym?.sessions.filter(before).flatMap((s) => {
+    if (s.endedAt < t0) return [s]
+    const exercises = s.exercises.map((log) => ({ ...log, sets: log.sets.filter((set) => performedAt(s, set) < t0) })).filter((log) => log.sets.length)
+    if (!exercises.length) return []
+    const endedAt = Math.max(s.startedAt, ...exercises.flatMap((log) => log.sets.map((set) => performedAt(s, set))))
+    return [{ ...s, exercises, endedAt, remaining: undefined, completion: 'partial' as const }]
+  })
+  return { ...state, sessions: state.sessions.filter(before), ...(gym ? { gym: { ...gym, sessions: priorGym ?? [] } } : {}) }
 }
 
 /**
@@ -611,11 +620,8 @@ export function gymToday(state: AppState, opts: { now: number; minutes: number; 
     }
   }
   const notes: string[] = []
-  const sport = d.sameDay ?? d.legsCovered ?? d.upcoming
-  if (sport) {
-    const when = d.sameDay ? (sport.at > now ? 'later today' : 'today') : d.legsCovered ? `on ${dayName(sport.at)}` : 'tomorrow'
-    notes.push(`Legs out: ${namedSport(sport)} ${when}.`)
-  }
+  const sport = legSport(d, now)
+  if (sport) notes.push(`Legs out: ${sport}.`)
   // A picked focus that presses (or pulls) inside the rest rule still builds — it is the athlete's pick — and says so.
   for (const f of picked ? focusFamilies(picked) : []) {
     const names = familyNames(skills, f)
@@ -752,6 +758,15 @@ function pickPresses(state: AppState, skill: SkillId, now: number, request?: Pic
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const dayName = (t: number) => DAY_NAMES[new Date(t).getDay()]
+function legRecoveryEnds(sport: SportEvent): string {
+  const end = sport.at + LEG_SPORT_RECOVERY_HOURS * HOUR
+  return dayName(end) + ' at ' + fmtTime(end)
+}
+function legSport(d: DayCtx, now: number): string | undefined {
+  if (d.sameDay) return `${namedSport(d.sameDay)} ${d.sameDay.at > now ? 'later today' : 'today'}`
+  if (d.legsCovered) return `${namedSport(d.legsCovered)} on ${dayName(d.legsCovered.at)} (this recovery window ends ${legRecoveryEnds(d.legsCovered)})`
+  return d.upcoming && `${namedSport(d.upcoming)} tomorrow`
+}
 const skillName = (s: SkillId) => (s === 'frontlever' ? 'front lever' : s === 'ninety' ? '90° hold' : s)
 const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1)
 
@@ -815,6 +830,8 @@ export interface TodayPlan {
     routine?: GymRoutine
     catchUp?: CatchUpContext
     minutes: number
+    /** The actual lifts, warm-up and rests. The minutes field is the time available. */
+    estimatedMin?: number
     focus: GymFocus
     avoidJoints: Joint[]
     volumeFactor: number
@@ -1295,14 +1312,14 @@ function dayContexts(state: AppState, base: AppState, prefs: TrainingPrefs, own:
     const minutes = given ? todayMinutes! : scheduled
     const spread = between.get(dayKey(start))
     const upperRest = prefs.straightArmRestHours * HOUR
-    const near = sportBetween(state.gym, at - Math.max(48 * HOUR, upperRest), at + 36 * HOUR)
+    const near = sportBetween(state.gym, at - Math.max(LEG_SPORT_RECOVERY_HOURS * HOUR, upperRest), at + 36 * HOUR)
     const loadsLegs = isHardForLegs
     const end = addDays(start, 1)
     // Sport on the day itself is one rule whatever the clock says: a 17:00 game
     // once counted as "upcoming" only when the day was planned before 17:00,
     // and as already played (no lighter gym) when it was planned at 17:00.
     const sameDay = sportBetween(state.gym, start, end).filter(loadsLegs).pop()
-    const legsCovered = near.filter((a) => a.at < start && at - a.at < 48 * HOUR && loadsLegs(a)).pop()
+    const legsCovered = near.filter((a) => a.at < start && at - a.at < LEG_SPORT_RECOVERY_HOURS * HOUR && loadsLegs(a)).pop()
     // Tomorrow is the next calendar day whatever the clock says: planned at 21:00 on a Thursday, a Saturday 08:00
     // game was inside the next 36 hours and was called "tomorrow", while the same plan at 08:00 kept legs in.
     const upcoming = sportBetween(state.gym, end, addDays(end, 1)).filter(loadsLegs)[0]
@@ -3012,6 +3029,7 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
   const base = asTodayBegan(state, now)
   const days = dayContexts(state, base, prefs, Boolean(own), now, horizonEnd, opts.todayMinutes)
   const gymSessions = state.gym?.sessions ?? []
+  const recentGym = gymVisitsBetween(gymSessions, addDays(thisWeek, -14), now + 1)
   const capacity = bodyweightCapacity(base, now)
   // The first two visits have at most eight working sets. A later visit in
   // the preview can only budget a small increase until real sets are logged.
@@ -3077,6 +3095,7 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
         youth,
         goals: prefs.goals,
         musclesOff: off,
+        athleteMusclesOff: prefs.musclesOff,
         ...(spared.length ? { spare: spared } : {}),
         priority,
         weeklyPriority: extra,
@@ -3128,7 +3147,7 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
   const before = { cal: 0, gym: 0 }
   for (let t = thisWeek; t < today; t = addDays(t, 1)) {
     const on = (x: number) => x >= t && x < addDays(t, 1)
-    if (gymSessions.some((s) => on(s.startedAt))) before.gym++
+    if (recentGym.some((visit) => on(visit.at))) before.gym++
     else if (state.sessions.some((s) => on(s.startedAt) && countsSkillDay(s))) before.cal++
   }
   const openOn = (d: DayCtx, f: GymFocus) => openOnDay(d, f, prefs.musclesOff, legsOff, g.power)
@@ -3139,9 +3158,17 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
   }
   /** Whether the sport and joint rules leave the legs open on a day, and a lower-body block builds there. */
   const legsOpen = (d: DayCtx) => d.minutes >= MIN_GYM_MINUTES && openOn(d, 'lower') && viable(d, d.minutes, 'lower')
-  const legsLast = gymSessions
-    .filter((x) => x.startedAt < today && x.exercises.some((e) => ['squat', 'hinge', 'lunge'].includes(GYM_EXERCISE_BY_ID[e.exerciseId]?.pattern ?? '') && e.sets.some((s) => !s.warmup && s.reps > 0)))
-    .reduce<number | undefined>((m, x) => (m === undefined || x.startedAt > m ? x.startedAt : m), undefined)
+  let legsLast: number | undefined
+  for (const session of gymSessions) {
+    if (session.startedAt >= today) continue
+    for (const log of session.exercises) {
+      if (!['squat', 'hinge', 'lunge'].includes(GYM_EXERCISE_BY_ID[log.exerciseId]?.pattern ?? '')) continue
+      for (const set of log.sets) {
+        const at = performedAt(session, set)
+        if (!set.warmup && set.reps > 0 && at < today && (legsLast === undefined || at > legsLast)) legsLast = at
+      }
+    }
+  }
   const slots = planSkills(base, places, prefs, days, skills, {
     preferredFocus,
     coverLegWeeks: opts.coverLegWeeks,
@@ -3531,12 +3558,13 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
   // Yesterday as it happened: the two-days-running rule reaches back past today.
   const yesterday = addDays(today, -1)
   const yesterdayFocus = loggedFocus(gymSessions, yesterday, today)
-  const lastVisitDate = gymSessions.reduce((latest, s) => s.startedAt < today && s.startedAt >= addDays(today, -6) &&
-    s.exercises.some((e) => e.sets.some((set) => !set.warmup && set.reps > 0 && set.at < today)) ? Math.max(latest, startOfDay(s.startedAt)) : latest, 0)
+  const lastVisitDate = recentGym.reduce((latest, visit) => visit.at < today && visit.at >= addDays(today, -6) && visit.workingSets
+    ? Math.max(latest, startOfDay(visit.at)) : latest, 0)
   const lastVisitFocus = lastVisitDate ? loggedFocus(gymSessions, lastVisitDate, addDays(lastVisitDate, 1)) : null
   const lastVisit = lastVisitFocus ? { focus: lastVisitFocus, at: lastVisitDate } : null
   /** Gym pressing logged this calendar week before `to`: the weekly pressing rule is met. */
-  const pressedBy = (to: number) => gymSessions.some((s) => s.startedAt >= thisWeek && s.startedAt < to && pressedIn(s))
+  const pressedBy = (to: number) => gymSessions.some((s) => s.startedAt < to && s.endedAt >= thisWeek &&
+    pressedIn(s, (set) => performedAt(s, set) >= thisWeek && performedAt(s, set) < to))
   const first = allocate(
     days,
     slots,
@@ -3557,7 +3585,7 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
   const todayFocus = first.foci[0] ?? null
   const todayLight = Boolean(first.light[0])
   const skillDone = state.sessions.some((s) => s.startedAt >= today && s.startedAt <= now)
-  const gymDone = gymSessions.some((s) => s.startedAt >= today && s.startedAt <= now)
+  const gymDone = recentGym.some((visit) => visit.at >= today)
   let week = first
   if (skillDone || gymDone) {
     // The rest of the week, from what actually happened today.
@@ -3886,7 +3914,8 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
   // an unlogged catch-up into the future or give one to a day that already ended.
   let catchUp: CatchUpContext | undefined
   const day = days[0]
-  if (final[0].kind === 'gym' && !gymDone && !day.pain && !day.niggle && !day.held && day.factor >= 1 && !capacity.introductory) {
+  if (final[0].kind === 'gym' && !gymDone && !day.pain && !day.niggle && !day.held && day.factor >= 1 && !capacity.introductory &&
+      trainedThroughWeek(state.sessions, recentGym, now)) {
     const reserved: Credit = { ...final[0].credit }
     for (const next of days.slice(1, 3)) {
       const slot = final[next.index]
@@ -4063,6 +4092,8 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
     const work = focus ? liftCredit(d, slot.gymMin, focus, spare, steerDay?.priority) : {}
     const selected = d.index === 0 && opts.todayFocus && focus && at
       ? buildAt(d, slot.gymMin, focus, spare, steerDay?.priority) : undefined
+    const estimatedMin = remainingLifts.find((lift) => lift.at === d.at)?.estimatedMin
+    const sport = focus === 'lower' ? legSport(d, now) : undefined
     const located = calPlace && (fixed || calPlace.id !== 'home') && !slot.placeId ? { ...slot, placeId: calPlace.id } : slot
     const plan = assembleDay(state, prefs, d, located, focus, d.index === 0 ? weekSets : null, ctx.lastHit, skills, {
       ...(d.index === 0 && catchUp ? { catchUp } : {}),
@@ -4071,8 +4102,11 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
       ...(calKit ? { calKit } : {}),
       notes: d.index === 0 && catchUpReason ? [...notes.long, catchUpReason] : notes.long,
       work,
+      estimatedMin,
       ...(selected && !selected.items.length && focus && at ? {
-        gymUnavailable: `No ${FOCUS_LABEL[focus]} exercises fit at ${at.name} with today’s equipment, time and settings. Choose another focus or place.`,
+        gymUnavailable: sport
+          ? `Lower body is unavailable today because of ${sport}. Choose another gym focus.`
+          : `No ${FOCUS_LABEL[focus]} exercises fit at ${at.name} with today’s equipment, time and settings. Choose another focus or place.`,
       } : {}),
       // Today picked as a gym day needs only the place: the athlete asked for it.
       wantsGym: (gymWanted || (d.index === 0 && (slot.why === 'picked' || slot.why === 'followed') && slot.kind === 'gym')) && Boolean(at),
@@ -4111,7 +4145,7 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
     const remaining = out.filter((p) => weekStart(p.at) === thisWeek && !p.plan.rest)
     const within = (x: number, from: number, to: number) => x >= from && x < to
     const trainedOn = (t: number) =>
-      state.sessions.some((s) => within(s.startedAt, t, addDays(t, 1)) && countsSkillDay(s)) || gymSessions.some((s) => within(s.startedAt, t, addDays(t, 1)))
+      state.sessions.some((s) => within(s.startedAt, t, addDays(t, 1)) && countsSkillDay(s)) || recentGym.some((visit) => within(visit.at, t, addDays(t, 1)))
     const scheduledOn = (t: number) => (prefs.minutesByDay[new Date(t).getDay()] ?? 0) > 0
     // A session moved to a day off is not a missed one: each training day off the schedule makes up one miss.
     let madeUp = 0
@@ -4126,7 +4160,7 @@ function buildWeekAhead(state: AppState, now: number, opts: WeekOptions): WeekAh
       const from = addDays(t, -14)
       const active =
         state.sessions.some((s) => within(s.startedAt, from, t)) ||
-        gymSessions.some((s) => within(s.startedAt, from, t)) ||
+        recentGym.some((visit) => within(visit.at, from, t)) ||
         (state.gym.activities ?? []).some((a) => within(a.at, from, t))
       if (!active) continue
       let past = pastPlans.get(state)
@@ -4201,6 +4235,7 @@ interface DayExtra {
   catchUp?: CatchUpContext
   work: Credit
   gymUnavailable?: string
+  estimatedMin?: number
   sharedSkillDay: boolean
   place?: GymLocation
   notes: string[]
@@ -4553,7 +4588,7 @@ function assembleDay(
   if (covered) {
     const what = covered.scheduled ? cap(namedSport(covered)) : covered.kind === 'pe' ? 'PE' : cap(covered.kind)
     reasons.push(
-      `${what} on ${dayName(covered.at)} already loaded your legs — no leg work in the gym today.${covered.scheduled ? ' (Counted from your sport week; log it if it went differently.)' : ''}`,
+      `${what} on ${dayName(covered.at)} already loaded your legs. This recovery window ends ${legRecoveryEnds(covered)}.${covered.scheduled ? ' Log the session if it went differently from your sport week.' : ''}`,
     )
   }
   const onDay = d.sameDay
@@ -4601,6 +4636,7 @@ function assembleDay(
     ...(readiness ? { readiness } : {}),
     gym: {
       minutes: slot.gymMin,
+      ...(extra.estimatedMin !== undefined ? { estimatedMin: extra.estimatedMin } : {}),
       focus,
       ...(extra.catchUp ? { catchUp: extra.catchUp } : {}),
       ...(extra.routine ? { routine: extra.routine } : {}),

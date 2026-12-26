@@ -19,6 +19,7 @@ import {
 } from './store'
 import { dataOnDevice, ImportError, validateImport } from './exportImport'
 import { clearDraft, loadDraft, oldDraftNotice, saveDraft, type DraftInput } from './draft'
+import { OUTSIDE_DRAFT_KEY, OUTSIDE_WRITER_KEY } from './storageKeys'
 import { goalForWeek, weekStreak } from './stats'
 import { trainingWeek } from './plan/screens'
 import { defaultGym } from './gym/state'
@@ -324,10 +325,11 @@ describe('small store contracts', () => {
   })
 
   it('reset and import leave no unfinished work from the old data behind', async () => {
+    const keys = ['planchelab.draft', 'planchelab.gymDraft', 'planchelab.nextBlock', OUTSIDE_DRAFT_KEY, OUTSIDE_WRITER_KEY]
     for (const run of [() => eraseRecoveryCopies(), async () => forgetUnfinishedWork()]) {
-      for (const key of ['planchelab.draft', 'planchelab.gymDraft', 'planchelab.nextBlock']) localStorage.setItem(key, '{}')
+      for (const key of keys) localStorage.setItem(key, '{}')
       await run()
-      for (const key of ['planchelab.draft', 'planchelab.gymDraft', 'planchelab.nextBlock']) expect(localStorage.getItem(key)).toBeNull()
+      for (const key of keys) expect(localStorage.getItem(key)).toBeNull()
     }
   })
 

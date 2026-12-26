@@ -6,8 +6,9 @@ import { roomIn } from '../lineup'
 import { activeSkills, stepOfSkill } from '../skills'
 import { WEEKDAY_NAMES } from '../weekPlan'
 import { skillFamily, type WeekAhead } from './planner'
-import { skillSessionPlaces } from '../skillSession'
-import { workingGymSets, workingSkillSets } from '../progressTotals'
+import { skillSessionPlaces, skillVisitsBetween } from '../skillSession'
+import { workingSkillSets } from '../progressTotals'
+import { gymVisitsBetween } from '../gym/performedVisits'
 import { dayKey } from '../time'
 import { startOfDay } from './restWindow'
 
@@ -50,11 +51,10 @@ export type SkillWeekDay = {
 
 export function recordedTrainingDay(state: AppState, now: number) {
   const from = startOfDay(now)
-  const onDay = (s: { startedAt: number }) => s.startedAt >= from && s.startedAt <= now
   const locations = state.gym?.locations ?? []
   const practice: Partial<Record<SkillId, { sets: number; places: Set<string> }>> = {}
-  const visits = state.sessions.filter(onDay).map((s) => {
-    for (const set of s.sets) {
+  const visits = skillVisitsBetween(state.sessions, from, now + 1).map(({ session: s, at, sets }) => {
+    for (const set of sets) {
       if (s.workoutKind === 'micro' || set.section !== 'main' || set.value <= 0) continue
       const skill = skillOfExercise(set.exerciseId)
       if (!skill) continue
@@ -63,13 +63,13 @@ export function recordedTrainingDay(state: AppState, now: number) {
       const place = locations.find((p) => p.id === (set.placeId ?? s.placeId))
       if (place) trained.places.add(place.name)
     }
-    return { id: s.id, kind: 'skill' as 'skill' | 'gym', at: s.startedAt, name: s.workoutName, places: skillSessionPlaces(s, locations),
-      sets: workingSkillSets(s), partial: s.completion === 'partial' }
+    return { id: s.id, kind: 'skill' as 'skill' | 'gym', at, name: s.workoutName, places: skillSessionPlaces(s, locations, sets),
+      sets: workingSkillSets({ sets }), partial: s.completion === 'partial' }
   })
-  for (const s of (state.gym?.sessions ?? []).filter(onDay)) {
+  for (const { session: s, at, workingSets } of gymVisitsBetween(state.gym?.sessions ?? [], from, now + 1)) {
     const place = locations.find((p) => p.id === s.locationId)
-    visits.push({ id: s.id, kind: 'gym', at: s.startedAt, name: s.name, places: place ? [place.name] : [],
-      sets: workingGymSets(s), partial: s.completion === 'partial' })
+    visits.push({ id: s.id, kind: 'gym', at, name: s.name, places: place ? [place.name] : [],
+      sets: workingSets, partial: s.completion === 'partial' })
   }
   visits.sort((a, b) => a.at - b.at)
   return { day: dayKey(now), practice, visits }

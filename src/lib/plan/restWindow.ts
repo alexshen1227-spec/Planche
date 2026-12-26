@@ -1,5 +1,5 @@
 import type { AppState, SkillId } from '../../types'
-import { familyEvents, familyWorkingSets, HARD_GYM_FAMILY_SETS } from './load'
+import { familyEvents, gymFamilyVisits, HARD_GYM_FAMILY_SETS } from './load'
 import { defaultPrefs } from '../gym/state'
 import type { TrainingPrefs } from '../gym/types'
 
@@ -82,20 +82,12 @@ export function holdRestWindow(state: AppState, skill: SkillId, now: number) {
 /** Actual compound lifting in the recovery window, including two short visits on the same day. */
 export function recentGymWork(state: AppState, now: number): Partial<Record<'push' | 'pull', { sets: number; at: number }>> {
   const recovery = restWindow(state.gym?.prefs ?? defaultPrefs(now))
-  const days = new Map<number, { push: number; pull: number; at: number }>()
-  for (const session of state.gym?.sessions ?? []) {
-    if (session.startedAt > now || !recovery.fromLog(now, session.startedAt)) continue
-    const date = startOfDay(session.startedAt)
-    const entry = days.get(date) ?? { push: 0, pull: 0, at: 0 }
-    const working = familyWorkingSets(session.exercises, now)
-    entry.push += working.push
-    entry.pull += working.pull
-    entry.at = Math.max(entry.at, session.startedAt)
-    days.set(date, entry)
-  }
+  const days = gymFamilyVisits(state.gym?.sessions ?? [], now)
   const result: Partial<Record<'push' | 'pull', { sets: number; at: number }>> = {}
-  for (const day of days.values()) for (const f of ['push', 'pull'] as const) {
-    if (day[f] >= HARD_GYM_FAMILY_SETS && day.at > (result[f]?.at ?? 0)) result[f] = { sets: day[f], at: day.at }
+  for (const f of ['push', 'pull'] as const) for (const day of days[f].values()) {
+    if (day.sets >= HARD_GYM_FAMILY_SETS && recovery.fromLog(now, day.at) && day.at > (result[f]?.at ?? 0)) {
+      result[f] = { sets: day.sets, at: day.at }
+    }
   }
   return result
 }

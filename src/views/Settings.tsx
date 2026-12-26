@@ -20,6 +20,7 @@ import { APP_NAME } from '../data/app'
 import { defaultSurface, EQUIPMENT_OPTIONS, kitNeedsPhrase, TRAINING_SURFACES } from '../data/equipment'
 import { BACKUP_ACCEPT, dataOnDevice, exportCsv, readImportFile, restoreTrainingBackup, validateImport } from '../lib/exportImport'
 import { BackupButton } from '../components/BackupButton'
+import { BackupImportChanges } from '../components/BackupImportChanges'
 import { ReplaceOpenWorkouts } from '../components/BackupWorkouts'
 import { openBackupWorkouts, sameOpenWorkouts, type OpenBackupWorkout } from '../lib/backupWorkouts'
 import { requestPersistence, storageInfo, type StorageInfo } from '../lib/persist'
@@ -404,7 +405,7 @@ export function Settings({ go }: { go: (t: Tab) => void }) {
    */
   const applyImport = async () => {
     const staged = pendingImport
-    if (!staged || importBusy || (staged.openWorkouts.length && !replaceOpen)) return
+    if (!staged || importBusy || (staged.openWorkouts.length && !replaceOpen) || (reportHasLosses(staged.report) && !acceptLosses)) return
     setImportBusy(true)
     try {
       const before = getState()
@@ -1434,71 +1435,7 @@ export function Settings({ go }: { go: (t: Tab) => void }) {
               ) : null
             })()}
             <ReplaceOpenWorkouts workouts={pendingImport.openWorkouts} accepted={replaceOpen} onChange={setReplaceOpen} />
-            {reportHasLosses(pendingImport.report) || pendingImport.report.futureSessions > 0 ? (
-              <div className="mt-3 rounded-control border border-accent/30 bg-accent-soft px-3.5 py-3 text-footnote leading-relaxed text-ink">
-                <div className="font-semibold">Not everything in the file can be imported as it is:</div>
-                <ul className="mt-1 list-disc space-y-0.5 pl-5">
-                  {pendingImport.report.rejectedSessions.length ? (
-                    <li>
-                      {pendingImport.report.rejectedSessions.length} session
-                      {pendingImport.report.rejectedSessions.length === 1 ? '' : 's'} left out (
-                      {[...new Set(pendingImport.report.rejectedSessions.map((r) => r.reason))].join('; ')})
-                    </li>
-                  ) : null}
-                  {pendingImport.report.duplicateSessions ? (
-                    <li>
-                      {pendingImport.report.duplicateSessions} exact duplicate{' '}
-                      {pendingImport.report.duplicateSessions === 1 ? 'copy' : 'copies'} of a session left out — the
-                      session itself is kept once
-                    </li>
-                  ) : null}
-                  {pendingImport.report.conflictingSessions ? (
-                    <li>
-                      {pendingImport.report.conflictingSessions} session
-                      {pendingImport.report.conflictingSessions === 1 ? '' : 's'} sharing an id with different content
-                      set aside
-                    </li>
-                  ) : null}
-                  {pendingImport.report.droppedSets.map((d) => (
-                    <li key={d.reason}>
-                      {d.count} set{d.count === 1 ? '' : 's'} dropped: {d.reason}
-                    </li>
-                  ))}
-                  {pendingImport.report.repairedSets ? (
-                    <li>
-                      {pendingImport.report.repairedSets} set{pendingImport.report.repairedSets === 1 ? '' : 's'} kept as
-                      history with a field repaired — {pendingImport.report.repairedSets === 1 ? 'it' : 'they'} will not
-                      count toward unlocking
-                    </li>
-                  ) : null}
-                  {pendingImport.report.gymLosses.length ? (
-                    <li>
-                      {pendingImport.report.gymLosses.length} gym record
-                      {pendingImport.report.gymLosses.length === 1 ? '' : 's'} left out or repaired (
-                      {[...new Set(pendingImport.report.gymLosses)].slice(0, 4).join('; ')})
-                    </li>
-                  ) : null}
-                  {pendingImport.report.futureSessions ? (
-                    <li>
-                      {pendingImport.report.futureSessions} session
-                      {pendingImport.report.futureSessions === 1 ? ' is' : 's are'} dated in the future and will be
-                      ignored by goals and readiness until that date
-                    </li>
-                  ) : null}
-                </ul>
-                {reportHasLosses(pendingImport.report) ? (
-                  <label className="mt-2 flex items-start gap-2 text-footnote">
-                    <input
-                      type="checkbox"
-                      checked={acceptLosses}
-                      onChange={(event) => setAcceptLosses(event.target.checked)}
-                      className="mt-0.5 h-4 w-4 accent-[var(--t-accent)]"
-                    />
-                    I understand these will not be imported as they are in the file.
-                  </label>
-                ) : null}
-              </div>
-            ) : null}
+            <BackupImportChanges report={pendingImport.report} accepted={acceptLosses} onChange={setAcceptLosses} />
             {state.sessions.length > 0 || state.gym?.sessions.length ? (
               <p className="mt-2 text-footnote leading-relaxed text-ink3">
                 If you have not exported what is here yet, cancel and do that first.

@@ -71,6 +71,43 @@ it('switches the best set, latest set and chart together when the athlete picks 
   expect(region.getByText('Latest comparable set').nextElementSibling?.textContent).toBe('8 reps')
 })
 
+it('links the later date of an open workout to just the sets logged on that date', () => {
+  const open = visit(1, 'home', 'db-row', 6, 12)
+  open.endedAt = day(3) + 120_000
+  open.exercises[0].sets.push({ reps: 8, kg: 16, at: day(3) }, { reps: 4, kg: 8, at: day(3) + 60_000, warmup: true })
+  const region = openProgress(0, [open, visit(2, 'home', 'db-row', 7, 14)])
+  const latest = region.getAllByRole('button', { name: /Review .*row on/i })[0]
+  expect(latest.getAttribute('aria-label')).toContain(new Date(day(3)).toLocaleDateString())
+  fireEvent.click(latest)
+  const sheet = within(screen.getByRole('dialog', { name: 'Review lift' }))
+  expect(sheet.getByText('8 reps · 16 kg')).toBeTruthy()
+  expect(sheet.getByText('Warm-up · 4 reps · 8 kg')).toBeTruthy()
+  expect(sheet.queryByText('6 reps · 12 kg')).toBeNull()
+  fireEvent.click(sheet.getAllByRole('button', { name: /Correct set/ })[0])
+  fireEvent.change(sheet.getByRole('textbox', { name: 'reps' }), { target: { value: '9' } })
+  fireEvent.click(sheet.getByRole('button', { name: 'Save' }))
+  const saved: GymSession[] = JSON.parse(localStorage.getItem('planchelab.v1')!).gym.sessions
+  expect(saved.find((s) => s.id === open.id)!.exercises[0].sets.map((s) => s.reps)).toEqual([6, 9, 4])
+})
+
+it('corrects band reps and explicitly removes a legacy weight without prescribing that weight', () => {
+  const band = 'band-seated-row'
+  const region = openProgress(0, [visit(1, 'home', band, 8), visit(2, 'home', band, 9, 20), visit(3, 'other', band, 16)])
+  expect(region.getByRole('combobox', { name: 'Place for band history' })).toBeTruthy()
+  expect(region.getByText('9 reps (band)')).toBeTruthy()
+  expect(region.queryByText(/20 kg/)).toBeNull()
+  fireEvent.click(region.getAllByRole('button', { name: /Review Seated band row/ })[0])
+  const detail = within(screen.getByRole('dialog', { name: 'Review lift' }))
+  fireEvent.click(detail.getByRole('button', { name: /Correct set 1/ }))
+  expect(detail.queryByRole('textbox', { name: /Load/ })).toBeNull()
+  fireEvent.change(detail.getByRole('textbox', { name: 'reps' }), { target: { value: '10' } })
+  fireEvent.click(detail.getByLabelText(/Remove the old weight entry \(20 kg\)/))
+  fireEvent.click(detail.getByRole('button', { name: 'Save' }))
+  expect(detail.getByText('10 reps · Band')).toBeTruthy()
+  const stored: GymSession[] = JSON.parse(localStorage.getItem('planchelab.v1')!).gym.sessions
+  expect(stored.find((s) => s.id === 'visit-2')!.exercises[0].sets[0].kg).toBeUndefined()
+})
+
 it('corrects just the edited fields from the lift chart while another tab is editing the same set', () => {
   const saved = visit(2, 'home', 'db-row', 8, 20)
   saved.exercises[0].sets[0].rpe = 8
