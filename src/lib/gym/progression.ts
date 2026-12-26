@@ -218,7 +218,7 @@ function visitCutoff(at: number, before: number): number {
   return Math.min(before, new Date(at).setHours(23, 59, 59, 999))
 }
 
-function doseRows(visit: LastPerformance, exerciseId: string): GymExerciseLog[] {
+function doseRows(visit: Pick<LastPerformance, 'session' | 'sets'>, exerciseId: string): GymExerciseLog[] {
   return visit.session.exercises.filter((log) => log.exerciseId === exerciseId && log.sets.some((set) => visit.sets.includes(set)))
 }
 
@@ -1283,7 +1283,7 @@ export function liftTrend(sessions: GymSession[], exerciseId: string, now: numbe
       const e1rm = Math.max(-1, ...sets.map((x) => estimateOneRepMax(x, exerciseId) ?? -1))
       if (e1rm > 0) points.push({ at, value: e1rm, kind: 'e1rm' })
       else if (ex.load === 'bodyweight' && sets.every((x) => (comparableLoadKg(ex, x) ?? 0) === 0)) {
-        const practice = doseRows({ session: s, at, sets }, exerciseId).every(fixedBodyweightPractice)
+        const practice = doseRows({ session: s, sets }, exerciseId).every(fixedBodyweightPractice)
         // A visit cut short says little about the athlete's capacity for a whole prescribed dose.
         if (practice && unfinishedLiftSets(s, exerciseId, visitCutoff(at, now))) continue
         const value = practice ? sets.reduce((sum, x) => sum + x.reps, 0) : Math.max(...sets.map((x) => x.reps))
