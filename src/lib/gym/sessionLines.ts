@@ -9,7 +9,7 @@ import { bodyweightCapacity } from './bodyweight'
 import { LEG_VARIATIONS, preparesFor } from './bodyweightSteps'
 import { addDays, dayKey } from '../time'
 import type { AppState } from '../../types'
-import { performedAt, performedSetVisits } from './performedVisits'
+import { performedAt } from './performedVisits'
 
 /* Pure lines the gym screens print, so each decision can be pinned without a DOM. */
 
@@ -165,10 +165,11 @@ export function nextTimeLines(
     const plan = { ...usual, range: ex?.dose ? usual.range : log.repRange ?? usual.range, targetRpe: log.targetRpe ?? usual.targetRpe }
     const suggestion = suggestLoad({ exerciseId: log.exerciseId, location, sessions: all, plan, youth, now, ratings: context?.state.gym?.ratings,
       ...(log.swapReason === 'outgrown' && log.swappedFrom ? { inPlaceOf: log.swappedFrom } : {}) })
-    const viewedAt = context?.reviewedAt ?? performedSetVisits(session, log.exerciseId)
-      .filter((visit) => visit.at <= now && visit.sets.some((set) => !set.warmup && performedAt(session, set) <= now)).at(-1)?.at ?? session.startedAt
+    const viewedAt = Math.max(session.startedAt, ...log.sets.filter((set) => !set.warmup && performedAt(session, set) <= now)
+      .map((set) => performedAt(session, set)))
+    const latest = suggestion.basedOnSetAt ?? suggestion.basedOnAt
     return { log, exerciseId: log.exerciseId, sets: log.sets.filter((s) => !s.warmup && s.reps > 0).length, plan, suggestion,
-      superseded: suggestion.basedOnAt !== undefined && suggestion.basedOnAt > viewedAt }
+      superseded: latest !== undefined && latest > viewedAt }
   })
   if (context?.state.gym && location && items.some((it) => it.sets >= 2 && (preparesFor(it.exerciseId) || LEG_VARIATIONS[it.exerciseId]))) {
     // A finish screen is about the next visit. A harder variation cannot be earned and tested on the same day.

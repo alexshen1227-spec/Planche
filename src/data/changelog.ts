@@ -25,7 +25,9 @@ export const CHANGELOG: ChangeEntry[] = [
       'In Train, open Calisthenics and choose Quick log. Name your session, find an exercise and pick how many sets to line up. You can also choose each exercise as you go.',
       'Time a hold or enter a result, then tap Log set. Mix holds and reps, record each side and keep track of your surface, assistance and effort. Tap a logged set to correct it before you finish.',
       'Close Quick log and resume on this device. Finish session saves the sets you actually logged together in History. Reuse a session brings back the order and setup with blank results.',
+      'When you add several sets together, the next set remembers your surface and assistance and switches sides where needed. History distinguishes timed holds from typed results. Time away from the app stays out of your session duration.',
       'Already finished training? Log outside practice still lets you enter the time and place afterward. Both kinds of logs count toward training load and stay separate from guided skill checks.',
+      'If you return to a gym workout after another visit on the same day, the next weight suggestion uses the most recent comparable sets.',
     ],
   },
   {

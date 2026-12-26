@@ -62,7 +62,7 @@ it('creates one named session from the Calisthenics tab, timestamps each set and
   const [session] = state.sessions
   expect(session).toMatchObject({ workoutName: 'Quick Log', quickName: 'Saturday rings', placeId: 'gym',
     startedAt: now, endedAt: now + 180_000, sets: [
-      { exerciseId: 'straddle-planche', kind: 'hold', value: 3.2, at: now + 3200, surface: 'parallettes', rpe: 7, assist: 'none' },
+      { exerciseId: 'straddle-planche', kind: 'hold', value: 3.2, at: now + 3200, surface: 'parallettes', rpe: 7, assist: 'none', timing: { method: 'stopwatch' } },
       { exerciseId: 'pushup', kind: 'reps', value: 8, at: now + 90_000 },
       { exerciseId: 'pushup', kind: 'reps', value: 7, at: now + 180_000 },
     ] })
@@ -136,6 +136,7 @@ it('offers a separate calisthenics log with skills off and never auto-logs an in
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
   render(<StoreProvider><Train startWorkout={() => {}} /></StoreProvider>)
   click('Log a calisthenics session')
+  change('Hold (seconds)', '3.6')
   click('Time hold')
   cleanup()
   vi.setSystemTime(now + 86_400_000)
@@ -149,6 +150,47 @@ it('offers a separate calisthenics log with skills off and never auto-logs an in
   click('Discard session')
   expect(readQuickSkillDraft(stored())).toBeNull()
   expect(stored().sessions).toHaveLength(0)
+})
+
+it('carries band, surface and alternating sides through a queued group and excludes time in the background', () => {
+  mount()
+  click('Quick log')
+  click('Add exercise')
+  change('Find an exercise', 'one leg planche')
+  change('Sets', '3')
+  click(/One-Leg Ext\. Planche Hold/i)
+  click('Left')
+  click('Parallettes')
+  change('Assistance', 'band')
+  change('Support setup (optional)', 'Blue at hips')
+  change('Hold (seconds)', '4.7')
+  click('Log set')
+  expect(readQuickSkillDraft(stored())?.rows).toMatchObject([
+    { side: 'left', surface: 'parallettes', assist: 'band' },
+    { side: 'right', surface: 'parallettes', assist: 'band', assistNote: 'Blue at hips' },
+    { side: 'left', surface: 'parallettes', assist: 'band', assistNote: 'Blue at hips' },
+  ])
+  click('Time hold')
+  const visibility = vi.spyOn(document, 'visibilityState', 'get')
+  try {
+    vi.setSystemTime(now + 1000)
+    visibility.mockReturnValue('hidden')
+    fireEvent(document, new Event('visibilitychange'))
+    vi.setSystemTime(now + 7_201_000)
+    visibility.mockReturnValue('visible')
+    fireEvent(document, new Event('visibilitychange'))
+  } finally { visibility.mockRestore() }
+  expect(screen.getByText(/timer was interrupted/)).toBeTruthy()
+  click('Time hold')
+  vi.setSystemTime(now + 7_205_000)
+  click(/Stop hold/)
+  change('Hold (seconds)', '3.7')
+  click('Log set')
+  click('Finish session · 2 sets')
+  const [s] = stored().sessions
+  expect(s.sets[1]).toMatchObject({ assist: 'band', surface: 'parallettes', side: 'right', value: 3.7, timing: { method: 'edited' } })
+  expect(stored().prs['one-leg-planche']).toBeUndefined()
+  expect(sessionDurationSec(s)).toBe(5)
 })
 
 it('keeps repeated timestamps distinct and ignores corrupt or stale drafts', () => {

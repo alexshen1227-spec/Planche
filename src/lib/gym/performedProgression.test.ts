@@ -3,6 +3,7 @@ import { GYM_EXERCISE_BY_ID } from '../../data/gym/exercises'
 import { addDays } from '../time'
 import { previousSets } from './draft'
 import { continueGymSession } from './state'
+import { nextTimeLines } from './sessionLines'
 import { estimatedMaxGains, gymRecords, lastPerformance, liftTrend, plyoGate, suggestLoad, tierSessions } from './progression'
 import type { GymLocation, GymSession, GymSet } from './types'
 
@@ -19,6 +20,20 @@ function visit(id: string, opened: number, sets: GymSet[], exerciseId = press, p
 }
 const next = (sessions: GymSession[], now = sunday, location = gym, exerciseId = press) =>
   suggestLoad({ exerciseId, location, sessions, plan, now })
+
+it('ranks an evening lift above a midday lift when its workout was opened that morning', () => {
+  const morning = thursday - 8 * 3_600_000, noon = thursday - 4 * 3_600_000, evening = thursday + 2 * 3_600_000
+  const partial = visit('original', morning, [set(morning, 10, 8)], 'db-curl')
+  const resumed = continueGymSession(partial, visit('original', evening, [set(evening, 22, 8), set(evening + 60_000, 22, 8)]))
+  const middle = visit('middle', noon, [set(noon, 18, 8), set(noon + 60_000, 18, 8)])
+  for (const history of [[resumed, middle], [middle, resumed]]) {
+    expect(next(history, thursday)).toMatchObject({ kg: 20, basedOnSessionId: 'middle' })
+    expect(next(history)).toMatchObject({ kg: 24, kind: 'increase', basedOnSessionId: 'original' })
+    expect(previousSets(history, press, gym.id, 'kg', sunday)?.map((s) => s.load)).toEqual([22, 22])
+    expect(nextTimeLines(middle, history, gym, false, sunday)[0].superseded).toBe(true)
+    expect(nextTimeLines(resumed, history, gym, false, sunday).find((line) => line.exerciseId === press)?.superseded).toBeFalsy()
+  }
+})
 
 it('separates Thursday and Saturday in a continued workout and ranks its lifts around a separate Friday visit', () => {
   const partial = visit('original', thursday, [set(thursday + 60_000, 16, 6)])

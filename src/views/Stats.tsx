@@ -1234,6 +1234,7 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
                           set.assistNote,
                           set.rpe !== undefined ? 'RPE ' + set.rpe : null,
                           set.timing?.method === 'edited' ? 'entered by hand' : null,
+                          s.quickName && set.timing?.method === 'stopwatch' ? 'timed' : null,
                           set.timing?.method === 'interrupted' ? 'interrupted' : null,
                           set.endReason ? END_REASON_LABEL[set.endReason].toLowerCase() : null,
                           // What the set stands on: full evidence, or only the athlete's rating.

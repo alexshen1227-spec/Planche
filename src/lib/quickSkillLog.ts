@@ -11,6 +11,8 @@ export const DEFAULT_QUICK_NAME = 'Calisthenics session'
 export interface QuickSet extends PracticeSet {
   at?: number
   pausedMs?: number
+  timed?: boolean
+  followSetup?: boolean
   /** Explicitly added by the athlete, unlike the blank input after the last logged set. */
   queued?: boolean
 }
@@ -48,7 +50,7 @@ export function readQuickSkillDraft(state: Pick<AppState, 'epoch' | 'sessions' |
       state.sessions.some((s) => s.id === d.id)) return null
     let previous = -1
     for (const row of d.rows) {
-      if (!isPracticeSet(row) || (row.queued !== undefined && typeof row.queued !== 'boolean')) return null
+      if (!isPracticeSet(row) || [row.queued, row.followSetup, row.timed].some((v) => v !== undefined && typeof v !== 'boolean')) return null
       if (row.at === undefined) { previous = Infinity; continue }
       if (!Number.isFinite(row.at) || row.at <= previous || row.at < 0 || !Number.isFinite(row.pausedMs)) return null
       previous = row.at
@@ -74,6 +76,23 @@ export function nextPracticeSet(row: PracticeSet): PracticeSet {
     side: EXERCISE_BY_ID[exerciseId].perSide && side ? side === 'left' ? 'right' : 'left' : undefined }
 }
 
+/** A batch shares setup until a later set is customized. A reused session keeps its individual setups. */
+export function updateQuickSet(draft: QuickSkillDraft, changes: Partial<PracticeSet>): QuickSet[] {
+  const rows = [...draft.rows]
+  const row = rows[draft.selected]
+  const setup = ['side', 'surface', 'assist', 'assistNote', 'exerciseId'].some((key) => Object.hasOwn(changes, key))
+  rows[draft.selected] = { ...row, ...changes, queued: true,
+    ...(changes.value !== undefined ? { timed: false } : {}), ...(setup ? { followSetup: false } : {}) }
+  if (!setup || row.at !== undefined) return rows
+  for (let i = draft.selected + 1; i < rows.length; i++) {
+    const next = rows[i]
+    if (!next.followSetup || next.exerciseId !== rows[i - 1].exerciseId) break
+    const { surface, side, assist, assistNote } = nextPracticeSet(rows[i - 1])
+    rows[i] = { ...next, surface, side, assist, assistNote }
+  }
+  return rows
+}
+
 export function logQuickSet(draft: QuickSkillDraft, now: number): QuickSkillDraft {
   const row = draft.rows[draft.selected]
   if (row.at !== undefined || !validSet(row) || draft.timerAt !== undefined) return draft
@@ -83,9 +102,6 @@ export function logQuickSet(draft: QuickSkillDraft, now: number): QuickSkillDraf
   const at = Math.max(now, (rows[index - 1]?.at ?? -1) + 1)
   rows.splice(index, 0, { ...row, at, pausedMs: draft.pausedMs })
   if (rows.length === index + 1) rows.push(nextPracticeSet(row))
-  else if (rows[index + 1].exerciseId === row.exerciseId && !rows[index + 1].side && row.side) {
-    rows[index + 1] = { ...rows[index + 1], side: nextPracticeSet(row).side }
-  }
   return { ...draft, rows, selected: index + 1 }
 }
 
@@ -101,7 +117,11 @@ export function quickSkillSession(state: AppState, draft: QuickSkillDraft, now: 
   return {
     id: draft.id, startedAt, endedAt, savedAt: Math.max(endedAt, now), ...(pausedMs ? { pausedMs } : {}),
     workoutName: 'Quick Log', quickName: draft.name.trim() || DEFAULT_QUICK_NAME, workoutKind: 'auto', stepId: state.stepId,
-    sets: logged.map((r) => practiceSetLog(r, r.at!)),
+    sets: logged.map((r) => {
+      const set = practiceSetLog(r, r.at!)
+      if (r.timed && set.kind === 'hold') set.timing = { method: 'stopwatch' }
+      return set
+    }),
     ...(Object.keys(skills).length ? { skills } : {}), ...(draft.place ? { placeId: draft.place } : {}),
   }
 }

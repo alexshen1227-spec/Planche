@@ -6,7 +6,7 @@ import { exerciseWords, matchesExercise } from '../lib/exerciseSearch'
 import { QUICK_SKILL_DRAFT_KEY, QUICK_SKILL_WRITER_KEY } from '../lib/storageKeys'
 import { validSet, type PracticeSet } from '../lib/outsidePracticeDraft'
 import { DEFAULT_QUICK_NAME, logQuickSet, newQuickSkillDraft, nextPracticeSet, quickSkillSession,
-  readQuickSkillDraft, repeatQuickSession, type QuickSkillDraft } from '../lib/quickSkillLog'
+  readQuickSkillDraft, repeatQuickSession, updateQuickSet, type QuickSkillDraft } from '../lib/quickSkillLog'
 import { pushToast } from '../lib/toast'
 import { Button } from './ds'
 import { Icon } from './Icon'
@@ -101,6 +101,7 @@ function QuickEditor({ draft: source, resumed, interrupted, canEdit, onClose }: 
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [interruption, setInterruption] = useState(interrupted)
   const finished = useRef(false)
+  const hiddenAt = useRef<number | undefined>(undefined)
   const editor = useRef<HTMLDivElement>(null)
   const { rows, selected, name, place, timerAt } = draft
   const row = rows[selected]
@@ -120,7 +121,7 @@ function QuickEditor({ draft: source, resumed, interrupted, canEdit, onClose }: 
   }
   function update(changes: Partial<PracticeSet>) {
     setInterruption(false)
-    change({ rows: rows.map((item, i) => i === selected ? { ...item, ...changes, queued: true } : item) })
+    change({ rows: updateQuickSet(draft, changes) })
   }
   useLayoutEffect(() => {
     if (blank || finished.current || !canEdit()) return
@@ -130,17 +131,25 @@ function QuickEditor({ draft: source, resumed, interrupted, canEdit, onClose }: 
     } catch { setStorageError(true) }
   }, [draft, blank, canEdit])
   useEffect(() => {
-    if (!timing) return
-    const hidden = () => {
-      if (document.visibilityState !== 'hidden' || !canEdit()) return
-      setInterruption(true)
-      setDraft((d) => ({ ...d, timerAt: undefined, updatedAt: Date.now() }))
+    const visibility = () => {
+      if (finished.current || !canEdit()) return
+      const now = Date.now()
+      if (document.visibilityState === 'hidden') {
+        if (hiddenAt.current !== undefined) return
+        hiddenAt.current = now
+        if (timing) setInterruption(true)
+        setDraft((d) => ({ ...d, timerAt: undefined, updatedAt: now }))
+      } else if (hiddenAt.current !== undefined) {
+        const gap = Math.max(0, now - hiddenAt.current)
+        hiddenAt.current = undefined
+        setDraft((d) => ({ ...d, pausedMs: d.pausedMs + gap, updatedAt: now }))
+      }
     }
-    document.addEventListener('visibilitychange', hidden)
-    return () => document.removeEventListener('visibilitychange', hidden)
-  }, [timing, canEdit])
+    document.addEventListener('visibilitychange', visibility)
+    return () => document.removeEventListener('visibilitychange', visibility)
+  }, [canEdit, timing])
   function add(exerciseId: string, sets: number) {
-    const extra = Array.from({ length: sets }, () => ({ exerciseId, surface: row.surface, value: '', queued: true }))
+    const extra = Array.from({ length: sets }, (_, i) => ({ exerciseId, surface: row.surface, value: '', queued: true, followSetup: i > 0 }))
     const replace = rows.length === done + 1 && !rows[done].value && !rows[done].queued
     const kept = replace ? rows.slice(0, done) : rows
     change({ rows: [...kept, ...extra], selected: replace ? done : selected })
@@ -155,7 +164,7 @@ function QuickEditor({ draft: source, resumed, interrupted, canEdit, onClose }: 
     const seconds = (Date.now() - timerAt) / 1000
     const valid = seconds >= 0 && seconds <= 3600
     setInterruption(!valid)
-    change({ timerAt: undefined, rows: rows.map((item, i) => i === selected && valid ? { ...item, value: seconds.toFixed(1) } : item) })
+    change({ timerAt: undefined, rows: rows.map((item, i) => i === selected && valid ? { ...item, value: seconds.toFixed(1), timed: true } : item) })
   }
   function close() {
     finished.current = true
@@ -208,7 +217,10 @@ function QuickEditor({ draft: source, resumed, interrupted, canEdit, onClose }: 
           {interruption && <p role="status" className="text-footnote text-ink2">The timer was interrupted. Enter the hold yourself or time it again.</p>}
           {!editing && EXERCISE_BY_ID[row.exerciseId].type === 'hold' && (timing ?
             <Button full size="lg" onClick={stop}><Icon name="stop" size={16} />Stop hold <Elapsed since={timerAt} hold /></Button> :
-            <Button full variant="secondary" onClick={() => { setInterruption(false); change({ timerAt: Date.now() }) }}>
+            <Button full variant="secondary" onClick={() => {
+              setInterruption(false)
+              change({ timerAt: Date.now(), rows: updateQuickSet(draft, { value: '' }) })
+            }}>
               <Icon name="clock" size={16} />Time hold
             </Button>)}
           {!timing && <>
@@ -220,7 +232,7 @@ function QuickEditor({ draft: source, resumed, interrupted, canEdit, onClose }: 
               {!editing && <Button variant="secondary" onClick={() => setAdding(true)}><Icon name="plus" size={14} />Add exercise</Button>}
               {editing || rows.length > done + 1 ?
                 <Button variant="ghost" onClick={remove}>{editing ? 'Remove set' : 'Skip set'}</Button> :
-                <Button variant="ghost" onClick={() => change({ rows: [...rows, { ...nextPracticeSet(row), queued: true }] })}>+ Same set</Button>}
+                <Button variant="ghost" onClick={() => change({ rows: [...rows, { ...nextPracticeSet(row), queued: true, followSetup: true }] })}>+ Same set</Button>}
             </div>
           </>}
         </>}

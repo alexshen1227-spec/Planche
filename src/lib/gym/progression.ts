@@ -210,6 +210,8 @@ export function loadForReps(oneRepMax: number, reps: number, rpe: number): numbe
 
 export interface LastPerformance extends PerformedSetVisit {
   session: GymSession
+  /** Actual comparable work can be later than another visit on the same date. */
+  lastSetAt: number
 }
 
 function visitCutoff(at: number, before: number): number {
@@ -233,12 +235,16 @@ export function lastPerformance(
   let latest: LastPerformance | null = null
   for (let i = sessions.length - 1; i >= 0; i--) {
     const s = sessions[i]
-    if (s.startedAt >= before || (locationId !== undefined && s.locationId !== locationId)) continue
+    if (s.startedAt >= before || (locationId !== undefined && s.locationId !== locationId) ||
+        (latest && s.endedAt <= latest.lastSetAt)) continue
     for (const visit of performedSetVisits(s, exerciseId)) {
-      if (visit.at > before || visit.at >= beforeVisit || (latest && visit.at <= latest.at)) continue
+      if (visit.at > before || visit.at >= beforeVisit) continue
       const sets = visit.sets.filter((set) => !set.warmup && (set.reps > 0 || (includeMisses && set.reps === 0)) &&
         performedAt(s, set) <= before && (!keep || keep(set)))
-      if (sets.length) latest = { session: s, at: visit.at, sets }
+      if (!sets.length) continue
+      const lastSetAt = Math.max(...sets.map((set) => performedAt(s, set)))
+      if (lastSetAt >= beforeVisit || (latest && lastSetAt <= latest.lastSetAt)) continue
+      latest = { session: s, at: visit.at, sets, lastSetAt }
     }
   }
   return latest
@@ -257,7 +263,7 @@ export function comparablePerformance(sessions: GymSession[], exerciseId: string
   const ex = GYM_EXERCISE_BY_ID[exerciseId]
   if (!ex || !portableReps(ex) || local?.sets.some((s) => (s.kg ?? 0) > 0)) return local
   const latest = lastPerformance(sessions, exerciseId, undefined, now, (set) => !set.kg && (!keep || keep(set)), includeMisses)
-  return latest && (!local || latest.at > local.at) ? latest : local
+  return latest && (!local || latest.lastSetAt > local.lastSetAt) ? latest : local
 }
 
 /**
@@ -350,8 +356,8 @@ function failedStepsAbove(
   for (let i = 0; i < 16; i++) {
     const prev = lastPerformance(sessions, exerciseId, locationId, before, keep, true, before)
     if (!prev) break
-    if (from - prev.at > FAILED_STEP_MEMORY_DAYS * 86_400_000) break
-    before = prev.at
+    if (from - prev.lastSetAt > FAILED_STEP_MEMORY_DAYS * 86_400_000) break
+    before = prev.lastSetAt
     const load = workingLoad(prev.sets.map((s) => s.kg ?? 0), 'heaviest')
     if (!(load > kg + 0.01)) continue
     const atHeavier = prev.sets.filter((s) => (s.kg ?? 0) === load)
@@ -473,6 +479,8 @@ export interface LoadSuggestion {
   basedOnSessionId?: string
   /** The day the lift was performed, including work resumed after the draft was opened. */
   basedOnAt?: number
+  /** The most recent comparable working set within that visit. */
+  basedOnSetAt?: number
   /** kg, rounded to a load this location can make; absent when the app will not guess. */
   kg?: number
   /** Reps to aim for. */
@@ -666,7 +674,7 @@ export function suggestLoad(input: {
   const { exerciseId, location, sessions, plan, youth = false, now = Infinity } = input
   const ex = GYM_EXERCISE_BY_ID[exerciseId]
   const [lo, hi] = plan.range
-  const base: Pick<LoadSuggestion, 'reps' | 'targetRpe' | 'basedOnSessionId' | 'basedOnAt'> = { reps: plan.range, targetRpe: plan.targetRpe }
+  const base: Pick<LoadSuggestion, 'reps' | 'targetRpe' | 'basedOnSessionId' | 'basedOnAt' | 'basedOnSetAt'> = { reps: plan.range, targetRpe: plan.targetRpe }
   if (!ex) return { ...base, kind: 'first-time', why: 'Not a movement this app knows.' }
   // A set of a loaded movement with no weight logged says nothing about the load.
   const addedLoad = takesAddedLoad(ex, location)
@@ -677,6 +685,7 @@ export function suggestLoad(input: {
   if (last) {
     base.basedOnSessionId = last.session.id
     base.basedOnAt = last.at
+    base.basedOnSetAt = last.lastSetAt
   }
   const step = stepKgFor(ex, location)
   const top = maxKgFor(ex, location)
@@ -697,6 +706,7 @@ export function suggestLoad(input: {
     if (shared !== null && elsewhere) {
       base.basedOnSessionId = elsewhere.session.id
       base.basedOnAt = elsewhere.at
+      base.basedOnSetAt = elsewhere.lastSetAt
       const estimate = loadForReps(shared, hi, plan.targetRpe)
       let kg = roundToStep(estimate, step, top, min)
       // Under 18 a new place never asks for more than one step past what was really lifted last (the youth rule).
@@ -768,7 +778,7 @@ export function suggestLoad(input: {
     return logs.length === 1 && logs[0].sets.filter((set) => !set.warmup).length === 1 &&
       (logs[0].plannedWorkingSets === 1 || (logs[0].plannedWorkingSets === undefined && visit.session.completion === 'full' && !!logs[0].repRange))
   }
-  const priorVisit = () => lastPerformance(sessions, exerciseId, location?.id, last.at, keep, true, last.at)
+  const priorVisit = () => lastPerformance(sessions, exerciseId, location?.id, last.lastSetAt, keep, true, last.lastSetAt)
   const recentCompleted = (prior: LastPerformance) => dayKey(prior.at) !== dayKey(last.at) &&
     last.at - prior.at <= NO_STEP_UP_DAYS * 86_400_000 && !unfinishedLiftSets(prior.session, exerciseId, visitCutoff(prior.at, last.at))
   const single = !stale && !unfinished && atLoad.length === 1 && hitTop(atLoad[0]) && singleDose(last)
@@ -963,7 +973,7 @@ export function suggestLoad(input: {
   // A step that fell short lately is not tried again on the same evidence: the sets that earned it last time did
   // not hold at the heavier load. Reps past the top of the range are the proof that there is room (double
   // progression, CONSENSUS; the extra bar is the app's own rule, not a measured one).
-  const failedSteps = wantsUp ? failedStepsAbove(sessions, exerciseId, location?.id, kg, last.at, lo, plan.targetRpe, keep) : 0
+  const failedSteps = wantsUp ? failedStepsAbove(sessions, exerciseId, location?.id, kg, last.lastSetAt, lo, plan.targetRpe, keep) : 0
   const retryBar = hi + FAILED_STEP_EXTRA_REPS * Math.min(failedSteps, FAILED_STEP_CAP)
   // Under 18 a step that is a large share of the load is earned with reps first, however the equipment is graded.
   const youthNext = youth && wantsUp && kg > 0 ? next : 0
