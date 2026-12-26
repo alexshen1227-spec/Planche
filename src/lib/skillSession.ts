@@ -9,6 +9,7 @@ import { mergeSetReview } from './setReview'
 import { savedWorkout } from './plan/savedWorkout'
 
 const isWorking = (section: Block['section']) => section !== 'warmup' && section !== 'cooldown'
+export const resumableBlock = (block: Block) => block.userPlanned || isWorking(block.section)
 const countsWorkingRound = (set: SetLog) => isWorking(set.section) && set.value > 0
 
 export function skillSessionName(session: Session): string {
@@ -144,10 +145,11 @@ export function remainingSkillWork(workout: Workout, logs: SetLog[], byBlock: Re
     } else blocks.push({ ...block, sets })
   })
   blocks.push(...(workout.deferredBlocks ?? []))
-  if (!blocks.some((block) => isWorking(block.section))) return undefined
+  if (!blocks.some(resumableBlock)) return undefined
   const req = workout.request
   const recovery = workout.id.startsWith('pain-safe-recovery')
   return { blocks, ...(workout.skills?.length ? { skills: workout.skills } : {}), ...(workout.lineup?.length ? { lineup: workout.lineup } : {}),
+    ...(req?.routineCamera && !recovery ? { routineCamera: req.routineCamera } : {}),
     ...(recovery ? { recovery: true } : {}), ...(req?.placeId ? { placeId: req.placeId } : {}), ...(req?.gymAfter && !recovery ? { gymAfter: req.gymAfter } : {}),
     ...(req?.surface ? { surface: req.surface } : {}), ...(req?.focus ? { focus: req.focus } : {}) }
 }
@@ -193,16 +195,20 @@ export function readSkillRemainder(raw: unknown): SkillRemainder | undefined {
     const target = b.target
     if (!target || !(target.kind === 'hold' && inRange(target.sec, 1, 3600) || target.kind === 'reps' && inRange(target.reps, 1, 1000))) return undefined
     blocks.push({ exerciseId: b.exerciseId, section: b.section, sets: b.sets, restSec: b.restSec, target,
+      ...(b.userPlanned === true ? { userPlanned: true } : {}),
       ...(b.skill && SKILL_IDS.includes(b.skill) ? { skill: b.skill } : {}), ...(b.role && roles.has(b.role) ? { role: b.role } : {}),
       ...(b.firstSide === 'left' || b.firstSide === 'right' ? { firstSide: b.firstSide } : {}),
       ...(typeof b.note === 'string' ? { note: b.note.slice(0, 2000) } : {}),
       ...(b.light === true ? { light: true } : {}), ...(b.retest === true ? { retest: true } : {}) })
   }
-  if (!blocks.some((b) => isWorking(b.section))) return undefined
+  if (!blocks.some(resumableBlock)) return undefined
   const skills = Array.isArray(r.skills) ? [...new Set(r.skills.filter((s) => SKILL_IDS.includes(s)))] : []
   const lineup = Array.isArray(r.lineup) ? r.lineup.filter((item) => item && SKILL_IDS.includes(item.skill) && ['lead', 'partner', 'maintenance', 'practice'].includes(item.role) && typeof item.reason === 'string').slice(0, SKILL_IDS.length) : []
   const gymAfter = readLifts(r.gymAfter)
+  const camera = r.routineCamera
   return { blocks, ...(skills.length ? { skills } : {}), ...(lineup.length ? { lineup } : {}),
+    ...(camera && typeof camera.film === 'boolean' && typeof camera.autoAnalyze === 'boolean' && blocks.some((b) => b.userPlanned)
+      ? { routineCamera: { film: camera.film, autoAnalyze: camera.autoAnalyze } } : {}),
     ...(r.recovery === true ? { recovery: true } : gymAfter ? { gymAfter } : {}),
     ...(typeof r.placeId === 'string' ? { placeId: r.placeId } : {}), ...(r.surface === 'floor' || r.surface === 'parallettes' ? { surface: r.surface } : {}),
     ...(r.focus === 'ladder' ? { focus: r.focus } : {}) }

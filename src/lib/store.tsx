@@ -31,6 +31,7 @@ import type {
   SetTiming,
   Settings,
   SkillId,
+  SkillRoutine,
   SkillTrack,
   StepId,
   SymptomEvent,
@@ -55,7 +56,8 @@ import { WALK_BACK_MAX_SEC, WALK_BACK_MIN_SEC } from './sessionTiming'
 import { goalHistoryOf, goalHistoryWith, mergeGoalHistory, sanitizeGoalHistory } from './stats'
 import { activeSkills, addTrack, trackOf, trackedSkills, withTrack } from './skills'
 
-import { OUTSIDE_DRAFT_KEY, OUTSIDE_WRITER_KEY, QUICK_SKILL_DRAFT_KEY, QUICK_SKILL_WRITER_KEY, SETUP_DRAFT_KEY, STORAGE_KEY } from './storageKeys'
+import { OUTSIDE_DRAFT_KEY, OUTSIDE_WRITER_KEY, QUICK_SKILL_DRAFT_KEY, QUICK_SKILL_WRITER_KEY, SETUP_DRAFT_KEY, SKILL_BUILDER_KEY, SKILL_BUILDER_WRITER, STORAGE_KEY } from './storageKeys'
+import { readSkillRoutine, readSkillRoutines, validRoutineId } from './skillRoutine'
 import { reconcileAssistedRecords } from './records'
 const THEME_KEY = 'planchelab.theme'
 /** Kept so a bad migration is recoverable rather than terminal. */
@@ -74,6 +76,7 @@ export { SETUP_DRAFT_KEY } from './storageKeys'
  * Each belongs to one dataset, so a reset or an import takes them with it.
  */
 const UNFINISHED_WORK_KEYS = ['planchelab.skillWriter', 'planchelab.gymWriter', OUTSIDE_WRITER_KEY, QUICK_SKILL_WRITER_KEY,
+  SKILL_BUILDER_KEY, SKILL_BUILDER_WRITER,
   DRAFT_KEY, SETUP_DRAFT_KEY, OUTSIDE_DRAFT_KEY, QUICK_SKILL_DRAFT_KEY, 'planchelab.gymDraft', 'planchelab.nextBlock', 'planchelab.dayMarks', 'planchelab.todayChoice']
 /** How long a burst of changes waits before the mirror is written. */
 const MIRROR_DEBOUNCE_MS = 1500
@@ -1082,6 +1085,7 @@ export function normalizeStateWithReport(
     deletedSessionIds: tombstones,
     symptoms: sanitizeSymptoms(r.symptoms),
     setups: sanitizeSetups(r.setups),
+    ...(r.skillRoutines ? { skillRoutines: readSkillRoutines(r.skillRoutines) } : {}),
     ...(tracks ? { tracks } : {}),
     ...(gym ? { gym } : {}),
   }
@@ -1368,6 +1372,7 @@ export function skipToStep(state: AppState, stepId: StepId): AppState {
 export type SymptomInput = Omit<SymptomEvent, 'id'> & { id?: string }
 
 export type Action =
+  | { type: 'SET_SKILL_ROUTINE'; id: string; routine?: SkillRoutine; expectedEpoch?: string }
   | { type: 'SAVE_SESSION'; session: Session; resumeFrom?: number; expectedEpoch?: string }
   | { type: 'REVISE_SKILL_REMAINDER'; sessionId: string; from: number; expectedEpoch?: string; remaining?: Session['remaining']; skipped: number }
   | { type: 'DELETE_SESSION'; id: string }
@@ -1603,6 +1608,20 @@ export function mergeExternalState(local: AppState, incoming: AppState): AppStat
     fieldTimes[key] = otherAt
     fieldsChanged = true
   }
+  const skillRoutines = { ...local.skillRoutines }
+  const routineKeys = new Set([...Object.keys(incoming.skillRoutines ?? {}),
+    ...Object.keys(it).filter((key) => key.startsWith('skillRoutine.')).map((key) => key.slice('skillRoutine.'.length))])
+  for (const id of routineKeys) {
+    if (!validRoutineId(id)) continue
+    const key = 'skillRoutine.' + id
+    const ours = skillRoutines[id], theirs = incoming.skillRoutines?.[id]
+    const localAt = lt[key] ?? (ours ? 0 : -1), otherAt = it[key] ?? 0
+    if (otherAt < localAt || (otherAt === localAt && (!ours || (theirs && stableJson(theirs) <= stableJson(ours))))) continue
+    if (theirs) skillRoutines[id] = theirs
+    else delete skillRoutines[id]
+    fieldTimes[key] = otherAt
+    fieldsChanged = true
+  }
   let name = local.name
   if (newer('name') && incoming.name !== local.name) {
     name = incoming.name
@@ -1689,6 +1708,7 @@ export function mergeExternalState(local: AppState, incoming: AppState): AppStat
     profile,
     videoLinks,
     setups,
+    ...(local.skillRoutines || routineKeys.size ? { skillRoutines } : {}),
     fieldTimes,
     deletedSessionIds: tombstones,
     symptoms: [...(local.symptoms ?? []), ...newSymptoms].sort((a, b) => a.at - b.at).slice(-MAX_SYMPTOMS),
@@ -2044,6 +2064,16 @@ function reduceAction(state: AppState, action: Action): AppState {
         return found ? { ...s, sets, updatedAt: Date.now() } : s
       })
       return found ? { ...state, sessions } : state
+    }
+    case 'SET_SKILL_ROUTINE': {
+      if ((action.expectedEpoch && action.expectedEpoch !== state.epoch) || !validRoutineId(action.id)) return state
+      const skillRoutines = { ...state.skillRoutines }
+      if (action.routine) {
+        const routine = readSkillRoutine(action.routine)
+        if (!routine) return state
+        skillRoutines[action.id] = routine
+      } else delete skillRoutines[action.id]
+      return { ...state, skillRoutines, fieldTimes: stamp(state, ['skillRoutine.' + action.id]) }
     }
     case 'SET_SETUP': {
       const setups = { ...(state.setups ?? {}) }

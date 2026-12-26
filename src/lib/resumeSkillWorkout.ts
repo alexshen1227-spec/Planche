@@ -5,7 +5,7 @@ import { hereKit, skillWorkoutSurface } from './plan/trainingPlace'
 import { defaultSurface } from '../data/equipment'
 import { rebaseSurfaceHolds } from './skillSurface'
 import { readTodayChoice } from './plan/todayChoice'
-import { latestSkillPartial, skillPlanVersion } from './skillSession'
+import { latestSkillPartial, resumableBlock, skillPlanVersion } from './skillSession'
 import { conservative } from './gym/draft'
 
 export const isMaximumRound = (block: Workout['blocks'][number]) => block.role === 'attempt' || block.retest === true
@@ -20,10 +20,11 @@ export function resumeSkillWorkout(state: AppState, id: string, checkIn?: CheckI
   const kit = location ? hereKit(state, location) : state.profile.equipment
   const youth = conservative(state.profile, now)
   const practice = youth ? left.blocks.filter((b) => !isMaximumRound(b)) : left.blocks
-  const maximumOnly = practice.length !== left.blocks.length && !practice.some((b) => b.section !== 'warmup' && b.section !== 'cooldown')
+  const maximumOnly = practice.length !== left.blocks.length && !practice.some(resumableBlock)
   const originalHold = (maximumOnly || session.workoutKind === 'test') && left.blocks.find((b) => b.section === 'main')
   const step = originalHold && stepForKeyExercise(originalHold.exerciseId)
   const request: WorkoutRequest = { source: maximumOnly ? 'test' : session.workoutKind, resumeSessionId: id, skills: left.skills,
+    ...(left.routineCamera && session.workoutKind === 'template' ? { routineCamera: left.routineCamera } : {}),
     ...(step ? { stepId: step.id } : {}),
     kit, ...(location ? { placeId: location.id } : {}), ...(left.focus ? { focus: left.focus } : {}) }
   const samePlace = placeId === left.placeId
@@ -45,7 +46,7 @@ export function resumeSkillWorkout(state: AppState, id: string, checkIn?: CheckI
     (!recovery || current.workout.blocks.some((safe) => safe.exerciseId === b.exerciseId && safe.section === b.section))
   // Old automatic sessions can still carry an unperformed max re-test. Keep the other prescribed rounds.
   const blocks = practice.filter(allowed)
-  if (!blocks.some((b) => b.section !== 'warmup' && b.section !== 'cooldown')) return undefined
+  if (!blocks.some(resumableBlock)) return undefined
   const deferred = practice.filter((b) => !allowed(b))
   const preset = { ...request, ...(left.gymAfter ? { gymAfter: left.gymAfter } : {}) }
   const minutes = estimateMinutes(blocks, state.settings.stopLatencySec, state.settings.phoneWithinReach)

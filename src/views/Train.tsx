@@ -4,7 +4,7 @@ import { GymHub } from '../components/gym/GymHub'
 import { conservative } from '../lib/gym/draft'
 import { weekForChoice } from '../lib/plan/currentWeek'
 import { TodayPlanCard, type GymEntry } from '../components/plan/TodayPlanCard'
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import type { Section, SkillId, Workout, WorkoutRequest } from '../types'
 import { useStore } from '../lib/store'
 import {
@@ -43,6 +43,22 @@ import { atPlanPlace, calisthenicsCardLabel, calisthenicsRequest, dayStage, home
 import { usePlanClock } from '../lib/plan/usePlanClock'
 import { becamePainSafe, maxTestOffered } from '../lib/plan/screens'
 import { Button, SegmentedControl } from '../components/ds'
+
+const SkillSessionBuilder = lazy(() => import('../components/SkillSessionBuilder'))
+
+function BuildSession({ startWorkout, placeId, gymOnly }: {
+  startWorkout: (request: WorkoutRequest) => void; placeId?: string; gymOnly?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  return <>
+    <Button onClick={() => setOpen(true)}>
+      <Icon name="layers" size={17} /> {gymOnly ? 'Build a calisthenics session' : 'Build a session'}
+    </Button>
+    {open && <Suspense fallback={<p role="status" className="text-footnote text-ink2">Opening builder…</p>}>
+      <SkillSessionBuilder startWorkout={startWorkout} placeId={placeId} onClose={() => setOpen(false)} />
+    </Suspense>}
+  </>
+}
 
 const SECTION_LABEL: Record<Section, string> = {
   warmup: 'Warm-up',
@@ -228,7 +244,8 @@ function SkillsTrain({ startWorkout, quickResumeId, onQuickClose }: {
           <h1 className="font-display text-[28px] font-bold text-ink">Train</h1>
           <p className="mt-0.5 text-body text-ink2">Guided sessions with timers, rest and automatic logging.</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="grid w-full grid-cols-[2fr_3fr] gap-2 max-sm:[&>button:first-child]:col-span-2 max-sm:[&>button]:justify-center max-sm:[&>button]:px-2 sm:flex sm:w-auto sm:flex-wrap">
+          <BuildSession key={'build-' + state.epoch} startWorkout={startWorkout} placeId={choice.placeId} />
           <QuickSkillLog key={state.epoch} resumeId={quickResumeId} onClose={onQuickClose} />
           <OutsideSkillLog key={'outside-' + state.epoch} />
         </div>
@@ -591,7 +608,8 @@ export function Train({ startWorkout, entryPreset, onEntryUsed, onGymWorkoutChan
           { value: 'gym', label: 'Gym' },
         ]}
       /> : null}
-      {gymOnly && <div className="mb-4 flex justify-end">
+      {gymOnly && <div className="mb-4 flex flex-wrap justify-end gap-2">
+        <BuildSession key={'build-' + state.epoch} startWorkout={startWorkout} gymOnly />
         <QuickSkillLog key={state.epoch} gymOnly resumeId={quickResumeId} onClose={onQuickClose} />
       </div>}
       {!gymOnly && mode === 'skills' && !entryPreset ? (

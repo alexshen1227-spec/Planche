@@ -15,7 +15,7 @@ import { needsYouthWarmup, youthWarmup, YOUTH_WARMUP_NOTE } from './youthWarmup'
 import { conservative } from '../lib/gym/draft'
 import { hold, reps } from './blocks'
 import { EXERCISE_BY_ID } from './exercises'
-import { skillOfStep, STEP_BY_ID, stepAfter, stepBefore } from './progressions'
+import { skillOfStep, STEP_BY_ID, stepAfter, stepBefore, stepForKeyExercise } from './progressions'
 import { defaultSurface, equipmentLabel, equipmentPhrase, kitNeedsPhrase } from './equipment'
 import { PRESS_LADDER, pressingChoiceFor } from './pressing'
 import { missingKit, ownsKit, SKILLS } from './skills'
@@ -31,10 +31,12 @@ import { strictPracticeBlock, recentPushups, skillPullupBlocks, type PushupEvide
 import { firstPikeProgress, pikePreparationCue, pikeWorkingBlock } from '../lib/pikeProgression'
 import { leadInSecondsFor, stopLatencySecondsFor } from '../lib/sessionTiming'
 import { adaptiveTarget, workingTargetSec } from '../lib/workingTarget'
-import { skillView, wholeState } from '../lib/skills'
+import { skillView, stepOfSkill, wholeState } from '../lib/skills'
+import { readSkillRoutine, routineBlock } from '../lib/skillRoutine'
 import { lineupFor, type LineupEntry } from '../lib/lineup'
 import { atPlanPlace, skillWorkoutKit, skillWorkoutSurface } from '../lib/plan/trainingPlace'
 import { holdRestWindow, recentGymWork } from '../lib/plan/restWindow'
+import { restFamilyOf } from '../lib/plan/load'
 import { equivalentGymExercise } from './gym/exercises'
 
 const DAY = 86_400_000
@@ -1002,7 +1004,7 @@ export function restrictTemplate(workout: Workout, plan: CoachPlan): Workout {
   if (!reduced && volume >= 0.999) return workout
 
   const blocks = workout.blocks.map((block) => {
-    if (block.section === 'warmup' || block.section === 'cooldown') return block
+    if (!block.userPlanned && (block.section === 'warmup' || block.section === 'cooldown')) return block
     const loaded = upperLoaded(block.exerciseId)
     const targetFactor = reduced && loaded ? 0.8 : 1
     // Only ever lowers: a 2s hold must not become a 3s one on a reduced day.
@@ -2422,6 +2424,56 @@ export function finalizeWorkoutWithPlan(
   return finalizeFromPlan(state, request, planForToday(built, now, freshCheckIn, request), now, freshCheckIn)
 }
 
+/** A personal plan specifies working sets itself. Apply today's readiness once, before expanding sides. */
+function personalSession(state: AppState, request: WorkoutRequest, plan: CoachPlan, now: number): Workout {
+  const routine = readSkillRoutine(request.routine)
+  const work = routine?.items.map(routineBlock) ?? []
+  const kit = state.profile.equipment
+  if (!routine || work.some((b) => !hasEquipmentFor(b.exerciseId, kit))) {
+    return { ...painSafeRecoveryWorkout(), adjustments: ['Check the exercises and equipment in your saved routine before starting it.'] }
+  }
+  const skills = [...new Set(work.flatMap((block) => block.skill ? [block.skill] : []))]
+  const warmup: Block[] = []
+  const notes: string[] = []
+  const extended = plan.warmup === 'extended'
+  const required = skills.some((s) => needsYouthWarmup(state.profile, s, now))
+  if (routine.warmup || extended || required) {
+    for (const skill of skills) {
+      const first = work.find((b) => b.skill === skill)!
+      const step = stepForKeyExercise(first.exerciseId)?.id ?? stepOfSkill(state, skill)
+      const seconds = first.target.kind === 'hold' ? first.target.sec : undefined
+      const prep = skill === 'planche' ? warmupFor(step, plan.warmup) : skillWarmup(skill, step, plan.warmup, seconds)
+      if (skill === 'planche' && seconds) scaleLeanPrimer(prep, step, seconds)
+      for (const b of youthWarmup(state.profile, skill, step, prep, seconds, now)) {
+        if (!hasEquipmentFor(b.exerciseId, kit)) continue
+        // Very short personal holds can fall below the standard primer's minimum.
+        if (b.target.kind === 'hold') {
+          const matching = work.find((w) => w.exerciseId === b.exerciseId)
+          if (matching?.target.kind === 'hold') b.target = hold(Math.min(b.target.sec, Math.ceil(matching.target.sec / 2)))
+        }
+        const prior = warmup.find((w) => w.exerciseId === b.exerciseId)
+        if (prior) prior.sets = Math.max(prior.sets, b.sets)
+        else warmup.push(b)
+      }
+    }
+    if (!warmup.length) warmup.push(
+      { exerciseId: 'arm-circles', section: 'warmup', sets: 1, target: reps(10), restSec: 10 },
+      { exerciseId: 'wrist-circles', section: 'warmup', sets: 1, target: reps(10), restSec: 10 },
+    )
+    if (!routine.warmup) notes.push(required ? 'Skill preparation stays in this session for your age setting.' : 'Today’s check-in calls for a longer warm-up.')
+  }
+  const title = ['Quick Log', 'Deload Flow'].includes(routine.name) ? routine.name + ' · Custom' : routine.name
+  const original: Workout = { id: 'personal-session', name: title, kind: 'template', skills, minutes: 0,
+    focus: 'Your exercises in your order. Keep each set controlled and stop if it hurts.', blocks: [...warmup, ...work] }
+  const scaled = restrictTemplate(original, plan)
+  if (scaled.id !== original.id) notes.push(plan.insideRest
+    ? 'Recent training calls for lighter practice. The saved routine keeps its original targets.'
+    : 'The coach adjusted today’s practice for readiness. Your saved routine stays the same.')
+  const blocks = withSides(scaled.blocks)
+  return { ...scaled, blocks, adjustments: notes,
+    minutes: estimateMinutes(blocks, state.settings.stopLatencySec, state.settings.phoneWithinReach) }
+}
+
 /**
  * The kit available for this build (`WorkoutRequest.kit`): when it names
  * anything it REPLACES the athlete's own list for this build only, with the
@@ -2527,6 +2579,20 @@ export function finalizeFromPlan(
   const maximal = request.source === 'test' || request.source === 'micro'
   if (maximal) request = maximalRequestAt(original, request, now)
   const whole = withRequestKit(original, request, now)
+  if (request.source === 'template' && request.routine) {
+    const blocks = readSkillRoutine(request.routine)?.items.map(routineBlock) ?? []
+    const skills = [...new Set(blocks.flatMap((b) => b.skill ? [b.skill] : []))]
+    const recoverySkills = new Set<SkillId>()
+    for (const b of blocks) {
+      const category = EXERCISE_BY_ID[b.exerciseId].category
+      const family = restFamilyOf(b) ?? category
+      const skill = family === 'push' ? 'planche' : family === 'pull' ? 'frontlever' : b.skill
+      if (skill) recoverySkills.add(skill)
+    }
+    const recovery = [...recoverySkills].flatMap((skill) => holdRestWindow(original, skill, now) ?? [])
+      .sort((a, b) => a.hours - b.hours)[0]
+    request = { ...request, skills, insideRest: recovery }
+  }
   const lineup = lineupFor(whole, request, now, freshCheckIn)
   const lead = lineup[0].skill
   if (maximal) {
@@ -2577,6 +2643,8 @@ export function finalizeFromPlan(
       adjustments.push(...kit.notes)
       workout = { ...test, blocks: kit.blocks, minutes: estimateMinutes(kit.blocks, state.settings.stopLatencySec, state.settings.phoneWithinReach) }
     }
+  } else if (request.source === 'template' && request.routine) {
+    workout = personalSession(whole, request, plan, now)
   } else if (request.source === 'template') {
     const chosen = TEMPLATE_BY_ID[request.templateId ?? '']
     if (!chosen) {

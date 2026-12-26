@@ -37,7 +37,7 @@ import type { Block, FormRating, Workout } from '../types'
  * short holds, and the opener was cut mid-session.
  */
 export function adjustsSetToSet(
-  block: Pick<Block, 'light' | 'role' | 'section' | 'sets'>,
+  block: Pick<Block, 'light' | 'role' | 'section' | 'sets' | 'userPlanned'>,
   workoutKind: Workout['kind'],
   perSide: boolean,
 ): boolean {
@@ -45,6 +45,8 @@ export function adjustsSetToSet(
     workoutKind === 'test' ||
     // A minimum dose's holds are short on purpose; longer is not the point.
     workoutKind === 'micro' ||
+    // The athlete set this target explicitly. Readiness has already been applied at check-in.
+    block.userPlanned ||
     block.light ||
     block.role === 'attempt' ||
     block.role === 'bridge' ||

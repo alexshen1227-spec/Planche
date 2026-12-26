@@ -19,7 +19,18 @@ export interface ChangeEntry {
 export const CHANGELOG: ChangeEntry[] = [
   {
     date: '2026-12-26',
-    title: 'Build your own calisthenics session',
+    title: 'Run your own routine with timers and form checks',
+    area: 'training',
+    notes: [
+      'Open Build a session in Train to pick your calisthenics exercises, set their order and choose sets, seconds or reps, and rest. Save a routine to run it again.',
+      'Review the plan and choose whether to film supported sets. Each exercise shows whether you can use the form judge, review a replay or just use the timer.',
+      'Start session opens the usual guided player with your check-in, lead-in, timers, rest and session history. Your filming choices apply to this run only.',
+      'Quick log is still available when you want to record sets as you go.',
+    ],
+  },
+  {
+    date: '2026-12-26',
+    title: 'Quick log for calisthenics',
     area: 'training',
     notes: [
       'In Train, open Calisthenics and choose Quick log. Name your session, find an exercise and pick how many sets to line up. You can also choose each exercise as you go.',

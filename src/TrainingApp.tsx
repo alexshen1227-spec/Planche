@@ -198,7 +198,7 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
     // Asked on every kind of session when due — a check-in before a template
     // still feeds the rails and the record. A test always asks: a maximal
     // effort needs today's answer, not last week's.
-    setAskCheckIn(Boolean(request.resumeSessionId) || request.source === 'test' || plan.askCheckIn)
+    setAskCheckIn(Boolean(request.resumeSessionId || request.routine) || request.source === 'test' || plan.askCheckIn)
     setCheckInContext(checkInContextFor(plan))
     setActiveWorkout(workout)
   }

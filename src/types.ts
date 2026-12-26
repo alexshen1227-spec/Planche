@@ -466,8 +466,25 @@ export type BlockRole =
   | 'core'
   | 'mobility'
 
+/** One line in a personal routine. Sets are per side, before the player expands them. */
+export interface SkillExercisePlan {
+  exerciseId: string
+  sets: number
+  target: number
+  restSec: number
+  firstSide?: 'left' | 'right'
+}
+
+export interface SkillRoutine {
+  name: string
+  warmup: boolean
+  items: SkillExercisePlan[]
+}
+
 export interface Block {
   exerciseId: string
+  /** Keep explicitly chosen work resumable even when it is a stretch or prep drill. */
+  userPlanned?: true
   sets: number
   target: BlockTarget
   restSec: number
@@ -511,6 +528,10 @@ export interface WorkoutRequest {
   /** `micro` is the minimum dose: a few short maximal holds for a day a session will not happen. */
   source: 'auto' | 'template' | 'test' | 'micro'
   templateId?: string
+  /** A snapshot, so a check-in or reload runs exactly the selected personal routine. */
+  routine?: SkillRoutine
+  /** Per-run choices only. Saved routines never turn filming on by themselves. */
+  routineCamera?: { film: boolean; autoAnalyze: boolean }
   stepId?: StepId
   /** One-off shorter budget for today. Absent = the profile default. */
   minutes?: number
@@ -783,6 +804,8 @@ export type LineupRole = 'lead' | 'partner' | 'maintenance' | 'practice'
 
 export interface SkillRemainder {
   blocks: Block[]
+  /** Continue this session with its own camera choices, including an explicit opt-out. */
+  routineCamera?: WorkoutRequest['routineCamera']
   recovery?: true
   skills?: SkillId[]
   lineup?: Workout['lineup']
@@ -971,6 +994,8 @@ export interface AppState {
   fieldTimes?: Record<string, number>
   /** Deleted session ids, so a stale tab cannot resurrect them. Capped. */
   deletedSessionIds?: string[]
+  /** Personal guided sessions, keyed by id so two devices can keep different routines. */
+  skillRoutines?: Record<string, SkillRoutine>
   /** Joint reports kept independently of sessions. Oldest first, capped. */
   symptoms?: SymptomEvent[]
   /** Remembered per-exercise setup, so assistance is asked once rather than every set. */

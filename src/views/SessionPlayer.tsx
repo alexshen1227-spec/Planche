@@ -45,7 +45,7 @@ import { sfx, speak, buzz } from '../lib/audio'
 import { confetti } from '../lib/confetti'
 import { useWakeLock } from '../lib/wakeLock'
 import { clearDraft, loadDraft, restoredAttemptReport, restoredSessionSetup, saveDraft, type SessionDraft } from '../lib/draft'
-import { countsSkillDay, plannedMainRounds, remainingSkillWork, skillPlanVersion } from '../lib/skillSession'
+import { countsSkillDay, plannedMainRounds, remainingSkillWork, resumableBlock, skillPlanVersion } from '../lib/skillSession'
 import { isMaximumRound } from '../lib/resumeSkillWorkout'
 import { conservative } from '../lib/gym/draft'
 import { endTheDay, rememberNextBlock } from '../lib/plan/nextBlock'
@@ -485,7 +485,9 @@ export function SessionPlayer({
    * clip back, so the "turn the phone" prompt stands down.
    */
   const [previewOnItsSide, setPreviewOnItsSide] = useState(false)
-  const [cameraOn, setCameraOn] = useState(restoredSetup.cameraOn)
+  const cameraChoice = supplied.request?.routineCamera
+  const [cameraOn, setCameraOn] = useState(resumeFrom?.cameraOn ?? cameraChoice?.film ?? restoredSetup.cameraOn)
+  const autoAnalyze = cameraChoice?.autoAnalyze ?? state.settings.autoAnalyze
   /**
    * Whether the athlete had to climb out of the position and walk to the phone
    * to stop the last hold.
@@ -731,8 +733,8 @@ export function SessionPlayer({
   // so an automatic check lands right after the clip instead of stalling on
   // the model load.
   useEffect(() => {
-    if (wantsFilm && state.settings.autoAnalyze && exercise && isFilmable(exercise.id) && !isReviewOnly(exercise.id)) warmDetector()
-  }, [wantsFilm, state.settings.autoAnalyze, exercise?.id])
+    if (wantsFilm && autoAnalyze && exercise && isFilmable(exercise.id) && !isReviewOnly(exercise.id)) warmDetector()
+  }, [wantsFilm, autoAnalyze, exercise?.id])
 
   // Shared 100ms clock (also keeps the header session-elapsed ticking).
   useEffect(() => {
@@ -1639,13 +1641,14 @@ export function SessionPlayer({
     const endedAt = endedAtRef.current || savedAt
     const partial = finishedEarly || logs.length < totalSets || Boolean(workout.deferredBlocks?.length)
     let remaining = partial && !attemptReport && workout.kind !== 'micro' && !(reviewOlderMaximum && workout.kind === 'test')
-      ? remainingSkillWork({ ...workout, request: { source: workout.kind, ...workout.request, surface },
+      ? remainingSkillWork({ ...workout, request: { source: workout.kind, ...workout.request, surface,
+          ...(cameraChoice ? { routineCamera: { film: cameraOn, autoAnalyze } } : {}) },
         blocks: workout.blocks.map((b, i) => blockAt(i, logs) ?? b) }, logs, blockLogAts, skippedByBlock,
         (b) => practiceBySide.get(b.exerciseId)?.firstSide ?? 'left')
       : undefined
     if (remaining && reviewOlderMaximum) {
       const practice = remaining.blocks.filter((b) => !isMaximumRound(b))
-      remaining = practice.some((b) => b.section !== 'warmup' && b.section !== 'cooldown') ? { ...remaining, blocks: practice } : undefined
+      remaining = practice.some(resumableBlock) ? { ...remaining, blocks: practice } : undefined
     }
     const current = getState()
     const original = workout.continuation && current.sessions.find((s) => s.id === workout.continuation!.id)
@@ -1790,7 +1793,7 @@ export function SessionPlayer({
     if (attemptReport || painReportedIn(next, session)) return
     if (ev.unlockedStep) confetti(2)
     else if (ev.prs.length > 0 || rungs.length > 0) confetti(1)
-  }, [workout, state, logs, rpe, notes, dispatch, getState, onExit, checkIn, finishedEarly, totalSets, blockLogAts, blockAt, attemptReport, skippedByBlock, skippedRounds, practiceBySide, canEdit, sessionId, openedEpoch, revisingOnly, recorder, reviewOlderMaximum, surface])
+  }, [workout, state, logs, rpe, notes, dispatch, getState, onExit, checkIn, finishedEarly, totalSets, blockLogAts, blockAt, attemptReport, skippedByBlock, skippedRounds, practiceBySide, canEdit, sessionId, openedEpoch, revisingOnly, recorder, reviewOlderMaximum, surface, cameraChoice, cameraOn, autoAnalyze])
 
   // Keyboard shortcuts.
   useEffect(() => {
@@ -1976,7 +1979,7 @@ export function SessionPlayer({
         videoInterval={video}
         onVideoInterval={(interval) => applyVideoInterval(log.at, interval)}
         value={log.form}
-        autoRun={state.settings.autoAnalyze}
+        autoRun={autoAnalyze}
         restReportAction={rest}
         onReportOpenChange={setProblemReportOpen}
         onReviewOpenChange={setReviewOpen}
@@ -2039,7 +2042,13 @@ export function SessionPlayer({
 
   function body() {
     if (phase === 'intro') {
-      const sections = [...new Set(workout.blocks.map((b) => b.section))]
+      // A routine can return to a hold after strength work. Keep the preview in playback order.
+      const sections: Block[][] = []
+      for (const b of workout.blocks) {
+        const previous = sections.at(-1)
+        if (previous?.[0].section === b.section) previous.push(b)
+        else sections.push([b])
+      }
       const primaryTarget = primaryTargetBlock(workout)
       const primaryExercise = primaryTarget ? EXERCISE_BY_ID[primaryTarget.exerciseId] : undefined
       // Say up front that filming happens — it only appears once the main
@@ -2210,15 +2219,13 @@ export function SessionPlayer({
               </div>
             </div>
             <div className="mt-4 space-y-4 border-t border-line pt-4">
-              {sections.map((sec) => (
-                <div key={sec}>
+              {sections.map((group, index) => (
+                <div key={index}>
                   <div className="mb-1.5 text-caption font-semibold uppercase tracking-wide text-ink3">
-                    {SECTION_LABEL[sec]}
+                    {SECTION_LABEL[group[0].section]}
                   </div>
                   <div className="space-y-1">
-                    {workout.blocks
-                      .filter((b) => b.section === sec)
-                      .map((b, i) => {
+                    {group.map((b, i) => {
                         const ex = EXERCISE_BY_ID[b.exerciseId]
                         const label = blockLabel(b)
                         // In a mixed session, say whose work each skill block is.
