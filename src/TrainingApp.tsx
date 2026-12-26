@@ -79,6 +79,7 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
   const { state, dispatch, isHistoryCurrent } = useStore()
   const [tab, setTabNow] = useState<Tab>('home')
   const [gymEntry, setGymEntry] = useState<GymEntry | null>(null)
+  const [quickResumeId, setQuickResumeId] = useState<string>()
   // A transition keeps the current screen on show while a lazy one loads,
   // rather than flashing a placeholder over the whole page.
   const setTab = (next: Tab) => startTransition(() => setTabNow(next))
@@ -106,6 +107,12 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
       const chosen = (event as CustomEvent<Pick<OpenBackupWorkout, 'kind' | 'id'>>).detail
       if (!chosen) return
       event.preventDefault()
+      if (chosen.kind === 'quickSkill') {
+        setGymEntry(null)
+        setQuickResumeId(chosen.id)
+        startTransition(() => setTabNow('train'))
+        return
+      }
       if (chosen.kind === 'gym') {
         setGymEntry({ openDraftId: chosen.id })
         startTransition(() => setTabNow('train'))
@@ -278,7 +285,8 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
               }}
             />
           ) : null}
-          {tab === 'train' ? <Train startWorkout={startWorkout} entryPreset={gymEntry} onEntryUsed={() => setGymEntry(null)} onGymWorkoutChange={setGymWorkoutOpen} /> : null}
+          {tab === 'train' ? <Train startWorkout={startWorkout} entryPreset={gymEntry} onEntryUsed={() => setGymEntry(null)}
+            quickResumeId={quickResumeId} onQuickClose={() => setQuickResumeId(undefined)} onGymWorkoutChange={setGymWorkoutOpen} /> : null}
           {tab === 'path' ? <Path startWorkout={startWorkout} initialSkill={practiceSkill} /> : null}
           {tab === 'library' ? <Library /> : null}
           {tab === 'stats' ? <Stats focusSessionId={focusSessionId} onFocused={() => setFocusSessionId(null)} /> : null}

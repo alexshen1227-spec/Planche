@@ -55,7 +55,7 @@ import { WALK_BACK_MAX_SEC, WALK_BACK_MIN_SEC } from './sessionTiming'
 import { goalHistoryOf, goalHistoryWith, mergeGoalHistory, sanitizeGoalHistory } from './stats'
 import { activeSkills, addTrack, trackOf, trackedSkills, withTrack } from './skills'
 
-import { OUTSIDE_DRAFT_KEY, OUTSIDE_WRITER_KEY, SETUP_DRAFT_KEY, STORAGE_KEY } from './storageKeys'
+import { OUTSIDE_DRAFT_KEY, OUTSIDE_WRITER_KEY, QUICK_SKILL_DRAFT_KEY, QUICK_SKILL_WRITER_KEY, SETUP_DRAFT_KEY, STORAGE_KEY } from './storageKeys'
 import { reconcileAssistedRecords } from './records'
 const THEME_KEY = 'planchelab.theme'
 /** Kept so a bad migration is recoverable rather than terminal. */
@@ -73,7 +73,8 @@ export { SETUP_DRAFT_KEY } from './storageKeys'
  * the gym session in progress, and the note of what follows today's opener.
  * Each belongs to one dataset, so a reset or an import takes them with it.
  */
-const UNFINISHED_WORK_KEYS = ['planchelab.skillWriter', 'planchelab.gymWriter', OUTSIDE_WRITER_KEY, DRAFT_KEY, SETUP_DRAFT_KEY, OUTSIDE_DRAFT_KEY, 'planchelab.gymDraft', 'planchelab.nextBlock', 'planchelab.dayMarks', 'planchelab.todayChoice']
+const UNFINISHED_WORK_KEYS = ['planchelab.skillWriter', 'planchelab.gymWriter', OUTSIDE_WRITER_KEY, QUICK_SKILL_WRITER_KEY,
+  DRAFT_KEY, SETUP_DRAFT_KEY, OUTSIDE_DRAFT_KEY, QUICK_SKILL_DRAFT_KEY, 'planchelab.gymDraft', 'planchelab.nextBlock', 'planchelab.dayMarks', 'planchelab.todayChoice']
 /** How long a burst of changes waits before the mirror is written. */
 const MIRROR_DEBOUNCE_MS = 1500
 /** A birth year past this is not a year; before it, the stored year is kept whatever the clock says. */
@@ -684,6 +685,7 @@ function sanitizeSessions(
         ? { pausedMs: clampNum(c.pausedMs, 0, Math.max(0, endedAt - startedAt), 0) }
         : {}),
       workoutName: typeof c.workoutName === 'string' ? c.workoutName : 'Session',
+      ...(c.workoutName === 'Quick Log' && typeof c.quickName === 'string' && c.quickName.trim() ? { quickName: c.quickName.trim().slice(0, 60) } : {}),
       workoutKind: c.workoutKind === 'template' || c.workoutKind === 'test' || c.workoutKind === 'micro' ? c.workoutKind : 'auto',
       // The top-level step is the planche's; another road's step here is not one.
       stepId: isStepOf(c.stepId, 'planche') ? c.stepId : 'foundations',

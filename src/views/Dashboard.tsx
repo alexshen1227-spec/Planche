@@ -70,7 +70,7 @@ import { OpenGymWorkout, PartialWorkout } from '../components/gym/PartialWorkout
 import { PartialSkillWorkout } from '../components/plan/PartialSkillWorkout'
 import { OvernightWorkout } from '../components/plan/OvernightWorkout'
 import { savedWorkout } from '../lib/plan/savedWorkout'
-import { skillVisitsBetween } from '../lib/skillSession'
+import { skillSessionName, skillVisitsBetween } from '../lib/skillSession'
 import { gymVisitsBetween } from '../lib/gym/performedVisits'
 import { startOfDay } from '../lib/plan/restWindow'
 import { GymHistory } from '../components/gym/GymHistory'
@@ -1275,7 +1275,7 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
             return (
               <div key={s.id} className="card-int rounded-inner border border-line bg-surface p-4 shadow-card">
                 <div className="flex items-baseline justify-between gap-2">
-                  <div className="truncate text-body font-semibold text-ink">{s.workoutName === 'Quick Log' ? 'Outside practice' : s.workoutName}</div>
+                  <div className="truncate text-body font-semibold text-ink">{skillSessionName(s)}</div>
                   <div className="shrink-0 text-footnote text-ink3">{fmtDate(s.startedAt)}</div>
                 </div>
                 <div className="mt-1 text-footnote text-ink2 tnum">

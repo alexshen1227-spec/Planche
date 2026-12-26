@@ -715,6 +715,8 @@ export interface Session {
   /** Time the app was backgrounded or closed during this session. */
   pausedMs?: number
   workoutName: string
+  /** Display title for a self-directed session. Keep the Quick Log marker for coaching and verification. */
+  quickName?: string
   workoutKind: Workout['kind']
   stepId: StepId
   sets: SetLog[]

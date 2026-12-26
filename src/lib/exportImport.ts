@@ -167,8 +167,9 @@ export function dataOnDevice(state: AppState): ReplacedData {
 
 function csvCell(v: string | number | undefined): string {
   if (v === undefined) return ''
-  const s = String(v)
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  // Session and place names can be entered by the athlete or come from a backup.
+  const s = typeof v === 'string' && /^\s*[=+@-]/.test(v) ? "'" + v : String(v)
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
 /**
@@ -185,7 +186,7 @@ export function setsCsv(state: AppState): string {
       rows.push([
         new Date(set.at).toISOString(),
         'skill',
-        s.workoutName,
+        s.quickName ?? s.workoutName,
         places.get(set.placeId ?? s.placeId ?? '') ?? '',
         set.exerciseId,
         set.section,

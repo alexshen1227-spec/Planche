@@ -1,9 +1,10 @@
 import type { AppState } from '../types'
 import { hasPendingHold, hasSavedSkillWork, MAX_EMPTY_DRAFT_AGE_MS, SKILL_DRAFT_KEY, type SessionDraft } from './draft'
 import { GYM_DRAFT_KEY, type GymDraft } from './gym/draft'
+import { DEFAULT_QUICK_NAME, readQuickSkillDraft } from './quickSkillLog'
 
 export interface OpenBackupWorkout {
-  kind: 'gym' | 'skill'
+  kind: 'gym' | 'skill' | 'quickSkill'
   id: string
   name: string
   sets: number
@@ -44,6 +45,12 @@ export function openBackupWorkouts(state: AppState, now = Date.now()): OpenBacku
       }
     }
   } catch { /* An unreadable snapshot cannot be resumed by its player. */ }
+  const quick = readQuickSkillDraft(state)
+  if (quick) {
+    result.push({ kind: 'quickSkill', id: quick.id, name: quick.name.trim() || DEFAULT_QUICK_NAME,
+      sets: quick.rows.filter((row) => row.at !== undefined).length, resumable: true,
+      ...(quick.timerAt !== undefined ? { pendingHold: true } : {}), snapshot: JSON.stringify(quick) })
+  }
   return result
 }
 

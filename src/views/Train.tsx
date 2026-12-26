@@ -1,4 +1,5 @@
 import { OutsideSkillLog } from '../components/OutsideSkillLog'
+import { QuickSkillLog } from '../components/QuickSkillLog'
 import { GymHub } from '../components/gym/GymHub'
 import { conservative } from '../lib/gym/draft'
 import { weekForChoice } from '../lib/plan/currentWeek'
@@ -89,7 +90,9 @@ function requestKey(request: WorkoutRequest): string {
   return `${request.source}:${request.templateId ?? ''}:${request.stepId ?? ''}:${request.minutes ?? ''}:${(request.skills ?? []).join('+')}:${request.focus ?? ''}`
 }
 
-function SkillsTrain({ startWorkout }: { startWorkout: (request: WorkoutRequest) => void }) {
+function SkillsTrain({ startWorkout, quickResumeId, onQuickClose }: {
+  startWorkout: (request: WorkoutRequest) => void; quickResumeId?: string; onQuickClose?: () => void
+}) {
   const { state } = useStore()
   const [previewRequest, setPreviewRequest] = useState<WorkoutRequest | null>(null)
   const todayKey = useToday()
@@ -225,7 +228,10 @@ function SkillsTrain({ startWorkout }: { startWorkout: (request: WorkoutRequest)
           <h1 className="font-display text-[28px] font-bold text-ink">Train</h1>
           <p className="mt-0.5 text-body text-ink2">Guided sessions with timers, rest and automatic logging.</p>
         </div>
-        <OutsideSkillLog key={state.epoch} />
+        <div className="flex flex-wrap gap-2">
+          <QuickSkillLog key={state.epoch} resumeId={quickResumeId} onClose={onQuickClose} />
+          <OutsideSkillLog key={'outside-' + state.epoch} />
+        </div>
       </div>
 
       {/* Recommended */}
@@ -537,16 +543,19 @@ const TRAIN_MODE_KEY = 'planchelab.trainMode'
  * coach's session exactly as before; the gym side builds from the place the
  * athlete is at. Which one shows is remembered per device.
  */
-export function Train({ startWorkout, entryPreset, onEntryUsed, onGymWorkoutChange }: {
+export function Train({ startWorkout, entryPreset, onEntryUsed, onGymWorkoutChange, quickResumeId, onQuickClose }: {
   startWorkout: (request: WorkoutRequest) => void
   entryPreset?: GymEntry | null
   onEntryUsed?: () => void
   onGymWorkoutChange?: (open: boolean) => void
+  quickResumeId?: string
+  onQuickClose?: () => void
 }) {
   const { state } = useStore()
   const gymOnly = state.gym?.prefs?.goals.skills === 0
   const [mode, setMode] = useState<'skills' | 'gym'>(() => {
     if (entryPreset || gymOnly) return 'gym'
+    if (quickResumeId) return 'skills'
     try {
       return localStorage.getItem(TRAIN_MODE_KEY) === 'gym' ? 'gym' : 'skills'
     } catch {
@@ -582,8 +591,11 @@ export function Train({ startWorkout, entryPreset, onEntryUsed, onGymWorkoutChan
           { value: 'gym', label: 'Gym' },
         ]}
       /> : null}
+      {gymOnly && <div className="mb-4 flex justify-end">
+        <QuickSkillLog key={state.epoch} gymOnly resumeId={quickResumeId} onClose={onQuickClose} />
+      </div>}
       {!gymOnly && mode === 'skills' && !entryPreset ? (
-        <SkillsTrain startWorkout={startWorkout} />
+        <SkillsTrain startWorkout={startWorkout} quickResumeId={quickResumeId} onQuickClose={onQuickClose} />
       ) : (
         <GymHub preset={entryPreset ?? gymPreset} onWorkoutChange={onGymWorkoutChange} onPresetUsed={() => {
           setGymPreset(null)

@@ -11,6 +11,10 @@ import { savedWorkout } from './plan/savedWorkout'
 const isWorking = (section: Block['section']) => section !== 'warmup' && section !== 'cooldown'
 const countsWorkingRound = (set: SetLog) => isWorking(set.section) && set.value > 0
 
+export function skillSessionName(session: Session): string {
+  return session.quickName ?? (session.workoutName === 'Quick Log' ? 'Outside practice' : session.workoutName)
+}
+
 export function skillPlanVersion(session: Session): number {
   return Math.max(session.endedAt, session.prescriptionUpdatedAt ?? 0)
 }

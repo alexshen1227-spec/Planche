@@ -16,7 +16,7 @@ import {
   sessionDurationSec,
 } from '../lib/stats'
 import { coachTodayLabel } from '../lib/coachLabel'
-import { skillSessionPlaces } from '../lib/skillSession'
+import { skillSessionName, skillSessionPlaces } from '../lib/skillSession'
 import { usePlanClock } from '../lib/plan/usePlanClock'
 import { useToday } from '../lib/useToday'
 import { holdTotalCaption } from '../lib/sessionSummary'
@@ -1203,14 +1203,14 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2.5">
-                      <span className="text-body font-semibold text-ink">{s.workoutName === 'Quick Log' ? 'Outside practice' : s.workoutName}</span>
+                      <span className="min-w-0 break-words text-body font-semibold text-ink">{skillSessionName(s)}</span>
                       <span className="text-footnote text-ink3">
                         {fmtDate(s.startedAt)} · {fmtTime(s.startedAt)}{places.length ? ` · ${places.join(' / ')}` : ''}
                       </span>
                     </div>
                     <div className="mt-0.5 text-footnote text-ink2 tnum">
                       {workingSkillSets(s)} working set{workingSkillSets(s) === 1 ? '' : 's'} · {skillHoldSecOf(s.sets)}s
-                      skill hold time{s.workoutName === 'Quick Log' ? '' : ' · ' + fmtClock(sessionDurationSec(s))}
+                      skill hold time{s.workoutName === 'Quick Log' && !s.quickName ? '' : ' · ' + fmtClock(sessionDurationSec(s))}
                       {s.rpe ? ` · RPE ${s.rpe}` : ''}
                       {s.completion === 'partial' ? (
                         <span className="ml-1.5 rounded-full border border-line bg-raised px-2 py-0.5 text-caption font-medium text-ink3">

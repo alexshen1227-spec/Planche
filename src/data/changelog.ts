@@ -18,6 +18,17 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    date: '2026-12-26',
+    title: 'Build your own calisthenics session',
+    area: 'training',
+    notes: [
+      'In Train, open Calisthenics and choose Quick log. Name your session, find an exercise and pick how many sets to line up. You can also choose each exercise as you go.',
+      'Time a hold or enter a result, then tap Log set. Mix holds and reps, record each side and keep track of your surface, assistance and effort. Tap a logged set to correct it before you finish.',
+      'Close Quick log and resume on this device. Finish session saves the sets you actually logged together in History. Reuse a session brings back the order and setup with blank results.',
+      'Already finished training? Log outside practice still lets you enter the time and place afterward. Both kinds of logs count toward training load and stay separate from guided skill checks.',
+    ],
+  },
+  {
     date: '2026-12-14',
     title: 'Fairer “Next time” weights, and progress past the heaviest weight here',
     area: 'training',

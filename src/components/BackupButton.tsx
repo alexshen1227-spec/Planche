@@ -42,7 +42,7 @@ export function BackupButton({ children, className, logsOnly = false }: {
           setReview(null)
           const request = new CustomEvent(BACKUP_RESUME_EVENT, { detail: { kind: w.kind, id: w.id }, cancelable: true })
           if (window.dispatchEvent(request)) pushToast('Return to your workout to finish and save it, then download your backup.', 'info')
-        }}>Open {w.kind === 'gym' ? 'gym' : 'calisthenics'} workout</Button>)}
+        }}>{w.kind === 'quickSkill' ? 'Open calisthenics quick log' : w.kind === 'gym' ? 'Open gym workout' : 'Open calisthenics workout'}</Button>)}
         <Button variant="secondary" full disabled={busy} onClick={() => void save(review)}>Download without open workouts</Button>
         <Button variant="ghost" full disabled={busy} onClick={() => setReview(null)}>Cancel</Button>
       </div>

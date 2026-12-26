@@ -6,7 +6,7 @@ import { roomIn } from '../lineup'
 import { activeSkills, stepOfSkill } from '../skills'
 import { WEEKDAY_NAMES } from '../weekPlan'
 import { skillFamily, type WeekAhead } from './planner'
-import { skillSessionPlaces, skillVisitsBetween } from '../skillSession'
+import { skillSessionName, skillSessionPlaces, skillVisitsBetween } from '../skillSession'
 import { workingSkillSets } from '../progressTotals'
 import { gymVisitsBetween } from '../gym/performedVisits'
 import { dayKey } from '../time'
@@ -63,7 +63,7 @@ export function recordedTrainingDay(state: AppState, now: number) {
       const place = locations.find((p) => p.id === (set.placeId ?? s.placeId))
       if (place) trained.places.add(place.name)
     }
-    return { id: s.id, kind: 'skill' as 'skill' | 'gym', at, name: s.workoutName, places: skillSessionPlaces(s, locations, sets),
+    return { id: s.id, kind: 'skill' as 'skill' | 'gym', at, name: skillSessionName(s), places: skillSessionPlaces(s, locations, sets),
       sets: workingSkillSets({ sets }), partial: s.completion === 'partial' }
   })
   for (const { session: s, at, workingSets } of gymVisitsBetween(state.gym?.sessions ?? [], from, now + 1)) {

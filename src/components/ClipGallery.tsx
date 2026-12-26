@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AppState, FormCheck, Session, SetLog } from '../types'
 import { CLIP_LIBRARY_CHANGED, listClips, getClipBlob, deleteClip, type ClipMeta } from '../lib/clips'
 import { chooseClipPin } from '../lib/highlights'
+import { skillSessionName } from '../lib/skillSession'
 import { analyseClip, emptyResult, friendlyResult, type PoseFormResult } from '../lib/poseForm'
 import { useStore } from '../lib/store'
 import { EXERCISE_BY_ID } from '../data/exercises'
@@ -174,7 +175,7 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
             {owner ? (
               <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-raised px-2 py-1.5 text-[12px] text-ink2">
                 <span className="min-w-0">
-                  From {owner.session.workoutName} · {amount(c, owner)}
+                  From {skillSessionName(owner.session)} · {amount(c, owner)}
                   {owner.set.side ? ` · ${owner.set.side}` : ''}
                   {owner.set.form?.confirmed ? (
                     <span className="text-ink3"> · rated {owner.set.form.rating}</span>
@@ -254,7 +255,7 @@ export function ClipGallery({ exerciseId }: { exerciseId: string }) {
                 {reviewOwner.set.kind === 'reps'
                   ? `${reviewOwner.set.value} rep${reviewOwner.set.value === 1 ? '' : 's'}`
                   : fmtHold(reviewOwner.set.value)}{' '}
-                · {reviewOwner.session.workoutName} on {fmtDate(reviewOwner.session.startedAt)}.{' '}
+                · {skillSessionName(reviewOwner.session)} on {fmtDate(reviewOwner.session.startedAt)}.{' '}
                 {reviewOwner.set.kind === 'reps'
                   ? 'Your answer below is saved to this set, and the push-up line is recalculated from it.'
                   : 'A check run here is saved to this set as a camera reading; only your own answer below confirms it, and records are recalculated from it.'}
