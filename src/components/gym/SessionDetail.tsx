@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { GYM_EXERCISE_BY_ID } from '../../data/gym/exercises'
+import { EXERCISE_BY_ID } from '../../data/exercises'
 import { allowsUnloaded, countUnit, countWord } from '../../lib/gym/progression'
 import { doubtedLoad, maxCountFor } from '../../lib/gym/state'
 import { conservative } from '../../lib/gym/draft'
@@ -24,6 +25,7 @@ function when(at: number): string {
 export function SessionDetail({ session, onClose, exerciseId, reviewedAt }: { session: GymSession; onClose: () => void; exerciseId?: string; reviewedAt?: number }) {
   const { state, dispatch } = useStore()
   const gym = state.gym
+  const opener = session.openerSessionId && state.sessions.find((s) => s.id === session.openerSessionId)
   const [confirming, setConfirming] = useState(false)
   const [editing, setEditing] = useState<{ ei: number; si: number } | null>(null)
   const place = gym?.locations.find((l) => l.id === session.locationId)
@@ -31,12 +33,21 @@ export function SessionDetail({ session, onClose, exerciseId, reviewedAt }: { se
   const remaining = date === undefined || date === dayKey(session.endedAt) ? session.remaining?.items.filter((item) => !exerciseId || item.exerciseId === exerciseId) : undefined
   // Next time for each lift, from the rule the builder uses on the history as it stands now.
   const next = nextTimeLines(session, gym?.sessions ?? [], place, conservative(state.profile), Date.now(), { state, reviewedAt })
-  const nextOf = (id: string) => next.find((n) => n.exerciseId === id)
 
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="font-display text-title2 font-semibold">{session.name}</h2>
+        <h2 className="break-words font-display text-title2 font-semibold">{session.name}</h2>
+        {opener && !exerciseId && <details className="my-3 rounded-inner bg-raised px-3 text-footnote">
+          <summary className="cursor-pointer py-3 font-semibold text-accent-text">Calisthenics · Part 1</summary>
+          <ul className="divide-y divide-line pb-2">
+            {opener.sets.map((s, i) => <li key={i} className="flex justify-between gap-3 py-2">
+              <span>{EXERCISE_BY_ID[s.exerciseId]?.name ?? s.exerciseId}{s.side && ' · ' + s.side}</span>
+              <span className="shrink-0 tnum">{s.value}{s.kind === 'hold' ? 's' : s.value === 1 ? ' rep' : ' reps'}</span>
+            </li>)}
+          </ul>
+        </details>}
+        {opener && !exerciseId && <p className="font-semibold text-accent-text">Gym · Part 2</p>}
         <p className="text-footnote text-ink3">{when(reviewedAt ?? session.startedAt)}</p>
         {session.notes ? (
           <p className="mt-2 rounded-control bg-raised p-3 text-footnote text-ink2">
@@ -49,6 +60,7 @@ export function SessionDetail({ session, onClose, exerciseId, reviewedAt }: { se
         if (exerciseId && log.exerciseId !== exerciseId) return null
         const datedSets = log.sets.map((set, si) => ({ set, si })).filter(({ set }) => date === undefined || dayKey(performedAt(session, set)) === date)
         if (!datedSets.length) return null
+        const advice = next.find((line) => line.logIndex === ei)
         const ex = GYM_EXERCISE_BY_ID[log.exerciseId]
         const unit = ex ? unitFor(ex, place) : place?.unit ?? 'kg'
         return (
@@ -95,14 +107,14 @@ export function SessionDetail({ session, onClose, exerciseId, reviewedAt }: { se
                 </li>
               ))}
             </ul>
-            {nextOf(log.exerciseId) ? (
+            {advice ? (
               <div className="mt-1 rounded-control bg-raised p-3">
-                {nextOf(log.exerciseId)!.superseded ? (
+                {advice.superseded ? (
                   <p className="text-footnote text-ink2">You trained this lift again after these sets. Your current target uses that later work.</p>
                 ) : null}
-                <p className="text-footnote font-semibold text-ink">{nextOf(log.exerciseId)!.text}</p>
-                <p className="text-caption text-ink3">{nextOf(log.exerciseId)!.why}</p>
-                {nextOf(log.exerciseId)!.maxNote ? <p className="text-caption text-ink3">{nextOf(log.exerciseId)!.maxNote}</p> : null}
+                <p className="text-footnote font-semibold text-ink">{advice.text}</p>
+                <p className="text-caption text-ink3">{advice.why}</p>
+                {advice.maxNote ? <p className="text-caption text-ink3">{advice.maxNote}</p> : null}
               </div>
             ) : null}
           </section>

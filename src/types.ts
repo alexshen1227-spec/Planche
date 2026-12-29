@@ -479,6 +479,18 @@ export interface SkillRoutine {
   name: string
   warmup: boolean
   items: SkillExercisePlan[]
+  /** Gym work is a separate ordered block, so both players can keep their own set records. */
+  lifts?: RoutineLift[]
+  placeId?: string
+}
+
+export interface RoutineLift {
+  exerciseId: string
+  sets: number
+  target: number
+  restSec: number
+  /** A starting weight the athlete entered. Blank lets them decide at the station. */
+  kg?: number
 }
 
 export interface Block {

@@ -52,7 +52,8 @@ export function resumeSkillWorkout(state: AppState, id: string, checkIn?: CheckI
   const blocks = practice.filter(allowed)
   if (!blocks.some(resumableBlock)) return undefined
   const deferred = practice.filter((b) => !allowed(b))
-  const preset = { ...request, ...(left.gymAfter ? { gymAfter: left.gymAfter } : {}) }
+  const gymAfter = left.gymAfter?.personal && location ? { ...left.gymAfter, placeId: location.id } : left.gymAfter
+  const preset = { ...request, ...(gymAfter ? { gymAfter } : {}) }
   const minutes = estimateMinutes(blocks, state.settings.stopLatencySec, state.settings.phoneWithinReach)
   const saved: Workout = { id: (left.recovery ? 'pain-safe-recovery-continue-' : 'continue-') + id, name: session.workoutName, kind: session.workoutKind,
     focus: 'Continue the rounds left in your saved workout.', minutes, blocks, request: preset,

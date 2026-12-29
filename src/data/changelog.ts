@@ -18,6 +18,17 @@ export interface ChangeEntry {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    date: '2026-12-29',
+    title: 'Build and save a mixed routine in Train',
+    area: 'training',
+    notes: [
+      'Open Train → Routines to build from scratch or customize Back day. Save calisthenics, gym lifts or both. Choose your place, set counts, reps or seconds, rest and optional weights.',
+      'Mixed workouts start in the calisthenics player with timers and camera review on supported sets. Save that part, then choose Continue to gym to log your lifts. Each part goes into its own history.',
+      'Replay pull-ups and ring rows with their cues, time gym holds on each side, and open both parts of a mixed workout together in History.',
+      'Start, edit or copy a saved routine. Your existing calisthenics routines are here too. You can copy a coach routine’s preferred lifts and choose exact sets for them.',
+    ],
+  },
+  {
     date: '2026-12-26',
     title: 'Run your own routine with timers and form checks',
     area: 'training',

@@ -113,6 +113,7 @@ export const EXTRA_SESSION_LINE = 'Today’s main session is already in, so this
 /* ---------- next time ---------- */
 
 export interface NextTimeLine {
+  logIndex: number
   exerciseId: string
   name: string
   /** "Next time: 7 kg × 10–15" or "Repeat 6 kg: every set needs 15 reps". */
@@ -163,12 +164,19 @@ export function nextTimeLines(
     const ex = GYM_EXERCISE_BY_ID[log.exerciseId]
     const usual = ex ? repPlanFor(ex, 'muscle', youth) : { range: [8, 12] as [number, number], targetRpe: 7 }
     const plan = { ...usual, range: ex?.dose ? usual.range : log.repRange ?? usual.range, targetRpe: log.targetRpe ?? usual.targetRpe }
-    const suggestion = suggestLoad({ exerciseId: log.exerciseId, location, sessions: all, plan, youth, now, ratings: context?.state.gym?.ratings,
+    // Two blocks of the same lift may have different weights and targets. Keep
+    // the rest of the history, but evaluate this visit against the matching block.
+    const logIndex = logs.indexOf(log)
+    const separate = logs.some((other) => other !== log && other.exerciseId === log.exerciseId)
+    const history = separate ? all.map((entry) => entry === session
+      ? { ...entry, exercises: session.exercises.filter((other, i) => other.exerciseId !== log.exerciseId || i === logIndex) }
+      : entry) : all
+    const suggestion = suggestLoad({ exerciseId: log.exerciseId, location, sessions: history, plan, youth, now, ratings: context?.state.gym?.ratings,
       ...(log.swapReason === 'outgrown' && log.swappedFrom ? { inPlaceOf: log.swappedFrom } : {}) })
     const viewedAt = Math.max(session.startedAt, ...log.sets.filter((set) => !set.warmup && performedAt(session, set) <= now)
       .map((set) => performedAt(session, set)))
     const latest = suggestion.basedOnSetAt ?? suggestion.basedOnAt
-    return { log, exerciseId: log.exerciseId, sets: log.sets.filter((s) => !s.warmup && s.reps > 0).length, plan, suggestion,
+    return { log, logIndex, exerciseId: log.exerciseId, sets: log.sets.filter((s) => !s.warmup && s.reps > 0).length, plan, suggestion,
       superseded: latest !== undefined && latest > viewedAt }
   })
   if (context?.state.gym && location && items.some((it) => it.sets >= 2 && (preparesFor(it.exerciseId) || LEG_VARIATIONS[it.exerciseId]))) {
@@ -178,13 +186,14 @@ export function nextTimeLines(
     applyBodyweightTrials(items, { location, sessions: all, capacity: bodyweightCapacity({ ...context.state, gym }, nextVisit),
       ratings: gym.ratings, musclesOff: gym.prefs?.musclesOff, avoidJoints: context.avoidJoints, volumeFactor: context.volumeFactor }, nextVisit)
   }
-  return items.map(({ log, plan, suggestion: s, superseded }) => {
+  return items.map(({ log, logIndex, plan, suggestion: s, superseded }) => {
     const ex = GYM_EXERCISE_BY_ID[log.exerciseId]
     const maxNote = noMaxReason(log)
-    const base = { exerciseId: log.exerciseId, name: exerciseTitle(log.exerciseId), ...(maxNote ? { maxNote } : {}) }
+    const base = { logIndex, exerciseId: log.exerciseId, name: exerciseTitle(log.exerciseId), ...(maxNote ? { maxNote } : {}) }
     if (!ex) return { ...base, text: 'No suggestion: this movement is no longer in the catalogue.', why: 'Its sets are kept as logged.' }
     const unit = unitFor(ex, location)
     const [lo, hi] = s.reps
+    const range = lo === hi ? String(lo) : `${lo}–${hi}`
     const word = countUnit(ex) === 'seconds' ? ' s' : ''
     const hasLoad = s.kg !== undefined && s.kg > 0
     // At the heaviest weight here the coach may pick another movement that can keep getting heavier (its why says how
@@ -194,7 +203,7 @@ export function nextTimeLines(
     const how = s.technique ? ` · ${TECHNIQUE_LABEL[s.technique]}` : ''
     const text =
       s.chooseAlternative ? 'Next time: choose an easier variation or use lighter equipment' :
-      alt ? `Next time: switch to ${alt.name}${altKg !== undefined ? ` · ${formatLoad(altKg, unitFor(alt, location))} × ${lo}–${hi}` : ''}` :
+      alt ? `Next time: switch to ${alt.name}${altKg !== undefined ? ` · ${formatLoad(altKg, unitFor(alt, location))} × ${range}` : ''}` :
       ex.pattern === 'carry' ? `Next time: ${countWord(ex, prescribedCount(plan, s))}${ex.unilateral ? ' each side' : ' per set'}${s.kg !== undefined ? ` · ${formatLoad(s.kg, unit, ex)}` : ''}` :
       countUnit(ex) === 'seconds' && ex.load === 'bodyweight'
         ? `Next time: ${countWord(ex, prescribedCount(plan, s))}${ex.unilateral ? ' each side' : ' per set'}` :
@@ -203,11 +212,11 @@ export function nextTimeLines(
         : hasLoad && s.repsToMoveUp !== undefined
         ? `Repeat ${formatLoad(s.kg, unit)}: every set needs ${s.repsToMoveUp} ${countUnit(ex) === 'seconds' ? 'seconds' : 'reps'}`
         : hasLoad && s.nearestTo !== undefined
-          ? `Nearest load here: ${formatLoad(s.kg, unit)} × ${lo}–${hi}${word} (not a step up; no ${formatLoad(s.nearestTo, unit)} here)`
+          ? `Nearest load here: ${formatLoad(s.kg, unit)} × ${range}${word} (not a step up; no ${formatLoad(s.nearestTo, unit)} here)`
           : hasLoad
-          ? `Next time: ${formatLoad(s.kg, unit)} × ${s.targetReps ?? `${lo}–${hi}`}${word}${how}`
+          ? `Next time: ${formatLoad(s.kg, unit)} × ${s.targetReps ?? range}${word}${how}`
           : s.kind === 'bodyweight' || s.kg === 0
-            ? `Next time: ${ex.assisted ? 'no help' : unloadedLabel(ex).toLowerCase()} × ${s.targetReps !== undefined ? `${s.targetReps} reps` : `${lo}–${hi}${word}`}`
+            ? `Next time: ${ex.assisted ? 'no help' : unloadedLabel(ex).toLowerCase()} × ${s.targetReps !== undefined ? `${s.targetReps} reps` : `${range}${word}`}`
             : `Next time: no load suggested yet`
     return { ...base, text, why: s.why, ...(superseded ? { superseded: true } : {}) }
   })

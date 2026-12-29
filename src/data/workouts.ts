@@ -2435,7 +2435,7 @@ function personalSession(state: AppState, request: WorkoutRequest, plan: CoachPl
   const routine = readSkillRoutine(request.routine)
   const work = routine?.items.map(routineBlock) ?? []
   const kit = state.profile.equipment
-  if (!routine || work.some((b) => !hasEquipmentFor(b.exerciseId, kit))) {
+  if (!routine || !work.length || work.some((b) => !hasEquipmentFor(b.exerciseId, kit))) {
     return { ...painSafeRecoveryWorkout(), adjustments: ['Check the exercises and equipment in your saved routine before starting it.'] }
   }
   const skills = [...new Set(work.flatMap((block) => block.skill ? [block.skill] : []))]

@@ -1,0 +1,225 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import RoutineLibrary from '../components/RoutineLibrary'
+import { GymSetTimer } from '../components/gym/GymSetTimer'
+import { finalizeWorkout } from '../data/workouts'
+import { sessionFromDraft } from '../lib/gym/draft'
+import { liftMinutes, personalDraftItems, personalGymPlan, personalPreset } from '../lib/gym/personalPlan'
+import { sanitizeGym } from '../lib/gym/state'
+import { nextTimeLines } from '../lib/gym/sessionLines'
+import { resumeSkillWorkout } from '../lib/resumeSkillWorkout'
+import { entryLoad } from '../lib/gym/units'
+import { rememberNextBlock } from '../lib/plan/nextBlock'
+import { dayStage } from '../lib/plan/screens'
+import { GYM_PLACE, makeAthlete } from '../lib/plan/wholeAthleteLoop'
+import { readSkillRoutine } from '../lib/skillRoutine'
+import { countsSkillDay, readSkillRemainder, remainingSkillWork } from '../lib/skillSession'
+import { STORAGE_KEY } from '../lib/storageKeys'
+import { StoreProvider } from '../lib/store'
+import type { AppState, SkillRoutine } from '../types'
+
+const now = new Date(2026, 11, 24, 12).getTime()
+const athlete = () => {
+  const state = makeAthlete({ skills: ['planche'], steps: { planche: 'straddle' }, birthYear: 2010,
+    kit: ['floor', 'parallettes', 'pullup-bar'] })
+  state.settings.recordForm = state.settings.warmup = false
+  return state
+}
+const row = { exerciseId: 'db-row', sets: 2, target: 9, restSec: 80, kg: 8.5 }
+const mixed: SkillRoutine = { name: 'Back day', warmup: false, placeId: 'gym',
+  items: [{ exerciseId: 'pullup', sets: 2, target: 3, restSec: 110 }],
+  lifts: [row, { exerciseId: 'db-curl', sets: 3, target: 10, restSec: 60, kg: 5 }] }
+const stored = () => (JSON.parse(localStorage.getItem(STORAGE_KEY)!) as AppState).skillRoutines!
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const change = (name: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
+const mount = () => {
+  const startWorkout = vi.fn()
+  const startGym = vi.fn()
+  render(<StoreProvider><RoutineLibrary startWorkout={startWorkout} startGym={startGym} showGym={vi.fn()} /></StoreProvider>)
+  return { startWorkout, startGym }
+}
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(now)
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+  localStorage.clear()
+  sessionStorage.clear()
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...athlete(), skillRoutines: { stored: mixed } }))
+})
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); localStorage.clear(); sessionStorage.clear() })
+
+it('counts both sides in the estimate and fills the shorter timed side only after confirmation', () => {
+  expect(liftMinutes([{ exerciseId: 'side-plank', sets: 3, target: 30, restSec: 60 }], 0)).toBe(5)
+  vi.useRealTimers()
+  vi.useFakeTimers()
+  const use = vi.fn()
+  render(<GymSetTimer title="Side plank" seconds={30} bothSides onUse={use} onClose={() => {}} />)
+  click('Start side 1')
+  act(() => vi.advanceTimersByTime(33000))
+  click('Start side 2')
+  act(() => vi.advanceTimersByTime(20100))
+  click('Stop early')
+  expect(use).not.toHaveBeenCalled()
+  click('Use 17s')
+  expect(use).toHaveBeenCalledWith(17)
+})
+
+it('creates a gym-only preset, edits a separate copy after reload and deletes only the original', () => {
+  mount()
+  click('New routine')
+  change('Routine name', 'Arms')
+  click('Add gym exercise')
+  change('Search gym exercises', 'curl')
+  click('Dumbbell curl')
+  change(/Per dumbbell/, '5.5')
+  click('Save routine')
+  cleanup()
+  const { startGym, startWorkout } = mount()
+  click('Copy Arms')
+  change('Routine name', 'Arms II')
+  click('Save routine')
+  click('Edit Arms II')
+  change(/Per dumbbell/, '6')
+  click('Update routine')
+  click('Start Arms')
+  click('Start session')
+  expect(startWorkout).not.toHaveBeenCalled()
+  expect(startGym.mock.calls[0][0].personal).toMatchObject({ name: 'Arms', lifts: [{ exerciseId: 'db-curl', kg: 5.5 }] })
+  click('Delete Arms')
+  click('Delete routine')
+  expect(Object.values(stored()).map((r) => r.name).sort()).toEqual(['Arms II', 'Back day'])
+  expect(Object.values(stored()).find((r) => r.name === 'Arms II')?.lifts?.[0].kg).toBe(6)
+})
+
+it('keeps a different unfinished editor draft safe when editing through a saved preview', () => {
+  mount()
+  click('New routine')
+  change('Routine name', 'Planche practice')
+  click('Close')
+  click('Start Back day')
+  click('Edit')
+  expect(screen.getByText('Replace your unsaved draft?')).toBeTruthy()
+  click('Cancel')
+  click('Continue editing')
+  expect((screen.getByLabelText('Routine name') as HTMLInputElement).value).toBe('Planche practice')
+  expect(stored().stored).toEqual(mixed)
+})
+
+it('starts calisthenics first and keeps the exact gym prescription through saving an incomplete first block', () => {
+  const { startWorkout, startGym } = mount()
+  click('Start Back day')
+  click('Start session')
+  expect(startGym).not.toHaveBeenCalled()
+  const request = startWorkout.mock.calls[0][0]
+  const workout = finalizeWorkout(athlete(), request, { at: now, joints: 'good', energy: 'ok' }, now)
+  const set = { at: now, exerciseId: 'pullup', value: 3, target: 3, kind: 'reps', section: 'strength' } as const
+  const remaining = remainingSkillWork(workout, [set], { 0: [now] })
+  const reopened = readSkillRemainder(JSON.parse(JSON.stringify(remaining)))
+  expect(reopened?.gymAfter?.personal).toEqual({ name: 'Back day', lifts: mixed.lifts })
+  const state = athlete()
+  state.gym!.locations.push({ ...GYM_PLACE, name: 'Another gym', id: 'second', unit: 'lb' })
+  state.sessions = [{ id: 'interrupted', workoutName: mixed.name, workoutKind: 'template', stepId: state.stepId,
+    startedAt: now - 90000, endedAt: now, completion: 'partial', sets: [set], remaining: reopened }]
+  const resumed = resumeSkillWorkout(state, 'interrupted', undefined, now + 10000, 'second')
+  expect(resumed?.workout.request?.gymAfter).toMatchObject({ placeId: 'second', personal: { lifts: mixed.lifts } })
+  expect(reopened?.gymAfter?.placeId).toBe('gym')
+})
+
+it('rejects invalid or unknown lifts without silently turning a mixed workout into calisthenics', () => {
+  for (const patch of [{ sets: 0 }, { target: 1.5 }, { kg: -1 }, { restSec: 1201 }, { exerciseId: 'unknown' }])
+    expect(readSkillRoutine({ ...mixed, lifts: [{ ...row, ...patch }] })).toBeUndefined()
+  expect(readSkillRoutine({ ...mixed, lifts: {} })).toBeUndefined()
+  expect(readSkillRoutine({ ...mixed, lifts: [{ ...row, completed: true }] })?.lifts).toEqual([row])
+  expect(readSkillRoutine({ ...mixed, items: [], lifts: [] })).toBeUndefined()
+})
+
+it('checks current progression eligibility again before playing a saved routine', () => {
+  const state = athlete()
+  state.gym!.sessions = [120, 122].map((days) => {
+    const startedAt = now - days * 86400000
+    const sets = [1, 2, 3].map((i) => ({ at: startedAt + i * 60000, reps: 10, rpe: 6 }))
+    return { id: 'visit' + days, name: 'Jumps', locationId: 'gym', startedAt, endedAt: startedAt + 200000,
+      exercises: [{ exerciseId: 'pogo-hop', sets }] }
+  })
+  state.skillRoutines = { jumps: { name: 'Jump day', placeId: 'gym', items: [], warmup: false,
+    lifts: [{ exerciseId: 'box-jump', sets: 2, target: 3, restSec: 90 }] } }
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+  mount()
+  click('Start Jump day')
+  expect(screen.getByText(/Box jump.*within 12 weeks/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Start session' })).toBeNull()
+  click('Edit routine')
+  expect(screen.getByLabelText('Change gym exercise 1')).toBeTruthy()
+})
+
+it('retains exact sets, local units and rests without adding lifts, and respects equipment and readiness', () => {
+  const gym = athlete().gym!
+  const p = personalPreset(mixed, 'gym')!
+  const place = { ...GYM_PLACE, unit: 'lb' as const }
+  const plan = personalGymPlan(p.personal!, gym, place, true, [], [], false, p.warmUpMin, now)
+  expect(plan.items.map((i) => [i.exerciseId, i.sets, i.restSec])).toEqual([['db-row', 2, 80], ['db-curl', 3, 60]])
+  const draft = personalDraftItems(plan, place, gym)
+  expect(draft[0].suggestion?.kg).toBeUndefined()
+  expect(draft[0].sets).toEqual(Array(2).fill({ done: false, reps: 9, load: entryLoad(8.5, 'lb'), repsEdited: true, loadEdited: true }))
+  expect(personalGymPlan(p.personal!, gym, gym.locations[0], true, [], [], false, 2, now).items).toHaveLength(0)
+  expect(personalGymPlan(p.personal!, gym, place, true, [], ['biceps'], false, 2, now).items.map(i => i.exerciseId)).toEqual(['db-row'])
+  expect(personalGymPlan(p.personal!, gym, place, true, ['elbows'], [], false, 2, now).items).toHaveLength(0)
+  const easy = personalGymPlan(p.personal!, gym, place, true, [], [], true, 2, now)
+  expect(easy.items[0].sets).toBe(1)
+  expect(easy.items[0].suggestion.kg).toBeUndefined()
+})
+
+it('matches previous weights to repeated lift blocks only when their sets line up', () => {
+  const gym = athlete().gym!
+  gym.sessions = [{ id: 'old', name: 'Rows', locationId: 'gym', startedAt: now - 100000, endedAt: now - 50000,
+    exercises: [20, 12].map((kg, i) => ({ exerciseId: 'db-row', sets: [{ at: now - 90000 + 10000 * i, kg, reps: 9 }] })) }]
+  const plan = personalGymPlan({ name: 'Rows', lifts: [20, 12].map((kg) => ({ ...row, sets: 1, kg })) },
+    gym, GYM_PLACE, true, [], [], false, 2, now)
+  expect(personalDraftItems(plan, GYM_PLACE, gym).map((item) => item.previous?.[0].load)).toEqual([20, 12])
+  plan.items[0].sets = 2
+  expect(personalDraftItems(plan, GYM_PLACE, gym).every((item) => !item.previous)).toBe(true)
+})
+
+it('shows each row block’s own next-time guidance and never displays a fixed target as a range', () => {
+  const lines = nextTimeLines({ id: 'visit', locationId: 'gym', name: 'Back day', startedAt: now - 500000, endedAt: now,
+    exercises: [
+      { exerciseId: 'db-row', sets: [{ at: now - 400000, reps: 5, warmup: true }] },
+      { exerciseId: 'db-row', repRange: [8, 8], sets: [{ at: now - 300000, kg: 16, reps: 8 }] },
+      { exerciseId: 'db-row', repRange: [12, 12], sets: [{ at: now - 100000, kg: 10, reps: 12 }] },
+    ] }, [], GYM_PLACE, true, now + 2000)
+  expect(lines.map((line) => line.logIndex)).toEqual([1, 2])
+  expect(lines.map((line) => line.text)).toEqual(['Next time: 16 kg × 8', 'Next time: 10 kg × 12'])
+  expect(lines[0].why).not.toContain('add a rep')
+})
+
+it('offers the lifts after a custom opener of prep drills without counting this as a skill day', () => {
+  const state = athlete()
+  state.sessions = [{ id: 'prep', workoutName: mixed.name, workoutKind: 'template', stepId: state.stepId,
+    startedAt: now - 90000, endedAt: now - 61000, completion: 'full',
+    sets: [{ exerciseId: 'arm-circles', at: now - 65000, value: 10, kind: 'reps', target: 10, section: 'warmup' }] }]
+  expect(countsSkillDay(state.sessions[0])).toBe(false)
+  rememberNextBlock(personalPreset(mixed, 'gym')!, now - 60000, 'prep')
+  expect(dayStage(state, { kind: 'calisthenics' }, now)).toBe('lifts-next')
+})
+
+it('keeps deferred lifts after other training, then recognizes the matching gym visit after reload', () => {
+  const state = athlete()
+  const gym = state.gym!
+  state.sessions = [{ id: 'opening', workoutName: mixed.name, workoutKind: 'template', stepId: state.stepId,
+    startedAt: now - 3600000, endedAt: now - 3500000, completion: 'full',
+    sets: [{ exerciseId: 'pullup', at: now - 3550000, value: 3, kind: 'reps', target: 3, section: 'strength' }] }]
+  const preset = { ...personalPreset(mixed, 'gym')!, openerSessionId: 'opening' }
+  rememberNextBlock(preset, now - 3500000, 'opening')
+  const unrelated = { id: 'other', name: mixed.name, locationId: 'gym', startedAt: now - 3400000, endedAt: now - 3300000,
+    exercises: [{ exerciseId: 'db-row', sets: [{ kg: 10, reps: 8, at: now - 3350000 }] }] }
+  gym.sessions.push(unrelated)
+  expect(dayStage(state, { kind: 'gym' }, now)).toBe('lifts-next')
+  const plan = personalGymPlan(preset.personal!, gym, GYM_PLACE, true, [], [], false, 2, now)
+  const items = personalDraftItems(plan, GYM_PLACE, gym)
+  for (const item of items) for (const set of item.sets) { set.done = true; set.at = now - 1000 }
+  gym.sessions.push(sessionFromDraft({ id: 'match', openerSessionId: preset.openerSessionId, name: mixed.name,
+    startedAt: now - 100000, locationId: 'gym', items }, now))
+  state.gym = sanitizeGym(JSON.parse(JSON.stringify(gym)))
+  expect(dayStage(state, { kind: 'gym' }, now)).toBe('done')
+})

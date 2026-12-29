@@ -65,6 +65,7 @@ export function previousSets(
 
 export interface GymDraft {
   id: string
+  openerSessionId?: string
   routine?: GymRoutine
   /** Version of the builder that selected the pending exercises (`GYM_PLAN_REVISION`). */
   planRevision?: number
@@ -337,6 +338,7 @@ export function sessionFromDraft(draft: GymDraft, endedAt: number): GymSession {
     .filter((e) => e.sets.length > 0)
   return {
     id: draft.id,
+    ...(draft.openerSessionId ? { openerSessionId: draft.openerSessionId } : {}),
     locationId: draft.locationId,
     startedAt: draft.startedAt,
     endedAt: Math.max(draft.stopReport?.at ?? endedAt, draft.startedAt, (draft.resumeFrom ?? 0) + 1),
@@ -394,6 +396,7 @@ export function resumePartial(session: GymSession, avoid: Joint[] = [], location
   }
   return {
     id: session.id, name: session.name, startedAt: session.startedAt, locationId: session.locationId,
+    ...(session.openerSessionId ? { openerSessionId: session.openerSessionId } : {}),
     ...(plan.unavailableEquipment?.length ? { unavailableEquipment: plan.unavailableEquipment } : {}),
     ...(session.routine ? { routine: session.routine } : {}),
     ...(rest ? { rest } : {}),

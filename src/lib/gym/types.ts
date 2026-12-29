@@ -151,6 +151,8 @@ export interface GymRoutine {
 
 export interface GymSession {
   id: string
+  /** Calisthenics session this gym block completed, even across a pause or a reload. */
+  openerSessionId?: string
   locationId: string
   startedAt: number
   endedAt: number

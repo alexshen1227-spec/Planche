@@ -50,12 +50,14 @@ export function TodayPlanCard({
   onStartGym,
   onSwitch,
   openGym,
+  continuationOnly,
 }: {
   startWorkout: (request: WorkoutRequest) => void
   onStartGym: (preset: GymEntry) => void
   /** Told when the athlete picks the other kind for today; the card re-plans today as that kind itself. */
   onSwitch?: (kind: 'calisthenics' | 'gym') => void
   openGym?: GymDraft | null
+  continuationOnly?: boolean
 }) {
   const { state } = useStore()
   // "I have X minutes" and "Rather do … today?" are today's choice on every
@@ -143,6 +145,32 @@ export function TodayPlanCard({
     </span>
   )
 
+  const liftActions = liftsNext && <>
+      <div className="flex items-start gap-3">
+        <span className="min-w-0 flex-1">
+          <span className="block text-body font-semibold">Your skill opener is saved. The lifts are next.</span>
+          <span className="block text-caption text-ink3">
+            {liftsPreset?.personal ? liftsPreset.personal.name + ' · Your saved lifts' :
+              liftsPreset ? `${liftsPreset.routine?.name ?? FOCUS_LABEL[liftsPreset.focus]} · ${liftsPreset.minutes} min available` : 'Choose your lifts on the Gym side.'}
+          </span>
+        </span>
+        {marker(true, 1)}
+      </div>
+      <Button full className="mt-3" onClick={start}>
+        {liftsPreset ? 'Start the lifts' : 'Open the Gym side'}
+      </Button>
+      <button onClick={() => endTheDay()} className="mt-1 min-h-11 px-1 text-footnote font-medium text-accent-text">
+        End the day here — skip the lifts
+      </button>
+  </>
+  if (continuationOnly) {
+    const next = openGym ? <OpenGymWorkout draft={openGym} onContinue={() => onStartGym({ openDraftId: openGym.id })} />
+      : skillPartial ? <PartialSkillWorkout session={skillPartial} startWorkout={startWorkout} />
+      : partial ? <PartialWorkout session={partial} onContinue={() => onStartGym({ resumeSessionId: partial.id })} />
+      : saved?.overnight ? <OvernightWorkout saved={saved} startWorkout={startWorkout} onStartGym={onStartGym} />
+      : liftActions
+    return next ? <Card className="mb-5">{next}</Card> : null
+  }
   return (
     <Card className="mb-5">
       <div className="flex items-center justify-between gap-2">
@@ -216,23 +244,7 @@ export function TodayPlanCard({
           </button>
         </section>
       ) : liftsNext ? (
-        <section className="mt-4 rounded-inner bg-raised p-4" aria-label="Today’s session">
-          <div className="flex items-start gap-3">
-            <span className="min-w-0 flex-1">
-              <span className="block text-body font-semibold">Your skill opener is saved. The lifts are next.</span>
-              <span className="block text-caption text-ink3">
-                {liftsPreset ? `${liftsPreset.routine?.name ?? FOCUS_LABEL[liftsPreset.focus]} · ${liftsPreset.minutes} min available` : 'Choose your lifts on the Gym side.'}
-              </span>
-            </span>
-            {marker(true, 1)}
-          </div>
-          <Button full className="mt-3" onClick={start}>
-            {liftsPreset ? 'Start the lifts' : 'Open the Gym side'}
-          </Button>
-          <button onClick={() => endTheDay()} className="mt-1 min-h-11 px-1 text-footnote font-medium text-accent-text">
-            End the day here — skip the lifts
-          </button>
-        </section>
+        <section className="mt-4 rounded-inner bg-raised p-4" aria-label="Today’s session">{liftActions}</section>
       ) : session && !plan.rest ? (
         <section className="mt-4 rounded-inner bg-raised p-4" aria-label="Today’s session">
           <div className="flex items-start gap-3">

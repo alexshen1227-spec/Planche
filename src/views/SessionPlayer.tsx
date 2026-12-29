@@ -31,6 +31,7 @@ import type {
   SetLog,
   SetTiming,
   Workout,
+  WorkoutRequest,
 } from '../types'
 import { EXERCISE_BY_ID } from '../data/exercises'
 import { STEP_BY_ID } from '../data/progressions'
@@ -103,6 +104,8 @@ import { POSE_PROFILES, withLockout, currentLockoutDeg, postureOf, type Posture 
 import { isCameraFreePracticeSet, isReviewOnly } from '../lib/progression'
 import { repSetsToReview, rungInPlay, rungOutcome, rungsOpenedBy, withRepCount } from '../lib/repLadder'
 import { RepReviewRow } from '../components/RepReviewRow'
+import { ClipPlayer } from '../components/ClipPlayer'
+import { pullReplayFrame } from '../lib/skillRoutine'
 import { rolesTrained } from '../lib/lineup'
 import {
   assistAppliesTo,
@@ -334,7 +337,7 @@ function timingNote(log: SetLog, walkBackSec?: number): string | null {
 
 interface SessionPlayerProps {
   workout: Workout
-  onExit: (savedSessionId?: string) => void
+  onExit: (savedSessionId?: string, lifts?: WorkoutRequest['gymAfter']) => void
   /** Open the saved session in History. */
   onViewSession?: (sessionId: string) => void
   onViewPractice?: (skill: SkillId) => void
@@ -721,7 +724,8 @@ export function SessionPlayer({
   )
   // Film every key hold on the road. Most use pose geometry; Frog Stand keeps
   // the replay for an explicit checklist review instead.
-  const filmable = Boolean(exercise && ((block?.section === 'main' && isFilmable(exercise.id)) || rung))
+  const pullFrame = block?.userPlanned && exercise?.type === 'reps' ? pullReplayFrame(exercise.id) : undefined
+  const filmable = Boolean(exercise && ((block?.section === 'main' && isFilmable(exercise.id)) || rung || pullFrame))
   /** The athlete wants this set filmed — intent, not capability. */
   const wantsFilm = Boolean(filmable && cameraOn && recorder.supported)
   const cameraLive = recorder.status === 'live' || recorder.status === 'recording'
@@ -1325,7 +1329,11 @@ export function SessionPlayer({
         void recorder
           .stop()
           .then(async (blob) => {
-            if (!blob || !keep) return
+            if (!keep) return
+            if (!blob) {
+              pushToast('No video came through. Your reps are still logged.', 'info')
+              return
+            }
             const key = await saveClip(exId, blob, 0, value)
             if (!key) {
               pushToast('The clip could not be saved. Your set is still logged.', 'danger', 5000)
@@ -1658,6 +1666,9 @@ export function SessionPlayer({
       if (original?.remaining && canContinue && from !== undefined) {
         const skipped = attemptReport ? original.remaining.blocks.reduce((n, b) => n + b.sets, 0) : skippedRounds
         flushSync(() => dispatch({ type: 'REVISE_SKILL_REMAINDER', sessionId: original.id, from, expectedEpoch: openedEpoch, skipped, remaining }))
+        if (!remaining && !attemptReport && workout.request?.gymAfter?.personal && !isPainSafe(workout) && original.sets.some((s) => s.value > 0)) {
+          rememberNextBlock({ ...workout.request.gymAfter, openerSessionId: original.id }, savedAt, original.id)
+        }
         pushToast(remaining ? 'Skipped rounds saved.' : 'Workout closed. Your earlier sets are saved.', 'info')
       } else pushToast('This workout was updated elsewhere. Your saved rounds are current.', 'info')
       clearDraft()
@@ -1768,7 +1779,7 @@ export function SessionPlayer({
     const prevSame = [...state.sessions]
       .filter((s) => s.workoutName === workout.name && s.completion !== 'partial')
       .sort((a, b) => b.startedAt - a.startedAt)[0]
-    if (prevSame && !partial) {
+    if (prevSame && !partial && skillHold(session) > 0 && skillHold(prevSame) > 0) {
       const delta = skillHold(session) - skillHold(prevSame)
       setInsight({
         delta,
@@ -1777,11 +1788,27 @@ export function SessionPlayer({
             ? `+${delta}s ${holdName} hold time vs your last ${workout.name}`
             : `${delta}s ${holdName} hold time vs last time — down days are part of it`,
       })
+    } else if (prevSame && !partial && workout.kind === 'template' && !skillHold(session) && !skillHold(prevSame)) {
+      const work = (s: Session) => s.sets.filter((x) => x.kind === 'reps' && x.section !== 'warmup' && x.section !== 'cooldown')
+      const current = work(session)
+      const previous = work(prevSame)
+      const comparable = current.length && current.length === previous.length && current.every((s, i) =>
+        s.exerciseId === previous[i].exerciseId && s.side === previous[i].side && s.assist === previous[i].assist &&
+        s.assistNote === previous[i].assistNote && s.light === previous[i].light)
+      if (comparable) {
+        const delta = current.reduce((n, s, i) => n + s.value - previous[i].value, 0)
+        const change = delta === 0 ? 'Same rep count' : (delta > 0 ? '+' : '') + delta + (Math.abs(delta) === 1 ? ' rep' : ' reps')
+        setInsight({ delta, label: change + ' vs your last ' + workout.name })
+      }
     }
     const rungs = rungsOpenedBy(current, part)
     setRungsOpened(rungs)
     savedSessionIdRef.current = session.id
-    if (workout.request?.gymAfter && !attemptReport && !session.remaining && !isPainSafe(workout) && countsSkillDay(session)) rememberNextBlock(workout.request.gymAfter, savedAt, session.id)
+    const nextGym = workout.request?.gymAfter
+    if (nextGym && !attemptReport && !session.remaining && !isPainSafe(workout) &&
+      (nextGym.personal ? session.sets.some((s) => s.value > 0) : countsSkillDay(session))) {
+      rememberNextBlock(nextGym.personal ? { ...nextGym, openerSessionId: session.id } : nextGym, savedAt, session.id)
+    }
     clearDraft()
     setEvents(ev)
     setSavedSession(session)
@@ -2002,6 +2029,15 @@ export function SessionPlayer({
     const pending = pendingRepClips.has(log.at)
     if (!clipKey && !pending) return null
     const status = rungInPlay(state, log.exerciseId, log)
+    if (!status && pullReplayFrame(log.exerciseId)) {
+      const ex = EXERCISE_BY_ID[log.exerciseId]
+      return <div key={log.at} className="mt-4 rounded-inner border border-line bg-surface p-3 text-left">
+        <h3 className="mb-2 text-body font-semibold">{ex.name} replay · {log.value} {log.value === 1 ? 'rep' : 'reps'}</h3>
+        {clipKey ? <ClipPlayer clipKey={clipKey} label={ex.name + ' replay'} className="h-48 w-full rounded-inner"
+          onReviewOpenChange={setReviewOpen} /> : <p role="status">Saving clip…</p>}
+        <p className="mt-2 text-footnote text-ink2">{ex.cues.join(' · ')}</p>
+      </div>
+    }
     if (!status) return null
     const outcome = rungOutcome(status, log.value)
     const name = EXERCISE_BY_ID[log.exerciseId]?.name.toLowerCase() ?? 'rep'
@@ -2087,6 +2123,7 @@ export function SessionPlayer({
       // The push-up line's sets are filmed too, for the replay review.
       const filmedRung = workout.blocks.find((b) => b.target.kind === 'reps' && rungInPlay(state, b.exerciseId, b))
       const filmsRung = cameraOn && recorder.supported && filmedRung !== undefined
+      const filmsPulls = cameraOn && recorder.supported && workout.blocks.some((b) => b.userPlanned && pullReplayFrame(b.exerciseId))
       const lineup = workout.lineup && workout.lineup.length > 1 ? workout.lineup : undefined
       const mixed = (workout.skills?.length ?? 1) > 1
       const requested =
@@ -2194,6 +2231,9 @@ export function SessionPlayer({
                 </div>
               </div>
             ) : null}
+            {filmsPulls && <p className="mt-3 rounded-inner border border-line bg-raised p-3 text-footnote text-ink2">
+              Film your pulls side-on with your hands and feet visible. Recording runs from Begin set to Log. Review the replay yourself and enter your own rep count.
+            </p>}
             {filmsRung ? (
               <div className="mt-3 flex items-start gap-2.5 rounded-inner border border-line bg-raised px-4 py-3 text-left">
                 <Icon name="monitor" size={16} className="mt-0.5 shrink-0 text-accent-text" />
@@ -2268,8 +2308,9 @@ export function SessionPlayer({
       const target = block.target.kind === 'hold' ? `${block.target.sec}s` : `${block.target.reps} reps`
       const filmingThis = wantsFilm && cameraLive
       // Where the phone goes: the judged view for a hold, the shape of the rep for a rung.
-      const filming = rung ? REP_FILMING[rung.rung.frame] : FILMING[postureFor(exercise.id)]
-      const filmPosture = rung ? REP_FILMING[rung.rung.frame].posture : postureFor(exercise.id)
+      const repFrame = rung?.rung.frame ?? pullFrame
+      const filming = repFrame ? REP_FILMING[repFrame] : FILMING[postureFor(exercise.id)]
+      const filmPosture = pullFrame ? 'hang' : repFrame ? REP_FILMING[repFrame].posture : postureFor(exercise.id)
       return (
         <div className="mx-auto w-full max-w-lg px-5 pb-10 text-center">
           <div className="mt-4 text-footnote font-semibold uppercase tracking-wide text-accent-text">
@@ -2346,7 +2387,7 @@ export function SessionPlayer({
                   {!cameraOn
                     ? rung
                       ? 'Camera off — this set cannot count toward the next rung'
-                      : 'Camera off — this set is timed only'
+                      : pullFrame ? 'Camera off · Log reps manually' : 'Camera off — this set is timed only'
                     : filmingThis
                       ? 'Camera live — this set will be filmed'
                       : cameraFailure
@@ -2866,7 +2907,7 @@ export function SessionPlayer({
       logs,
       (log) =>
         Boolean(log.clipKey ?? log.form?.clipKey ?? pendingRepClips.has(log.at)) &&
-        rungInPlay(state, log.exerciseId, log) !== null,
+        (rungInPlay(state, log.exerciseId, log) !== null || !!pullReplayFrame(log.exerciseId)),
     )
     // The last *training* set: a session ends on its cool-down, and the
     // summary once reported a stretch as "Last set" above a question about a
@@ -3053,6 +3094,8 @@ export function SessionPlayer({
 
   function celebrate() {
     if (!events || !savedSession) return null
+    const next = workout.request?.gymAfter
+    const continueGym = next?.personal && !savedSession.remaining && !attemptReport && !isPainSafe(workout) && savedSession.sets.some((s) => s.value > 0)
     const practiced = savedSession.workoutKind !== 'micro' && savedSession.sets.filter((set) => isCameraFreePracticeSet(set, Date.now()))
       .map((set) => currentStepForExercise(state, set.exerciseId)).find((step) => step !== undefined)
     const { records, firsts } = splitRecords(events.prs)
@@ -3208,11 +3251,14 @@ export function SessionPlayer({
             })}
           </div>
         ) : null}
-        <Button size="lg"
+        {continueGym && <Button full size="lg" className="mt-6" onClick={() => onExit(savedSession.id, { ...next, openerSessionId: savedSession.id })}>
+          Continue to gym <Icon name="chevronR" size={16} />
+        </Button>}
+        <Button size="lg" variant={continueGym ? 'secondary' : 'primary'}
           onClick={() => onExit(savedSession.id)}
-          className="mt-6 w-full "
+          className={continueGym ? 'mt-2 w-full' : 'mt-6 w-full'}
         >
-          Done
+          {continueGym ? 'Finish lifts later' : 'Done'}
         </Button>
         {practiced && onViewPractice && <Button variant="secondary" full className="mt-2" onClick={() => onViewPractice(practiced.skill)}>
           View {SKILLS[practiced.skill].short} practice on Path

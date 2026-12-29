@@ -15,7 +15,7 @@ import { Icon, type IconName } from './components/Icon'
 import type { CheckInContext } from './views/SessionPlayer'
 import { APP_NAME } from './data/app'
 import { legacyOpenerLifts, readDayMarks } from './lib/plan/nextBlock'
-import type { GymEntry } from './lib/plan/screens'
+import { dayStage, type GymEntry } from './lib/plan/screens'
 import { Dashboard } from './views/Dashboard'
 
 /**
@@ -195,6 +195,15 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
       return
     }
     const { workout, plan } = session
+    if (workout.request?.gymAfter) {
+      const marks = readDayMarks(now)
+      if (marks.personalOpener && dayStage(state, { kind: 'gym' }, now, marks) === 'lifts-next') {
+        const title = state.sessions.find((s) => s.id === marks.openerSessionId)?.workoutName ?? 'your routine'
+        setTab('train')
+        pushToast('Finish or skip the saved lifts for ' + title + ' before starting another mixed workout.', 'info')
+        return
+      }
+    }
     // Asked on every kind of session when due — a check-in before a template
     // still feeds the rails and the record. A test always asks: a maximal
     // effort needs today's answer, not last week's.
@@ -351,11 +360,14 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
             const request = requestFor(activeWorkout)
             setActiveWorkout(request.resumeSessionId ? resumeSkillWorkout(state, request.resumeSessionId, c, c.at, request.placeId)?.workout ?? null : finalizeWorkout(state, request, c))
           }}
-          onExit={(savedSessionId) => {
+          onExit={(savedSessionId, lifts) => {
             setResuming(false)
             setAskCheckIn(false)
             setActiveWorkout(null)
-            if (savedSessionId && readDayMarks().openerSessionId === savedSessionId) setTab('train')
+            if (lifts?.personal) {
+              setGymEntry(lifts)
+              setTab('train')
+            } else if (savedSessionId && readDayMarks().openerSessionId === savedSessionId) setTab('train')
           }}
           onViewSession={(sessionId) => {
             setResuming(false)

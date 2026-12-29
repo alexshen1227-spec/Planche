@@ -94,8 +94,9 @@ export function dayStage(state: AppState, plan: Pick<TodayPlan, 'kind'> & { skil
   if (saved && !saved.overnight && saved.session.remaining) return saved.kind === 'gym' ? 'done' : 'skill-partial'
   if (marks.openerSessionId) {
     const opener = state.sessions.find((s) => s.id === marks.openerSessionId)
-    if (opener && countsSkillDay(opener)) {
-      const lifted = gymVisitsBetween(state.gym?.sessions ?? [], opener.startedAt, now + 1).length > 0
+    if (opener && (countsSkillDay(opener) || (marks.personalOpener && opener.sets.some((s) => s.value > 0)))) {
+      const lifted = gymVisitsBetween(state.gym?.sessions ?? [], opener.startedAt, now + 1)
+        .some(({ session }) => !marks.personalOpener || session.openerSessionId === opener.id)
       // Once yesterday's lifts were saved, today's plan starts normally.
       if (!lifted) return 'lifts-next'
       if (done && done.gym) return 'done'
@@ -231,6 +232,10 @@ export const GOAL_HERE_TEXT = 'You’re practicing your goal. Verify the hold to
  * at: a gym day is planned at the gym even when Home is the place set now.
  */
 export interface GymPreset {
+  /** Exact personal exercises. Coach routines below are preferences for the generated plan. */
+  personal?: import('../skillRoutine').PersonalLifts
+  /** The saved calisthenics part of this specific run of a mixed routine. */
+  openerSessionId?: string
   routine?: GymRoutine
   catchUp?: CatchUpContext
   focus: GymFocus

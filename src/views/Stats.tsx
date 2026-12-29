@@ -1,4 +1,4 @@
-import { Card, Metric, Sheet, ToggleChip } from '../components/ds'
+import { Button, Card, Metric, Sheet, ToggleChip } from '../components/ds'
 import { EmptyState } from '../components/ds'
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../lib/store'
@@ -540,6 +540,8 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
   const sessions = useMemo(() => [...state.sessions].sort((a, b) => b.startedAt - a.startedAt), [state.sessions])
   // Skill and gym sessions together, so the list holds what "Sessions" counts.
   const history = useMemo(() => historyEntries(sessions, whole.gym?.sessions ?? []), [sessions, whole.gym?.sessions])
+  const linkedLifts = useMemo(() => new Map((whole.gym?.sessions ?? []).flatMap((session) =>
+    session.openerSessionId ? [[session.openerSessionId, session] as const] : [])), [whole.gym?.sessions])
   const totals = useMemo(() => progressTotals(whole), [whole])
   const holdCaption = useMemo(() => holdTotalCaption(whole.sessions.flatMap((x) => x.sets)), [whole.sessions])
   const [openGymId, setOpenGymId] = useState<string | null>(null)
@@ -1191,6 +1193,7 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
             }
             const s = entry.session
             const places = skillSessionPlaces(s, whole.gym?.locations ?? [])
+            const lifts = linkedLifts.get(s.id)
             const open = expanded === s.id
             const panelId = `session-${s.id}`
             return (
@@ -1204,6 +1207,7 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2.5">
                       <span className="min-w-0 break-words text-body font-semibold text-ink">{skillSessionName(s)}</span>
+                      {lifts && <span className="text-caption font-medium text-accent-text">Calisthenics · 1 of 2</span>}
                       <span className="text-footnote text-ink3">
                         {fmtDate(s.startedAt)} · {fmtTime(s.startedAt)}{places.length ? ` · ${places.join(' / ')}` : ''}
                       </span>
@@ -1223,6 +1227,9 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
                 </button>
                 {open ? (
                   <div id={panelId} className="border-t border-line px-4 pb-4 pt-3">
+                    {lifts && <Button full variant="secondary" className="mb-3" onClick={() => setOpenGymId(lifts.id)}>
+                      View gym sets · Part 2 <Icon name="chevronR" size={15} />
+                    </Button>}
                     {s.notes ? <div className="mb-3 rounded-control bg-raised p-3 text-footnote italic text-ink2">“{s.notes}”</div> : null}
                     <div className="grid gap-1 sm:grid-cols-2">
                       {s.sets.map((set, i) => {

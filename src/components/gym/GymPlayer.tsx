@@ -4,6 +4,7 @@ import { GYM_EXERCISE_BY_ID, jointsToRest, type GymExercise } from '../../data/g
 import { useStore } from '../../lib/store'
 import { pushToast } from '../../lib/toast'
 import { primeSignal, releaseSignal, signalTone } from '../../lib/audio'
+import { GymSetTimer } from './GymSetTimer'
 import { alternativesFor, canDoHere, needsUnavailableGear, visitLocation } from '../../lib/gym/availability'
 import { locationEquipmentLabel } from '../../data/gym/catalog'
 import { fitsGymFocus, focusFromName } from '../../lib/gym/focus'
@@ -89,6 +90,8 @@ export function GymPlayer({
   const [finishOpen, setFinishing] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
   const [trialFor, setTrialFor] = useState<number | null>(null)
+  const [timing, setTiming] = useState<{ item: number; set: number; seconds: number } | null>(null)
+  const timedExercise = timing && GYM_EXERCISE_BY_ID[draft.items[timing.item]?.exerciseId]
   const finishing = finishOpen || Boolean(draft.stopReport)
   const split = draft.routine?.focus ?? focusFromName(draft.name)
   const blockedGear = draft.unavailableEquipment
@@ -513,7 +516,7 @@ export function GymPlayer({
   const elapsed = Math.max(0, (draft.stopReport?.at ?? now) - (draft.resumedAt ?? draft.startedAt)) / 1000
   const earlierSets = previous?.exercises.reduce((n, log) => n + log.sets.length, 0) ?? 0
   const warmUp = gymWarmUp(draft, now, previous)
-  const firstLift = !stale && !draft.stopReport && split && warmUp.remainingMin > 0 && draft.items.find((it) =>
+  const firstLift = !stale && !draft.stopReport && (split || draft.warmUpMin !== undefined) && warmUp.remainingMin > 0 && draft.items.find((it) =>
     !it.held && it.sets.some((s) => !s.done) && canDoHere(it.exerciseId, here))
   const warmUpLift = firstLift ? GYM_EXERCISE_BY_ID[firstLift.exerciseId] : undefined
   const finishWarmUpStep = (stage: 'rehearse' | 'complete') => {
@@ -739,7 +742,7 @@ export function GymPlayer({
                                 const prev = d.items[i].previous?.[j]
                                 if (!prev) return d
                                 const set = d.items[i].sets[j]
-                                if (prev.load !== undefined) {
+                                if (prev.load !== undefined || ex.load === 'bodyweight') {
                                   set.load = prev.load
                                   set.loadEdited = true
                                 }
@@ -795,6 +798,12 @@ export function GymPlayer({
                         </button>
                       </div>
                       </SwipeRow>
+                      {measure === 'seconds' && !s.done && s.reps > 0 && !draft.stopReport && (
+                        <Button variant="ghost" full onClick={() => setTiming({ item: i, set: j, seconds: s.reps })}
+                          aria-label={`Time set ${j + 1} of ${ex.name}`}>
+                          <Icon name="play" size={14} /> Time {s.reps}s{ex.unilateral ? ' each side' : ''}
+                        </Button>
+                      )}
                       {s.done && s.rpe !== undefined ? (
                         <p className="mt-0.5 pl-9 text-caption text-ink3">RPE {s.rpe}</p>
                       ) : null}
@@ -882,6 +891,16 @@ export function GymPlayer({
         </div>
       ) : null}
 
+      {timing && timedExercise && <GymSetTimer title={timedExercise.name} seconds={timing.seconds}
+        bothSides={!!timedExercise.unilateral} onClose={() => setTiming(null)} onUse={(seconds) => {
+          update((d) => {
+            const set = d.items[timing.item].sets[timing.set]
+            set.reps = seconds
+            set.repsEdited = true
+            return d
+          })
+          setTiming(null)
+        }} />}
       <Sheet open={!!needLoad} onClose={() => setNeedLoad(null)} label="Set the weight">
         {needLoad && draft.items[needLoad.item] ? (
           <div className="space-y-3">
@@ -1099,7 +1118,7 @@ export function GymPlayer({
             <div className="text-footnote font-semibold text-ink2">Next time</div>
             <ul className="mt-2 space-y-2">
               {summary.next.map((n) => (
-                <li key={n.exerciseId}>
+                <li key={n.logIndex}>
                   <span className="block text-footnote font-medium text-ink">{n.name}</span>
                   <span className="block text-footnote text-ink2">{n.text}</span>
                   <span className="block text-caption text-ink3">{n.why}</span>

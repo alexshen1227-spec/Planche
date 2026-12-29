@@ -1042,13 +1042,17 @@ export function suggestLoad(input: {
       kg: repeatKg,
       kind: 'repeat',
       nearestTo: kg,
-      why: `Nearest load here to last time’s ${there}${grown ? ' (not a step up: the next real step is further than an under-18 jump allows)' : ''}: aim to add a rep to last time’s ${reps}.${holdNote}`,
+      why: lo === hi
+        ? `This is the nearest available weight to ${there}. Keep the target at ${lo} ${lo === 1 ? 'rep' : 'reps'} per set.${holdNote}`
+        : `Nearest load here to last time’s ${there}${grown ? ' (not a step up: the next real step is further than an under-18 jump allows)' : ''}: aim to add a rep to last time’s ${reps}.${holdNote}`,
     }
   }
   // A slower way of doing the reps, prescribed at the heaviest weight here, stays while the load does.
   const technique = lastTechnique && repeatKg === kg ? lastTechnique : undefined
   return { ...base, kg: repeatKg, kind: 'repeat', ...(technique ? { technique } : {}),
-    why: incompleteWhy ?? `Same weight: aim to add a rep to last time’s ${reps}${technique ? `, keeping the ${TECHNIQUE_LABEL[technique]}` : ''}.${holdNote}` }
+    why: incompleteWhy ?? (lo === hi
+      ? `Keep the same weight and aim for ${lo} ${lo === 1 ? 'rep' : 'reps'} per set${technique ? `, keeping the ${TECHNIQUE_LABEL[technique]}` : ''}.${holdNote}`
+      : `Same weight: aim to add a rep to last time’s ${reps}${technique ? `, keeping the ${TECHNIQUE_LABEL[technique]}` : ''}.${holdNote}`) }
 }
 
 /**
@@ -1170,7 +1174,9 @@ function assistedSuggestion(
   }
   const note = gap.incompleteWhy ? '' : !pattern.reached ? ` ${shortHoldWhy(pattern, lo, 'reps', 'one step more help', 'the help stays')}`
     : pattern.stray !== undefined ? ` ${strayNote(pattern, 'reps')}` : ''
-  return { ...base, kg: repeatLoad(help), kind: 'repeat', why: gap.incompleteWhy ?? `Aim to add a rep to last time’s ${atHelp.map((s) => s.reps).join(', ')} with this assistance.${note}` }
+  return { ...base, kg: repeatLoad(help), kind: 'repeat', why: gap.incompleteWhy ?? (lo === hi
+    ? `Keep this assistance and aim for ${lo} ${lo === 1 ? 'rep' : 'reps'} per set.${note}`
+    : `Aim to add a rep to last time’s ${atHelp.map((s) => s.reps).join(', ')} with this assistance.${note}`) }
 }
 
 export interface GymRecord {

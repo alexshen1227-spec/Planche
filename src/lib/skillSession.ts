@@ -5,6 +5,7 @@ import type { GymFocus } from './gym/builder'
 import type { GymLocation, GymSession } from './gym/types'
 import type { GymPreset } from './plan/screens'
 import { readRoutine } from './gym/routines'
+import { readPersonalLifts } from './skillRoutine'
 import { mergeSetReview } from './setReview'
 import { savedWorkout } from './plan/savedWorkout'
 
@@ -177,7 +178,10 @@ function readLifts(raw: unknown): GymPreset | undefined {
   const g = raw as Partial<GymPreset>
   if (!g.focus || !gymFocus.includes(g.focus) || !inRange(g.minutes, 1, 240)) return undefined
   const routine = readRoutine(g.routine)
+  const personal = readPersonalLifts(g.personal)
+  if (g.personal !== undefined && !personal) return
   return { focus: g.focus, minutes: g.minutes, volumeFactor: inRange(g.volumeFactor, 0, 2) ? g.volumeFactor : 1,
+    ...(personal ? { personal } : {}),
     ...(routine?.focus === g.focus ? { routine } : {}),
     avoidJoints: joints.filter((j) => Array.isArray(g.avoidJoints) && g.avoidJoints.includes(j)), musclesOff: muscles(g.musclesOff),
     ...(inRange(g.warmUpMin, 0, 30) ? { warmUpMin: g.warmUpMin } : {}), ...(g.priority ? { priority: muscles(g.priority) } : {}),

@@ -45,6 +45,7 @@ import { becamePainSafe, maxTestOffered } from '../lib/plan/screens'
 import { Button, SegmentedControl } from '../components/ds'
 
 const SkillSessionBuilder = lazy(() => import('../components/SkillSessionBuilder'))
+const RoutineLibrary = lazy(() => import('../components/RoutineLibrary'))
 
 function BuildSession({ startWorkout, placeId, gymOnly }: {
   startWorkout: (request: WorkoutRequest) => void; placeId?: string; gymOnly?: boolean
@@ -570,17 +571,19 @@ export function Train({ startWorkout, entryPreset, onEntryUsed, onGymWorkoutChan
 }) {
   const { state } = useStore()
   const gymOnly = state.gym?.prefs?.goals.skills === 0
-  const [mode, setMode] = useState<'skills' | 'gym'>(() => {
-    if (entryPreset || gymOnly) return 'gym'
-    if (quickResumeId) return 'skills'
+  type Mode = 'skills' | 'gym' | 'routines'
+  const [mode, setMode] = useState<Mode>(() => {
+    if (entryPreset) return 'gym'
+    if (quickResumeId) return gymOnly ? 'gym' : 'skills'
     try {
-      return localStorage.getItem(TRAIN_MODE_KEY) === 'gym' ? 'gym' : 'skills'
+      const last = localStorage.getItem(TRAIN_MODE_KEY)
+      return last === 'routines' ? last : gymOnly || last === 'gym' ? 'gym' : 'skills'
     } catch {
-      return 'skills'
+      return gymOnly ? 'gym' : 'skills'
     }
   })
   const [gymPreset, setGymPreset] = useState<GymEntry | null>(null)
-  const choose = (m: 'skills' | 'gym') => {
+  const choose = (m: Mode) => {
     setMode(m)
     try {
       localStorage.setItem(TRAIN_MODE_KEY, m)
@@ -588,31 +591,35 @@ export function Train({ startWorkout, entryPreset, onEntryUsed, onGymWorkoutChan
       // A per-device convenience only.
     }
   }
+  const startGym = (preset: GymEntry) => {
+    choose('gym')
+    setGymPreset(preset)
+  }
+  const shown = entryPreset ? 'gym' : quickResumeId ? (gymOnly ? 'gym' : 'skills') : gymOnly && mode === 'skills' ? 'gym' : mode
   return (
     <div>
-      <TodayPlanCard
-        startWorkout={startWorkout}
-        onStartGym={(preset) => {
-          choose('gym')
-          setGymPreset(preset)
-        }}
-        onSwitch={(k) => choose(k === 'gym' ? 'gym' : 'skills')}
-      />
-      {!gymOnly ? <SegmentedControl
-        className="mx-auto mb-5 max-w-sm"
+      <SegmentedControl<Mode>
+        className="mx-auto mb-4 max-w-md max-sm:[&>button]:px-1"
         label="What to train"
-        value={mode}
+        value={shown}
         onChange={choose}
         options={[
-          { value: 'skills', label: 'Calisthenics' },
+          ...(!gymOnly ? [{ value: 'skills' as const, label: 'Calisthenics' }] : []),
           { value: 'gym', label: 'Gym' },
+          { value: 'routines', label: 'Routines' },
         ]}
-      /> : null}
-      {gymOnly && <div className="mb-4 flex flex-wrap justify-end gap-2">
+      />
+      <TodayPlanCard startWorkout={startWorkout} onStartGym={startGym} continuationOnly={shown === 'routines'}
+        onSwitch={(k) => choose(k === 'gym' ? 'gym' : 'skills')} />
+      {gymOnly && shown === 'gym' && <div className="mb-4 flex flex-wrap justify-end gap-2">
         <BuildSession key={'build-' + state.epoch} startWorkout={startWorkout} gymOnly />
         <QuickSkillLog key={state.epoch} gymOnly resumeId={quickResumeId} onClose={onQuickClose} />
       </div>}
-      {!gymOnly && mode === 'skills' && !entryPreset ? (
+      {shown === 'routines' ? (
+        <Suspense fallback={<p role="status">Opening routines…</p>}>
+          <RoutineLibrary key={state.epoch} startWorkout={startWorkout} startGym={startGym} showGym={() => choose('gym')} />
+        </Suspense>
+      ) : shown === 'skills' ? (
         <SkillsTrain startWorkout={startWorkout} quickResumeId={quickResumeId} onQuickClose={onQuickClose} />
       ) : (
         <GymHub preset={entryPreset ?? gymPreset} onWorkoutChange={onGymWorkoutChange} onPresetUsed={() => {

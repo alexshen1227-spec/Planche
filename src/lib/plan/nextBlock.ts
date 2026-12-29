@@ -80,6 +80,8 @@ export interface DayMarks {
   openerDay: boolean
   /** Identifies a saved opener even when it started the night before. */
   openerSessionId?: string
+  /** Explicitly programmed mobility can precede lifting without counting as a strength day. */
+  personalOpener?: true
   /** The athlete said the day is over (the lifts skipped on purpose). */
   ended: boolean
 }
@@ -89,8 +91,11 @@ const MARKS_EVENT = 'planchelab:daymarks'
 const NO_MARKS: DayMarks = { openerDay: false, ended: false }
 
 export function readDayMarks(now = Date.now()): DayMarks {
-  const sessionId = nextBlock(now)?.sessionId
-  const opener = typeof sessionId === 'string' ? { openerDay: true, ended: false, openerSessionId: sessionId } : NO_MARKS
+  const next = nextBlock<GymPreset>(now)
+  const sessionId = next?.sessionId
+  const opener: DayMarks = typeof sessionId === 'string' ? { openerDay: true, ended: false, openerSessionId: sessionId,
+    ...(next?.preset.personal ? { personalOpener: true } : {}) } : NO_MARKS
+  if (opener.personalOpener) return opener
   try {
     const raw = globalThis.localStorage?.getItem(MARKS_KEY)
     if (!raw) return opener
@@ -138,7 +143,8 @@ export function useDayMarks(todayKey: string): DayMarks {
     const sync = () =>
       setMarks((cur) => {
         const next = readDayMarks()
-        return next.openerDay === cur.openerDay && next.ended === cur.ended && next.openerSessionId === cur.openerSessionId ? cur : next
+        return next.openerDay === cur.openerDay && next.ended === cur.ended && next.openerSessionId === cur.openerSessionId &&
+          next.personalOpener === cur.personalOpener ? cur : next
       })
     sync()
     window.addEventListener(MARKS_EVENT, sync)

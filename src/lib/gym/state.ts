@@ -528,6 +528,7 @@ function sanitizeSession(raw: unknown, lose: Lose = noLoss): GymSession | null {
   const routine = readRoutine(r.routine)
   return {
     id: r.id,
+    ...(typeof r.openerSessionId === 'string' && r.openerSessionId ? { openerSessionId: r.openerSessionId } : {}),
     locationId: typeof r.locationId === 'string' ? r.locationId : 'home',
     startedAt: r.startedAt,
     endedAt: isTime(r.endedAt) && r.endedAt >= r.startedAt ? r.endedAt : r.startedAt,
