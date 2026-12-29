@@ -131,7 +131,7 @@ export function SessionDetail({ session, onClose, exerciseId, reviewedAt }: { se
       {!exerciseId && (confirming ? (
         <div className="rounded-card border border-line-strong bg-raised p-4" role="alertdialog" aria-label="Confirm delete">
           <p className="text-body font-semibold">
-            Delete “{session.name}” from {when(session.startedAt)}?
+            Delete {opener ? 'the gym part of ' : ''}“{session.name}” from {when(session.startedAt)}?
           </p>
           <p className="mt-1 text-footnote text-ink2">
             Every set in it goes, and your records, estimated maxes and next suggested loads are worked out again without it.
@@ -155,7 +155,7 @@ export function SessionDetail({ session, onClose, exerciseId, reviewedAt }: { se
         </div>
       ) : (
         <Button variant="secondary" full onClick={() => setConfirming(true)}>
-          Delete session
+          {opener ? 'Delete gym part' : 'Delete session'}
         </Button>
       ))}
     </div>

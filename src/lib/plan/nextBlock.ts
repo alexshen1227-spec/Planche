@@ -61,6 +61,13 @@ export function peekNextBlock<P>(now = Date.now()): P | null {
   return nextBlock<P>(now)?.preset ?? null
 }
 
+/** Moving pending lifts changes only this run, without extending the continuation window. */
+export function movePersonalLifts(sessionId: string | undefined, placeId: string, now = Date.now()) {
+  const saved = nextBlock<GymPreset>(now)
+  if (!sessionId || saved?.sessionId !== sessionId || !saved.preset.personal || saved.at === undefined) return
+  rememberNextBlock({ ...saved.preset, placeId }, saved.at, sessionId)
+}
+
 /** Older, interrupted workouts stored their lifts separately in this tab. */
 export function legacyOpenerLifts(now = Date.now()): GymPreset | undefined {
   const block = readBlock<GymPreset>('sessionStorage', now)

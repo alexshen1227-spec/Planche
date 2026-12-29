@@ -12,7 +12,7 @@ import { weekForChoice } from '../../lib/plan/currentWeek'
 import { dayStage, gymPlaceLine, gymPreset, openerLine, remainingLifts, resolveGymPlace, steerInput, trainedToday, type GymEntry, type GymPreset } from '../../lib/plan/screens'
 import { usePlanClock } from '../../lib/plan/usePlanClock'
 import { savedWorkout } from '../../lib/plan/savedWorkout'
-import { useDayMarks, useNextBlock } from '../../lib/plan/nextBlock'
+import { movePersonalLifts, useDayMarks, useNextBlock } from '../../lib/plan/nextBlock'
 import { chooseGymRoutine, useTodayChoice } from '../../lib/plan/todayChoice'
 import { useToday } from '../../lib/useToday'
 import type { AppState, SkillId, WorkoutRequest } from '../../types'
@@ -583,7 +583,7 @@ export function GymHub({
               Discard it
             </Button>
           </div>
-          {canReplanGym(resumable, location.id, Date.now()) && !!plan?.items.length && (
+          {!remaining?.personal && canReplanGym(resumable, location.id, Date.now()) && !!plan?.items.length && (
             <div className="mt-3 border-t border-line pt-3">
               <p className="text-footnote text-ink2">{outdatedGymPlan(resumable)
                 ? 'This workout was picked by an earlier version. Use today’s plan to get the current exercises.'
@@ -596,7 +596,9 @@ export function GymHub({
         </Card>
       ) : null}
 
-      <section>
+      {remaining?.personal && resumable ? <p className="text-footnote text-ink2">
+        Your open workout keeps its original training place. Resume or discard it before changing places.
+      </p> : <section>
         <div className="flex items-center justify-between">
           <h2 className="text-footnote font-semibold uppercase tracking-wide text-ink3">Where are you training?</h2>
           <button onClick={() => setEditing(location.id)} className="min-h-11 px-2 text-footnote font-medium text-accent-text">
@@ -609,6 +611,10 @@ export function GymHub({
               key={l.id}
               active={l.id === location.id}
               onClick={() => {
+                if (remaining?.personal) {
+                  movePersonalLifts(marks.openerSessionId, l.id)
+                  return
+                }
                 dispatch({ type: 'GYM', op: { op: 'setActiveLocation', id: l.id } })
                 // Saying where you are today is a pick; going back to where the plan has it clears the pick.
                 setChoice({ ...choice, placeId: where?.planned && l.id === where.planned.id ? undefined : l.id })
@@ -625,13 +631,15 @@ export function GymHub({
             Add a place
           </button>
         </div>
-        {placeNote ? <p className="mt-2 text-caption text-ink3">{placeNote}</p> : null}
-      </section>
+        {remaining?.personal ? <p className="mt-2 text-caption text-ink3">Changing places applies just to these lifts.</p>
+          : placeNote ? <p className="mt-2 text-caption text-ink3">{placeNote}</p> : null}
+      </section>}
 
       <Card>
         <CardTitle>Today’s gym session</CardTitle>
         <p className="-mt-2 text-footnote text-ink3">
-          Built from what {location.name} has, your likes and your last sessions. Auto is today planned as a gym day; any focus keeps today’s limits.
+          {block?.personal ? `Your saved exercises at ${location.name}. Check the list before starting. Your check-in can still lighten the session.`
+            : `Built from what ${location.name} has, your likes and your last sessions. Choose Auto for today’s gym plan. Every focus keeps today’s limits.`}
         </p>
         {finished && !again ? (
           <div className="mt-3 rounded-inner border border-line bg-raised p-3">
@@ -702,7 +710,7 @@ export function GymHub({
         ) : coach?.noOpener ? (
           <p className="mt-3 text-caption text-ink3">No skill work first: {coach.noOpener}</p>
         ) : null}
-        {coach?.limits.length ? <p className="mt-3 text-caption text-ink2">Today: {coach.limits.join(' ')}</p> : null}
+        {!block?.personal && coach?.limits.length ? <p className="mt-3 text-caption text-ink2">Today: {coach.limits.join(' ')}</p> : null}
         {!resolvedFocus && coach?.noFocus ? <p className="mt-3 rounded-control bg-raised p-3 text-footnote text-ink2">{coach.noFocus}</p> : null}
         {plan && plan.items.length ? (
           <ol className="mt-4 divide-y divide-line">
@@ -881,7 +889,8 @@ export function GymHub({
             canDelete={editing !== 'new' && gym.locations.length > 1}
             onSave={(l) => {
               dispatch({ type: 'GYM', op: { op: 'saveLocation', location: l } })
-              dispatch({ type: 'GYM', op: { op: 'setActiveLocation', id: l.id } })
+              if (remaining?.personal) movePersonalLifts(marks.openerSessionId, l.id)
+              else dispatch({ type: 'GYM', op: { op: 'setActiveLocation', id: l.id } })
               setEditing(null)
             }}
             onDelete={() => {

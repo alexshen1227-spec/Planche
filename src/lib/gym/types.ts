@@ -73,6 +73,8 @@ export interface GymSetCorrection {
 
 export interface GymExerciseLog {
   exerciseId: string
+  /** Keeps repeated blocks distinct when resuming a partially logged custom session. */
+  routineBlock?: number
   sets: GymSet[]
   /** Working sets prescribed on this visit. Older completed sessions may omit it. */
   plannedWorkingSets?: number
@@ -106,6 +108,7 @@ export interface GymSetEntry {
 
 export interface RemainingLift {
   exerciseId: string
+  routineBlock?: number
   finisherOf?: string
   catchUp?: OverdueMuscle
   measure?: 'seconds'
@@ -153,6 +156,8 @@ export interface GymSession {
   id: string
   /** Calisthenics session this gym block completed, even across a pause or a reload. */
   openerSessionId?: string
+  /** Time between saving the unfinished workout and explicitly resuming it. */
+  pausedMs?: number
   locationId: string
   startedAt: number
   endedAt: number

@@ -24,6 +24,7 @@ export interface DraftSet extends GymSetEntry {
 
 export interface DraftItem {
   exerciseId: string
+  routineBlock?: number
   catchUp?: OverdueMuscle
   pairedWith?: string
   /** Previously logged sets retained when today's joint check or equipment excludes the movement. */
@@ -247,6 +248,7 @@ export function remainingLift(item: DraftItem, sets: DraftSet[]): RemainingLift 
   const count = s?.repsToMoveUp ?? s?.targetReps
   return {
     exerciseId: item.exerciseId, repRange: item.plan.range, targetRpe: item.plan.targetRpe,
+    ...(item.routineBlock !== undefined ? { routineBlock: item.routineBlock } : {}),
     ...(item.finisherOf ? { finisherOf: item.finisherOf } : {}),
     ...(item.catchUp ? { catchUp: item.catchUp } : {}),
     ...(item.plan.measure ? { measure: item.plan.measure } : {}),
@@ -317,6 +319,7 @@ export function sessionFromDraft(draft: GymDraft, endedAt: number): GymSession {
       if (left.length) remainingItems.push(remainingLift(item, left))
       return {
         exerciseId: item.exerciseId,
+        ...(item.routineBlock !== undefined ? { routineBlock: item.routineBlock } : {}),
         ...(prescribed > 0 ? { plannedWorkingSets: prescribed } : {}),
         sets: done.map((s) => ({
           reps: Math.max(0, Math.round(s.reps)),
@@ -339,6 +342,8 @@ export function sessionFromDraft(draft: GymDraft, endedAt: number): GymSession {
   return {
     id: draft.id,
     ...(draft.openerSessionId ? { openerSessionId: draft.openerSessionId } : {}),
+    ...(draft.resumeFrom !== undefined && draft.resumedAt !== undefined && draft.resumedAt > draft.resumeFrom
+      ? { pausedMs: draft.resumedAt - draft.resumeFrom } : {}),
     locationId: draft.locationId,
     startedAt: draft.startedAt,
     endedAt: Math.max(draft.stopReport?.at ?? endedAt, draft.startedAt, (draft.resumeFrom ?? 0) + 1),
@@ -408,6 +413,7 @@ export function resumePartial(session: GymSession, avoid: Joint[] = [], location
 export function draftItemFromRemaining(it: RemainingLift, allowPair: boolean): DraftItem {
   return clearBandLoadTargets({
     exerciseId: it.exerciseId, plan: { range: it.repRange, targetRpe: it.targetRpe, ...(it.measure ? { measure: it.measure } : {}) }, restSec: it.restSec, unit: it.unit,
+    ...(it.routineBlock !== undefined ? { routineBlock: it.routineBlock } : {}),
     ...(it.finisherOf ? { finisherOf: it.finisherOf } : {}),
     ...(it.catchUp ? { catchUp: it.catchUp } : {}),
     ...(it.pairedWith && allowPair ? { pairedWith: it.pairedWith } : {}),

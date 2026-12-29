@@ -49,7 +49,7 @@ import { clearDraft, loadDraft, restoredAttemptReport, restoredSessionSetup, sav
 import { countsSkillDay, plannedMainRounds, remainingSkillWork, resumableBlock, skillPlanVersion } from '../lib/skillSession'
 import { isMaximumRound } from '../lib/resumeSkillWorkout'
 import { conservative } from '../lib/gym/draft'
-import { endTheDay, rememberNextBlock } from '../lib/plan/nextBlock'
+import { endTheDay, NEXT_BLOCK_HOURS, rememberNextBlock } from '../lib/plan/nextBlock'
 import { useFormRecorder, type RecorderStatus } from '../lib/recorder'
 import { saveClip } from '../lib/clips'
 import { isFilmable, warmDetector } from '../lib/poseForm'
@@ -1769,33 +1769,33 @@ export function SessionPlayer({
     }
     // Compare against the last run of this same workout — but not a partial
     // one: stopping early is not "down" on the full version.
-    const skillHold = (s: Session) =>
-      Math.round(
-        s.sets
-          .filter((x) => x.kind === 'hold' && isSkillHold(EXERCISE_BY_ID[x.exerciseId]))
-          .reduce((t, x) => t + x.value, 0),
-      )
+    const skillHolds = (s: Session) => s.sets.filter((x) => x.kind === 'hold' && x.section !== 'warmup' &&
+      x.section !== 'cooldown' && isSkillHold(EXERCISE_BY_ID[x.exerciseId]))
+    const sameWork = (current: SetLog[], previous: SetLog[]) => current.length && current.length === previous.length &&
+      current.every((s, i) => s.exerciseId === previous[i].exerciseId && s.side === previous[i].side &&
+        s.surface === previous[i].surface && s.assist === previous[i].assist && s.assistNote === previous[i].assistNote &&
+        s.light === previous[i].light)
     const holdName = workout.skills && workout.skills.length === 1 ? SKILLS[lead].holdName : 'skill'
     const prevSame = [...state.sessions]
       .filter((s) => s.workoutName === workout.name && s.completion !== 'partial')
       .sort((a, b) => b.startedAt - a.startedAt)[0]
-    if (prevSame && !partial && skillHold(session) > 0 && skillHold(prevSame) > 0) {
-      const delta = skillHold(session) - skillHold(prevSame)
+    const holds = skillHolds(session)
+    const priorHolds = prevSame ? skillHolds(prevSame) : []
+    if (prevSame && !partial && sameWork(holds, priorHolds)) {
+      const seconds = (sets: SetLog[]) => Math.round(sets.reduce((t, x) => t + x.value, 0))
+      const delta = seconds(holds) - seconds(priorHolds)
       setInsight({
         delta,
         label:
-          delta >= 0
+          delta === 0 ? `Same ${holdName} hold time as your last ${workout.name}` : delta > 0
             ? `+${delta}s ${holdName} hold time vs your last ${workout.name}`
             : `${delta}s ${holdName} hold time vs last time — down days are part of it`,
       })
-    } else if (prevSame && !partial && workout.kind === 'template' && !skillHold(session) && !skillHold(prevSame)) {
+    } else if (prevSame && !partial && workout.kind === 'template' && !holds.length && !priorHolds.length) {
       const work = (s: Session) => s.sets.filter((x) => x.kind === 'reps' && x.section !== 'warmup' && x.section !== 'cooldown')
       const current = work(session)
       const previous = work(prevSame)
-      const comparable = current.length && current.length === previous.length && current.every((s, i) =>
-        s.exerciseId === previous[i].exerciseId && s.side === previous[i].side && s.assist === previous[i].assist &&
-        s.assistNote === previous[i].assistNote && s.light === previous[i].light)
-      if (comparable) {
+      if (sameWork(current, previous)) {
         const delta = current.reduce((n, s, i) => n + s.value - previous[i].value, 0)
         const change = delta === 0 ? 'Same rep count' : (delta > 0 ? '+' : '') + delta + (Math.abs(delta) === 1 ? ' rep' : ' reps')
         setInsight({ delta, label: change + ' vs your last ' + workout.name })
@@ -3260,6 +3260,9 @@ export function SessionPlayer({
         >
           {continueGym ? 'Finish lifts later' : 'Done'}
         </Button>
+        {continueGym && <p className="mt-2 text-center text-caption text-ink2">
+          Return in Train before the end of today or within {NEXT_BLOCK_HOURS} hours, whichever is later.
+        </p>}
         {practiced && onViewPractice && <Button variant="secondary" full className="mt-2" onClick={() => onViewPractice(practiced.skill)}>
           View {SKILLS[practiced.skill].short} practice on Path
         </Button>}

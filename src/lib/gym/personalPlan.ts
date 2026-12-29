@@ -60,8 +60,9 @@ export function personalPreset(routine: SkillRoutine, placeId: string): GymPrese
  * offset in that visit, withholding a copy button if the count no longer lines up. */
 export function personalDraftItems(plan: GymPlan, location: GymLocation, gym: GymState): DraftItem[] {
   const offsets = new Map<string, number>()
-  return plan.items.map((it) => {
+  return plan.items.map((it, index) => {
     const row = draftItemFromPlan(it, location, gym.sessions)
+    row.routineBlock = index
     // The load is the athlete’s entry. Keep it on the sets, outside the coach's
     // trusted suggestions, so the player still flags likely decimal mistakes.
     if (it.suggestion.kg !== undefined) row.suggestion = { ...it.suggestion, kg: undefined }

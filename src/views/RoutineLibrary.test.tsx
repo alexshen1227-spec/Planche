@@ -4,13 +4,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import RoutineLibrary from '../components/RoutineLibrary'
 import { GymSetTimer } from '../components/gym/GymSetTimer'
 import { finalizeWorkout } from '../data/workouts'
-import { sessionFromDraft } from '../lib/gym/draft'
+import { resumePartial, sessionFromDraft } from '../lib/gym/draft'
 import { liftMinutes, personalDraftItems, personalGymPlan, personalPreset } from '../lib/gym/personalPlan'
-import { sanitizeGym } from '../lib/gym/state'
+import { continueGymSession, sanitizeGym } from '../lib/gym/state'
+import { gymDurationSec, historyEntries, progressTotals } from '../lib/progressTotals'
 import { nextTimeLines } from '../lib/gym/sessionLines'
 import { resumeSkillWorkout } from '../lib/resumeSkillWorkout'
 import { entryLoad } from '../lib/gym/units'
-import { rememberNextBlock } from '../lib/plan/nextBlock'
+import { movePersonalLifts, peekNextBlock, rememberNextBlock } from '../lib/plan/nextBlock'
 import { dayStage } from '../lib/plan/screens'
 import { GYM_PLACE, makeAthlete } from '../lib/plan/wholeAthleteLoop'
 import { readSkillRoutine } from '../lib/skillRoutine'
@@ -203,6 +204,21 @@ it('offers the lifts after a custom opener of prep drills without counting this 
   expect(dayStage(state, { kind: 'calisthenics' }, now)).toBe('lifts-next')
 })
 
+it('preserves the identity of repeated lifts when a partial workout is restored and saved', () => {
+  const gym = athlete().gym!
+  const plan = personalGymPlan({ name: 'Rows', lifts: [16, 10].map((kg) => ({ ...row, sets: 2, kg })) },
+    gym, GYM_PLACE, true, [], [], false, 2, now)
+  const items = personalDraftItems(plan, GYM_PLACE, gym)
+  items[0].sets[0].done = true
+  const first = sessionFromDraft({ id: 'rows', locationId: 'gym', startedAt: now - 100000, name: 'Rows', items }, now)
+  const previous = sanitizeGym({ ...gym, sessions: [first] })!.sessions[0]
+  const draft = resumePartial(previous, [], GYM_PLACE, now + 3600000)!
+  for (const item of draft.items) for (const set of item.sets) set.done = true
+  const saved = continueGymSession(previous, sessionFromDraft(draft, now + 3610000))
+  expect(gymDurationSec(sanitizeGym({ ...gym, sessions: [saved] })!.sessions[0])).toBe(110)
+  expect(saved.exercises.map((e) => e.sets.map((s) => s.kg))).toEqual([[16, 16], [10, 10]])
+})
+
 it('keeps deferred lifts after other training, then recognizes the matching gym visit after reload', () => {
   const state = athlete()
   const gym = state.gym!
@@ -211,6 +227,12 @@ it('keeps deferred lifts after other training, then recognizes the matching gym 
     sets: [{ exerciseId: 'pullup', at: now - 3550000, value: 3, kind: 'reps', target: 3, section: 'strength' }] }]
   const preset = { ...personalPreset(mixed, 'gym')!, openerSessionId: 'opening' }
   rememberNextBlock(preset, now - 3500000, 'opening')
+  movePersonalLifts('another', 'home', now)
+  expect(peekNextBlock(now)).toMatchObject({ placeId: 'gym' })
+  movePersonalLifts('opening', 'home', now)
+  expect(peekNextBlock(now)).toMatchObject({ placeId: 'home', personal: preset.personal })
+  expect(preset.placeId).toBe('gym')
+  movePersonalLifts('opening', 'gym', now)
   const unrelated = { id: 'other', name: mixed.name, locationId: 'gym', startedAt: now - 3400000, endedAt: now - 3300000,
     exercises: [{ exerciseId: 'db-row', sets: [{ kg: 10, reps: 8, at: now - 3350000 }] }] }
   gym.sessions.push(unrelated)
@@ -222,4 +244,11 @@ it('keeps deferred lifts after other training, then recognizes the matching gym 
     startedAt: now - 100000, locationId: 'gym', items }, now))
   state.gym = sanitizeGym(JSON.parse(JSON.stringify(gym)))
   expect(dayStage(state, { kind: 'gym' }, now)).toBe('done')
+  expect(progressTotals(state)).toMatchObject({ sessions: 2, mixedSessions: 1, skillSets: 1, gymSets: 6, sets: 7 })
+  const history = historyEntries(state.sessions, state.gym!.sessions)
+  expect(history).toHaveLength(2)
+  expect(history[0]).toMatchObject({ id: 'opening', lifts: { id: 'match' } })
+  state.sessions = []
+  expect(progressTotals(state)).toMatchObject({ sessions: 2, mixedSessions: 0 })
+  expect(historyEntries([], state.gym!.sessions)).toHaveLength(2)
 })

@@ -1,10 +1,10 @@
 import { OutsideSkillLog } from '../components/OutsideSkillLog'
 import { QuickSkillLog } from '../components/QuickSkillLog'
 import { GymHub } from '../components/gym/GymHub'
-import { conservative } from '../lib/gym/draft'
+import { conservative, GYM_DRAFT_KEY, loadDraft as loadGymDraft } from '../lib/gym/draft'
 import { weekForChoice } from '../lib/plan/currentWeek'
 import { TodayPlanCard, type GymEntry } from '../components/plan/TodayPlanCard'
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import type { Section, SkillId, Workout, WorkoutRequest } from '../types'
 import { useStore } from '../lib/store'
 import {
@@ -596,6 +596,15 @@ export function Train({ startWorkout, entryPreset, onEntryUsed, onGymWorkoutChan
     setGymPreset(preset)
   }
   const shown = entryPreset ? 'gym' : quickResumeId ? (gymOnly ? 'gym' : 'skills') : gymOnly && mode === 'skills' ? 'gym' : mode
+  const [openGym, setOpenGym] = useState(() => loadGymDraft(state.epoch))
+  useEffect(() => {
+    const refresh = (e?: StorageEvent) => {
+      if (!e || e.key === null || e.key === GYM_DRAFT_KEY) setOpenGym(loadGymDraft(state.epoch))
+    }
+    refresh()
+    window.addEventListener('storage', refresh)
+    return () => window.removeEventListener('storage', refresh)
+  }, [state.epoch, shown, state.gym?.sessions])
   return (
     <div>
       <SegmentedControl<Mode>
@@ -609,7 +618,8 @@ export function Train({ startWorkout, entryPreset, onEntryUsed, onGymWorkoutChan
           { value: 'routines', label: 'Routines' },
         ]}
       />
-      <TodayPlanCard startWorkout={startWorkout} onStartGym={startGym} continuationOnly={shown === 'routines'}
+      <TodayPlanCard openGym={state.gym && shown !== 'gym' ? openGym : null}
+        startWorkout={startWorkout} onStartGym={startGym} continuationOnly={shown === 'routines'}
         onSwitch={(k) => choose(k === 'gym' ? 'gym' : 'skills')} />
       {gymOnly && shown === 'gym' && <div className="mb-4 flex flex-wrap justify-end gap-2">
         <BuildSession key={'build-' + state.epoch} startWorkout={startWorkout} gymOnly />

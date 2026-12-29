@@ -20,7 +20,7 @@ import { skillSessionName, skillSessionPlaces } from '../lib/skillSession'
 import { usePlanClock } from '../lib/plan/usePlanClock'
 import { useToday } from '../lib/useToday'
 import { holdTotalCaption } from '../lib/sessionSummary'
-import { historyEntries, progressTotals, skillHoldSecOf, workingGymSets, workingSkillSets } from '../lib/progressTotals'
+import { gymDurationSec, historyEntries, progressTotals, skillHoldSecOf, workingGymSets, workingSkillSets } from '../lib/progressTotals'
 import { SessionDetail } from '../components/gym/SessionDetail'
 import { GymHistory } from '../components/gym/GymHistory'
 import { LiftHistory } from '../components/gym/LiftHistory'
@@ -540,8 +540,6 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
   const sessions = useMemo(() => [...state.sessions].sort((a, b) => b.startedAt - a.startedAt), [state.sessions])
   // Skill and gym sessions together, so the list holds what "Sessions" counts.
   const history = useMemo(() => historyEntries(sessions, whole.gym?.sessions ?? []), [sessions, whole.gym?.sessions])
-  const linkedLifts = useMemo(() => new Map((whole.gym?.sessions ?? []).flatMap((session) =>
-    session.openerSessionId ? [[session.openerSessionId, session] as const] : [])), [whole.gym?.sessions])
   const totals = useMemo(() => progressTotals(whole), [whole])
   const holdCaption = useMemo(() => holdTotalCaption(whole.sessions.flatMap((x) => x.sets)), [whole.sessions])
   const [openGymId, setOpenGymId] = useState<string | null>(null)
@@ -683,7 +681,9 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
           <Metric
             label="Sessions"
             value={totals.sessions}
-            sub={`${totals.skillSessions} skill · ${totals.gymSessions} gym`}
+            sub={totals.mixedSessions
+              ? `${totals.mixedSessions} mixed · ${totals.skillSessions - totals.mixedSessions} skill · ${totals.gymSessions - totals.mixedSessions} gym`
+              : `${totals.skillSessions} skill · ${totals.gymSessions} gym`}
           />
           <Metric label="Working sets" value={totals.sets} sub={`${totals.skillSets} skill · ${totals.gymSets} gym`} />
           <Metric label="Skill hold time" value={fmtDuration(totals.skillHoldSec)} sub="All time" />
@@ -1182,7 +1182,7 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
                       </div>
                       <div className="mt-0.5 text-footnote text-ink2 tnum">
                         {sets} working set{sets === 1 ? '' : 's'} · {g.exercises.length} exercise
-                        {g.exercises.length === 1 ? '' : 's'} · {fmtClock(Math.max(0, (g.endedAt - g.startedAt) / 1000))}
+                        {g.exercises.length === 1 ? '' : 's'} · {fmtClock(gymDurationSec(g))}
                         {g.completion === 'partial' ? ' · finished early' : ''}
                       </div>
                     </div>
@@ -1193,7 +1193,10 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
             }
             const s = entry.session
             const places = skillSessionPlaces(s, whole.gym?.locations ?? [])
-            const lifts = linkedLifts.get(s.id)
+            const lifts = entry.lifts
+            const working = workingSkillSets(s) + (lifts ? workingGymSets(lifts) : 0)
+            const held = skillHoldSecOf(s.sets)
+            const duration = sessionDurationSec(s) + (lifts ? gymDurationSec(lifts) : 0)
             const open = expanded === s.id
             const panelId = `session-${s.id}`
             return (
@@ -1207,14 +1210,16 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2.5">
                       <span className="min-w-0 break-words text-body font-semibold text-ink">{skillSessionName(s)}</span>
-                      {lifts && <span className="text-caption font-medium text-accent-text">Calisthenics · 1 of 2</span>}
+                      {lifts && <span className="text-caption font-medium text-accent-text">Calisthenics + gym</span>}
                       <span className="text-footnote text-ink3">
                         {fmtDate(s.startedAt)} · {fmtTime(s.startedAt)}{places.length ? ` · ${places.join(' / ')}` : ''}
                       </span>
                     </div>
                     <div className="mt-0.5 text-footnote text-ink2 tnum">
-                      {workingSkillSets(s)} working set{workingSkillSets(s) === 1 ? '' : 's'} · {skillHoldSecOf(s.sets)}s
-                      skill hold time{s.workoutName === 'Quick Log' && !s.quickName ? '' : ' · ' + fmtClock(sessionDurationSec(s))}
+                      {working} working set{working === 1 ? '' : 's'}
+                      {held > 0 && ` · ${held}s skill hold time`}
+                      {s.workoutName === 'Quick Log' && !s.quickName ? '' : ' · ' + fmtClock(duration)}
+                      {lifts?.completion === 'partial' && ' · gym part finished early'}
                       {s.rpe ? ` · RPE ${s.rpe}` : ''}
                       {s.completion === 'partial' ? (
                         <span className="ml-1.5 rounded-full border border-line bg-raised px-2 py-0.5 text-caption font-medium text-ink3">
@@ -1270,7 +1275,7 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
                       onClick={() => setConfirmDelete(s.id)}
                       className="mt-3 inline-flex min-h-11 items-center gap-1.5 text-footnote font-medium text-danger-text hover:text-danger-text"
                     >
-                      <Icon name="trash" size={14} /> Delete session
+                      <Icon name="trash" size={14} /> {lifts ? 'Delete calisthenics part' : 'Delete session'}
                     </button>
                   </div>
                 ) : null}
@@ -1288,7 +1293,9 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
 
       <Modal open={confirmDelete !== null} onClose={() => setConfirmDelete(null)} label="Delete session">
         <div className="p-6">
-          <h2 className="font-display text-title2 font-semibold text-ink">Delete this session?</h2>
+          <h2 className="font-display text-title2 font-semibold text-ink">
+            {history.some((h) => h.kind === 'skill' && h.id === confirmDelete && h.lifts) ? 'Delete only the calisthenics part?' : 'Delete this session?'}
+          </h2>
           <p className="mt-1.5 text-body text-ink2">
             Records, unlocks and achievements will be recalculated from the remaining history.
           </p>

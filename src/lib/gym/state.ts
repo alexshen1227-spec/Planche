@@ -416,6 +416,7 @@ function sanitizeLog(raw: unknown, lose: Lose = noLoss, where = 'an exercise'): 
   return {
     exerciseId: id,
     sets,
+    ...(typeof r.routineBlock === 'number' && Number.isSafeInteger(r.routineBlock) && r.routineBlock >= 0 ? { routineBlock: r.routineBlock } : {}),
     ...(typeof r.plannedWorkingSets === 'number' && Number.isInteger(r.plannedWorkingSets) && r.plannedWorkingSets > 0 && r.plannedWorkingSets <= 1000 ? { plannedWorkingSets: r.plannedWorkingSets } : {}),
     ...(typeof r.swappedFrom === 'string' && r.swappedFrom ? { swappedFrom: r.swappedFrom,
       ...(r.swapReason === 'equipment' || r.swapReason === 'outgrown' ? { swapReason: r.swapReason } : {}) } : {}),
@@ -438,7 +439,7 @@ function sanitizeRemainder(raw: unknown, lose: Lose, where: string, exercises: G
       lose(`${where}: an unfinished lift could not be restored`)
       continue
     }
-    const plan = sanitizeLog({ exerciseId: it.exerciseId, repRange: it.repRange, targetRpe: it.targetRpe, swappedFrom: it.swappedFrom, swapReason: it.swapReason }, lose, where)
+    const plan = sanitizeLog({ exerciseId: it.exerciseId, routineBlock: it.routineBlock, repRange: it.repRange, targetRpe: it.targetRpe, swappedFrom: it.swappedFrom, swapReason: it.swapReason }, lose, where)
     if (!plan?.repRange || plan.targetRpe === undefined) continue
     const sets: RemainingLift['sets'] = []
     for (const set of it.sets) {
@@ -468,6 +469,7 @@ function sanitizeRemainder(raw: unknown, lose: Lose, where: string, exercises: G
       } : undefined
     if (sets.length) items.push({
       exerciseId: it.exerciseId, sets, unit: it.unit, restSec: clamp(it.restSec, 0, 1800, 90),
+      ...(plan.routineBlock !== undefined ? { routineBlock: plan.routineBlock } : {}),
       ...(typeof it.finisherOf === 'string' && isBackoffFor(it.exerciseId, it.finisherOf) ? { finisherOf: it.finisherOf } : {}),
       ...(MUSCLE_IDS.has(it.catchUp?.muscle) && Number.isSafeInteger(it.catchUp.days) && it.catchUp.days >= 7
         ? { catchUp: { muscle: it.catchUp.muscle, days: it.catchUp.days } } : {}),
@@ -529,6 +531,8 @@ function sanitizeSession(raw: unknown, lose: Lose = noLoss): GymSession | null {
   return {
     id: r.id,
     ...(typeof r.openerSessionId === 'string' && r.openerSessionId ? { openerSessionId: r.openerSessionId } : {}),
+    ...(typeof r.pausedMs === 'number' && r.pausedMs > 0 && isTime(r.endedAt) && r.pausedMs <= r.endedAt - r.startedAt
+      ? { pausedMs: r.pausedMs } : {}),
     locationId: typeof r.locationId === 'string' ? r.locationId : 'home',
     startedAt: r.startedAt,
     endedAt: isTime(r.endedAt) && r.endedAt >= r.startedAt ? r.endedAt : r.startedAt,
@@ -690,7 +694,8 @@ export function doubtedLoad(
 export function continueGymSession(previous: GymSession, segment: GymSession): GymSession {
   const exercises = previous.exercises.slice()
   for (const log of segment.exercises) {
-    const i = exercises.findIndex((e) => e.exerciseId === log.exerciseId && e.swappedFrom === log.swappedFrom && e.swapReason === log.swapReason &&
+    const i = exercises.findIndex((e) => e.exerciseId === log.exerciseId && e.routineBlock === log.routineBlock &&
+      e.swappedFrom === log.swappedFrom && e.swapReason === log.swapReason &&
       e.repRange?.[0] === log.repRange?.[0] && e.repRange?.[1] === log.repRange?.[1] && e.targetRpe === log.targetRpe && e.targetCount === log.targetCount)
     if (i < 0) exercises.push(log)
     else {
@@ -699,7 +704,10 @@ export function continueGymSession(previous: GymSession, segment: GymSession): G
       exercises[i] = { ...earlier, sets: [...earlier.sets, ...log.sets], ...(planned ? { plannedWorkingSets: planned } : {}) }
     }
   }
+  const pausedMs = (previous.pausedMs ?? 0) + (segment.pausedMs ?? 0)
   return { ...segment, id: previous.id, locationId: previous.locationId, startedAt: previous.startedAt, name: previous.name,
+    ...(pausedMs ? { pausedMs } : {}),
+    ...(previous.openerSessionId ? { openerSessionId: previous.openerSessionId } : {}),
     ...(previous.routine ? { routine: previous.routine } : {}), exercises }
 }
 

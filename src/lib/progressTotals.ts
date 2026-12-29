@@ -42,9 +42,14 @@ export function workingGymSets(session: Pick<GymSession, 'exercises'>): number {
   return session.exercises.reduce((n, exercise) => n + exercise.sets.filter((set) => !set.warmup && set.reps > 0).length, 0)
 }
 
+export function gymDurationSec(session: GymSession): number {
+  return Math.max(0, session.endedAt - session.startedAt - (session.pausedMs ?? 0)) / 1000
+}
+
 export interface ProgressTotals {
   skillSessions: number
   gymSessions: number
+  mixedSessions: number
   sessions: number
   /** Skill sets outside warm-up and cool-down. */
   skillSets: number
@@ -55,14 +60,24 @@ export interface ProgressTotals {
   skillHoldSec: number
 }
 
+/** Match only the two saved parts of one run. A missing or deleted part stands on its own. */
+function linkedParts(skill: readonly Session[], gym: readonly GymSession[]) {
+  const ids = new Set(skill.map((s) => s.id))
+  const linked = new Map<string, GymSession>()
+  for (const lift of gym) if (lift.openerSessionId && ids.has(lift.openerSessionId)) linked.set(lift.openerSessionId, lift)
+  return linked
+}
+
 export function progressTotals(state: Pick<AppState, 'sessions' | 'gym'>): ProgressTotals {
   const gym = state.gym?.sessions ?? []
+  const mixedSessions = linkedParts(state.sessions, gym).size
   const skillSets = state.sessions.reduce((n, session) => n + workingSkillSets(session), 0)
   const gymSets = gym.reduce((n, session) => n + workingGymSets(session), 0)
   return {
     skillSessions: state.sessions.length,
     gymSessions: gym.length,
-    sessions: state.sessions.length + gym.length,
+    mixedSessions,
+    sessions: state.sessions.length + gym.length - mixedSessions,
     skillSets,
     gymSets,
     sets: skillSets + gymSets,
@@ -71,7 +86,7 @@ export function progressTotals(state: Pick<AppState, 'sessions' | 'gym'>): Progr
 }
 
 export type HistoryEntry =
-  | { kind: 'skill'; id: string; at: number; session: Session }
+  | { kind: 'skill'; id: string; at: number; session: Session; lifts?: GymSession }
   | { kind: 'gym'; id: string; at: number; session: GymSession }
 
 /**
@@ -80,8 +95,13 @@ export type HistoryEntry =
  * once held only skill sessions, so "Sessions 2" sat over one entry.
  */
 export function historyEntries(skill: readonly Session[], gym: readonly GymSession[]): HistoryEntry[] {
+  const linked = linkedParts(skill, gym)
   return [
-    ...skill.map((session): HistoryEntry => ({ kind: 'skill', id: session.id, at: session.startedAt, session })),
-    ...gym.map((session): HistoryEntry => ({ kind: 'gym', id: session.id, at: session.startedAt, session })),
+    ...skill.map((session): HistoryEntry => {
+      const lifts = linked.get(session.id)
+      return { kind: 'skill', id: session.id, at: lifts?.startedAt ?? session.startedAt, session, ...(lifts ? { lifts } : {}) }
+    }),
+    ...gym.filter((g) => !g.openerSessionId || linked.get(g.openerSessionId) !== g)
+      .map((session): HistoryEntry => ({ kind: 'gym', id: session.id, at: session.startedAt, session })),
   ].sort((a, b) => b.at - a.at)
 }

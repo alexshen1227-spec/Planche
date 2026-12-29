@@ -479,6 +479,8 @@ export function GymPlayer({
     if (separate) {
       segment.id = newGymSessionId()
       segment.startedAt = draft.resumedAt ?? segment.startedAt
+      delete segment.pausedMs
+      delete segment.openerSessionId
     }
     const session = previous && !separate ? continueGymSession(previous, segment) : segment
     const earnedBefore = new Set(gymBadges(state).filter((b) => b.at !== undefined).map((b) => b.id))

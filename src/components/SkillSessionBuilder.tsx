@@ -163,7 +163,8 @@ function Builder({ initial, canEdit, startWorkout, placeId, onClose, library }: 
   const request = ready && items.length ? { ...placed, routine: checked, routineCamera: { film, autoAnalyze }, ...(gymAfter ? { gymAfter } : {}) } : undefined
   const built = useMemo(() => preview && request ? finalizeWorkout(state, request) : undefined,
     [preview, state, draft, venue, film, autoAnalyze])
-  const minutes = (built?.minutes ?? 0) + (gymAfter ? liftMinutes(lifts, gymAfter.warmUpMin ?? 0) : 0)
+  const recovery = built && isPainSafe(built)
+  const minutes = (built?.minutes ?? 0) + (gymAfter && !recovery ? liftMinutes(lifts, gymAfter.warmUpMin ?? 0) : 0)
   const total = items.reduce((sum, item) => sum + item.sets * (EXERCISE_BY_ID[item.exerciseId].perSide ? 2 : 1), 0)
     + lifts.reduce((sum, item) => sum + item.sets, 0)
   const camera = items.some((item) => ['Form judge', 'Replay review', 'Rep review'].includes(coverage(state, item.exerciseId)))
@@ -288,12 +289,12 @@ function Builder({ initial, canEdit, startWorkout, placeId, onClose, library }: 
           <div className="pr-10">
             <p className="text-caption font-semibold uppercase tracking-wider text-accent-text">Session preview · ~{minutes} min</p>
             <h2 className="mt-1 break-words font-display text-[22px] font-bold">{built?.name ?? checked.name}</h2>
-            {library && location && <p className="mt-1 text-footnote text-ink2">{location.name} · {count} {count === 1 ? 'exercise' : 'exercises'}</p>}
+            {library && location && !recovery && <p className="mt-1 text-footnote text-ink2">{location.name} · {count} {count === 1 ? 'exercise' : 'exercises'}</p>}
           </div>
-          {mixed && <p className="rounded-control bg-accent-soft p-3 text-footnote text-ink">Start with calisthenics. Save that part and tap Continue to gym for your lifts. Each part has its own History entry.</p>}
-          {library && cameraFields}
+          {mixed && !recovery && <p className="rounded-control bg-accent-soft p-3 text-footnote text-ink">Start with calisthenics. Save that part and tap Continue to gym for your lifts. Progress groups both parts into one workout.</p>}
+          {library && !recovery && cameraFields}
           {built && <>
-          {mixed && <h3 className="font-semibold">1 · Calisthenics</h3>}
+          {mixed && !recovery && <h3 className="font-semibold">1 · Calisthenics</h3>}
           <p className="text-footnote text-ink2">{isPainSafe(built) ? 'Today’s readiness calls for recovery. Your planned routine will stay available.' :
             'Your check-in can lighten today’s work. After that, your planned targets stay fixed between sets.'}</p>
           {built.adjustments?.map((note, i) => <p key={i} className="rounded-control bg-raised p-3 text-footnote text-ink2">{note}</p>)}
@@ -308,7 +309,8 @@ function Builder({ initial, canEdit, startWorkout, placeId, onClose, library }: 
             </li>)}
           </ol>
           </>}
-          {gymAfter && <>
+          {gymAfter && recovery && <p className="rounded-control bg-raised p-3 text-footnote">Recovery skips the gym block. Your saved lifts stay in Routines for another day.</p>}
+          {gymAfter && !recovery && <>
             <h3 className="font-semibold">{mixed ? '2 · Gym' : 'Gym'}</h3>
             <p className="text-footnote text-ink2">Includes a {gymAfter.warmUpMin}-minute warm-up. Your joint check can leave out lifts or reduce sets for today.</p>
             <LiftList lifts={lifts} location={location} />
