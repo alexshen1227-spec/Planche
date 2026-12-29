@@ -5,14 +5,15 @@ import { hereKit, skillWorkoutSurface } from './plan/trainingPlace'
 import { defaultSurface } from '../data/equipment'
 import { rebaseSurfaceHolds } from './skillSurface'
 import { readTodayChoice } from './plan/todayChoice'
-import { latestSkillPartial, resumableBlock, skillPlanVersion } from './skillSession'
+import { latestSkillPartial, resumableBlock, resumableRoutine, skillPlanVersion } from './skillSession'
 import { conservative } from './gym/draft'
 
 export const isMaximumRound = (block: Workout['blocks'][number]) => block.role === 'attempt' || block.retest === true
 
 /** Start, or recheck, the actual remaining rounds using the equipment and readiness available now. */
 export function resumeSkillWorkout(state: AppState, id: string, checkIn?: CheckIn, now = Date.now(), pickedPlace?: string) {
-  const session = latestSkillPartial(state.sessions, now, state.gym?.sessions)
+  const latest = latestSkillPartial(state.sessions, now, state.gym?.sessions)
+  const session = latest?.id === id ? latest : state.sessions.find((s) => s.id === id && resumableRoutine(s, now))
   const left = session?.remaining
   if (!left || !session || session.id !== id) return undefined
   // Personal sessions can have their own venue independent of the Today card.

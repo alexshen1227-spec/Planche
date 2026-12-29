@@ -67,6 +67,7 @@ import { WeekPreview } from '../components/plan/WeekPreview'
 import { TodayPlanCard, type GymEntry, type GymPreset } from '../components/plan/TodayPlanCard'
 import { conservative, loadDraft as loadGymDraft, type GymDraft } from '../lib/gym/draft'
 import { OpenGymWorkout, PartialWorkout } from '../components/gym/PartialWorkout'
+import { progressTotals } from '../lib/progressTotals'
 import { PartialSkillWorkout } from '../components/plan/PartialSkillWorkout'
 import { OvernightWorkout } from '../components/plan/OvernightWorkout'
 import { savedWorkout } from '../lib/plan/savedWorkout'
@@ -222,7 +223,7 @@ export function Dashboard(props: DashboardProps) {
 function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: DashboardProps & { openGym: GymDraft | null }) {
   const { state: whole, dispatch } = useStore()
   const youth = conservative(whole.profile)
-  const totalSessions = whole.sessions.length + (whole.gym?.sessions.length ?? 0)
+  const totalSessions = useMemo(() => progressTotals(whole).sessions, [whole.sessions, whole.gym?.sessions])
   // Everything date-dependent is keyed on today too: a screen left open
   // overnight used to offer yesterday's plan.
   const today = useToday()
@@ -558,7 +559,8 @@ function SkillDashboard({ startWorkout, startGym, go, viewSession, openGym }: Da
           <div className="mt-4 rounded-inner border border-line bg-raised p-3">
             <p className="text-footnote text-ink2">
               <span className="font-semibold text-ink">Today: the lifts are next</span> — your skill session is saved. Continue with your lifts
-              {remainingGym ? ` (${remainingGym.routine?.name ?? FOCUS_LABEL[remainingGym.focus].toLowerCase()}, ${remainingGym.minutes} min available)` : ''}.
+              {remainingGym?.personal ? ` (${remainingGym.personal.name}, about ${remainingGym.minutes} min)` :
+                remainingGym ? ` (${remainingGym.routine?.name ?? FOCUS_LABEL[remainingGym.focus].toLowerCase()}, ${remainingGym.minutes} min available)` : ''}.
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <Button onClick={() => remainingGym && startGym ? startGym(remainingGym) : go('train')}>{remainingGym ? 'Go to the lifts' : 'Open the Gym side'}</Button>

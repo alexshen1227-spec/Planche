@@ -41,7 +41,8 @@ export function loadIssue(item: RoutineLift, location?: GymLocation) {
 export function liftMinutes(lifts: RoutineLift[], warmUpMin: number) {
   return warmUpMin + Math.ceil(lifts.reduce((sec, it, i) => {
     const ex = GYM_EXERCISE_BY_ID[it.exerciseId]
-    const work = countUnit(ex) === 'seconds' ? it.target * (ex.unilateral ? 2 : 1) : 40
+    const work = countUnit(ex) === 'seconds' ? it.target * (ex.unilateral ? 2 : 1)
+      : ex.dose?.workSec ?? Math.max(40, it.target * (ex.unilateral ? 6 : 3))
     return sec + it.sets * work + (it.sets - Number(i === lifts.length - 1)) * it.restSec
   }, 0) / 60)
 }

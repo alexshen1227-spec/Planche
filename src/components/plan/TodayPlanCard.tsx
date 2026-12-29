@@ -28,6 +28,7 @@ import { OpenGymWorkout, PartialWorkout } from '../gym/PartialWorkout'
 import { PartialSkillWorkout } from './PartialSkillWorkout'
 import { OvernightWorkout } from './OvernightWorkout'
 import { savedWorkout } from '../../lib/plan/savedWorkout'
+import { resumableRoutine } from '../../lib/skillSession'
 import type { WorkoutRequest } from '../../types'
 import { Button, Card, Sheet, ToggleChip } from '../ds'
 import { Icon } from '../Icon'
@@ -171,12 +172,20 @@ export function TodayPlanCard({
       : saved?.overnight ? <OvernightWorkout saved={saved} startWorkout={startWorkout} onStartGym={onStartGym} />
       : liftActions
     const waiting = !liftsNext && pendingRoutineOpener(state, now, marks)
-    return next ? <Card className="mb-5">
-      {next}
-      {waiting && <p className="mt-3 border-t border-line pt-3 text-footnote text-ink2">
-        {waiting.workoutName} has lifts waiting, too. Finish the open workout first.
-      </p>}
-    </Card> : null
+    const shownId = skillPartial?.id ?? (saved?.overnight && saved.kind === 'skill' ? saved.session.id : undefined)
+    const earlier = openGym || waiting || liftsNext ? [] : state.sessions.filter((s) =>
+      s.id !== shownId && resumableRoutine(s, now))
+    return <>
+      {next && <Card className="mb-5">
+        {next}
+        {waiting && <p className="mt-3 border-t border-line pt-3 text-footnote text-ink2">
+          {waiting.workoutName} has lifts waiting, too. Finish the open workout first.
+        </p>}
+      </Card>}
+      {earlier.map((s) => <Card key={s.id} className="mb-5">
+        <PartialSkillWorkout routineOnly session={s} startWorkout={startWorkout} />
+      </Card>)}
+    </>
   }
   return (
     <Card className="mb-5">

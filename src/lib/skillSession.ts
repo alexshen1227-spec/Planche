@@ -122,6 +122,12 @@ export function latestSkillPartial(sessions: Session[], now = Date.now(), gym: G
   return saved?.kind === 'skill' ? saved.session : undefined
 }
 
+/** A personal workout may be resumed by name while a different session owns the Today card. */
+export function resumableRoutine(session: Session, now: number) {
+  return session.workoutKind === 'template' && session.remaining?.blocks.some((b) => b.userPlanned) &&
+    savedWorkout([], [session], now)?.kind === 'skill'
+}
+
 /** Map work to its block (the same hold can occur twice), including drafts made before the player kept block timestamps. */
 export function remainingSkillWork(workout: Workout, logs: SetLog[], byBlock: Record<number, number[]>,
   skippedByBlock: Record<number, number> = {}, startingSide: 'left' | 'right' | ((block: Block) => 'left' | 'right') = 'left'): SkillRemainder | undefined {

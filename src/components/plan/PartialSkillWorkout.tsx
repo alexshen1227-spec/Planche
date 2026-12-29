@@ -7,7 +7,9 @@ import { dayKey } from '../../lib/time'
 import { EXERCISE_BY_ID } from '../../data/exercises'
 import { Button } from '../ds'
 
-export function PartialSkillWorkout({ session, startWorkout }: { session: Session; startWorkout: (request: WorkoutRequest) => void }) {
+export function PartialSkillWorkout({ session, startWorkout, routineOnly }: {
+  session: Session; startWorkout: (request: WorkoutRequest) => void; routineOnly?: boolean
+}) {
   const { dispatch, state } = useStore()
   const [choice, setChoice] = useState<{ id: string; place: string }>()
   const remaining = session.remaining
@@ -36,8 +38,8 @@ export function PartialSkillWorkout({ session, startWorkout }: { session: Sessio
         <Button onClick={() => startWorkout({ source: session.workoutKind, resumeSessionId: session.id, ...(personal ? { placeId } : {}) })}>Continue skill workout</Button>
         <button onClick={() => {
           dispatch({ type: 'REVISE_SKILL_REMAINDER', sessionId: session.id, from: skillPlanVersion(session), expectedEpoch: state.epoch, skipped: rounds })
-          if (savedDay === dayKey(Date.now())) endTheDay()
-        }} className="min-h-11 px-1 text-footnote font-medium text-accent-text">{savedDay === dayKey(Date.now()) ? 'End the day here' : 'End last night’s workout here'}</button>
+          if (!routineOnly && savedDay === dayKey(Date.now())) endTheDay()
+        }} className="min-h-11 px-1 text-footnote font-medium text-accent-text">{routineOnly ? 'Close this workout' : savedDay === dayKey(Date.now()) ? 'End the day here' : 'End last night’s workout here'}</button>
       </div>
     </div>
   )

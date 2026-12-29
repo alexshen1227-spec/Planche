@@ -137,6 +137,11 @@ it('starts calisthenics first and keeps the exact gym prescription through savin
   const resumed = resumeSkillWorkout(state, 'interrupted', undefined, now + 10000, 'second')
   expect(resumed?.workout.request?.gymAfter).toMatchObject({ placeId: 'second', personal: { lifts: mixed.lifts } })
   expect(reopened?.gymAfter?.placeId).toBe('gym')
+  state.gym!.sessions.push({ id: 'later', name: 'Another workout', locationId: 'gym', startedAt: now + 12000,
+    endedAt: now + 40000, exercises: [{ exerciseId: 'db-curl', sets: [{ at: now + 32000, kg: 5, reps: 8 }] }] })
+  const chosen = resumeSkillWorkout(state, 'interrupted', undefined, now + 50000, 'gym')
+  expect(chosen?.workout.request?.gymAfter?.personal?.name).toBe('Back day')
+  expect(resumeSkillWorkout(state, 'interrupted', undefined, now + 86400000, 'gym')).toBeUndefined()
 })
 
 it('rejects invalid or unknown lifts without silently turning a mixed workout into calisthenics', () => {
