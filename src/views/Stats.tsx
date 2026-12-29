@@ -1194,6 +1194,8 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
             const s = entry.session
             const places = skillSessionPlaces(s, whole.gym?.locations ?? [])
             const lifts = entry.lifts
+            const gymPlace = lifts && whole.gym?.locations.find((p) => p.id === lifts.locationId)?.name
+            if (gymPlace && !places.includes(gymPlace)) places.push(gymPlace)
             const working = workingSkillSets(s) + (lifts ? workingGymSets(lifts) : 0)
             const held = skillHoldSecOf(s.sets)
             const duration = sessionDurationSec(s) + (lifts ? gymDurationSec(lifts) : 0)
@@ -1223,7 +1225,9 @@ function SkillStats({ focusSessionId = null, onFocused }: StatsProps) {
                       {s.rpe ? ` · RPE ${s.rpe}` : ''}
                       {s.completion === 'partial' ? (
                         <span className="ml-1.5 rounded-full border border-line bg-raised px-2 py-0.5 text-caption font-medium text-ink3">
-                          {s.skippedRounds ? 'partial workout' : 'finished early'}{s.plannedRounds ? ` · ${s.sets.length}/${s.plannedRounds}` : ''}{s.skippedRounds ? ` · ${s.skippedRounds} skipped` : ''}
+                          {lifts ? 'Calisthenics' : s.skippedRounds ? 'partial workout' : 'finished early'}
+                          {s.plannedRounds ? ` · ${s.sets.length}/${s.plannedRounds} rounds` : ''}
+                          {s.skippedRounds ? ` · ${s.skippedRounds} skipped` : ''}
                         </span>
                       ) : null}
                     </div>

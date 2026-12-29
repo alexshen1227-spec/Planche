@@ -312,7 +312,7 @@ function Builder({ initial, canEdit, startWorkout, placeId, onClose, library }: 
           {gymAfter && recovery && <p className="rounded-control bg-raised p-3 text-footnote">Recovery skips the gym block. Your saved lifts stay in Routines for another day.</p>}
           {gymAfter && !recovery && <>
             <h3 className="font-semibold">{mixed ? '2 · Gym' : 'Gym'}</h3>
-            <p className="text-footnote text-ink2">Includes a {gymAfter.warmUpMin}-minute warm-up. Your joint check can leave out lifts or reduce sets for today.</p>
+            <p className="text-footnote text-ink2">Includes a {gymAfter.warmUpMin}-minute warm-up. Your check-in, sport schedule and recovery can reduce today’s sets or leave out lifts.</p>
             <LiftList lifts={lifts} location={location} />
           </>}
           <div className={footer + ' flex gap-2'}>

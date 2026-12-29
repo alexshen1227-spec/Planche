@@ -11,6 +11,7 @@ import {
   gymPreset,
   gymTimeLine,
   openerLine,
+  pendingRoutineOpener,
   remainingLifts,
   resolveGymPlace,
   trainedToday,
@@ -169,7 +170,13 @@ export function TodayPlanCard({
       : partial ? <PartialWorkout session={partial} onContinue={() => onStartGym({ resumeSessionId: partial.id })} />
       : saved?.overnight ? <OvernightWorkout saved={saved} startWorkout={startWorkout} onStartGym={onStartGym} />
       : liftActions
-    return next ? <Card className="mb-5">{next}</Card> : null
+    const waiting = !liftsNext && pendingRoutineOpener(state, now, marks)
+    return next ? <Card className="mb-5">
+      {next}
+      {waiting && <p className="mt-3 border-t border-line pt-3 text-footnote text-ink2">
+        {waiting.workoutName} has lifts waiting, too. Finish the open workout first.
+      </p>}
+    </Card> : null
   }
   return (
     <Card className="mb-5">

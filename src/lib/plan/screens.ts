@@ -77,6 +77,15 @@ export function trainedToday(state: AppState, now = Date.now()): { skill: boolea
 /** Where today's one main session stands: not begun, half done (an opener saved, the lifts owed), or done. */
 export type DayStage = 'open' | 'skill-partial' | 'lifts-next' | 'done'
 
+/** Another partial workout can take the main card without closing a saved routine's handoff. */
+export function pendingRoutineOpener(state: AppState, now = Date.now(), marks = readDayMarks(now)) {
+  if (!marks.personalOpener || marks.ended || !marks.openerSessionId) return
+  const opener = state.sessions.find((s) => s.id === marks.openerSessionId)
+  if (!opener?.sets.some((set) => set.value > 0)) return
+  if (state.gym?.sessions.some((s) => s.openerSessionId === opener.id)) return
+  return opener
+}
+
 /**
  * Today's stage, from what was logged and what the day was. A gym day with an
  * opener is finished when its lifts are saved or the athlete ends the day —

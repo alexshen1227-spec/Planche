@@ -22,7 +22,7 @@ export function PartialSkillWorkout({ session, startWorkout }: { session: Sessio
     <div>
       <p className="text-body font-semibold text-ink">{session.workoutName}</p>
       <p className="mt-1 text-footnote text-ink2">
-        {countsSkillDay(session) ? `${session.sets.length} rounds saved.` : 'Warm-up saved. Your working rounds are still ahead.'}
+        {countsSkillDay(session) ? `${session.sets.length} ${session.sets.length === 1 ? 'round' : 'rounds'} saved.` : 'Warm-up saved. Your working rounds are still ahead.'}
         {' '}{rounds} {rounds === 1 ? 'round' : 'rounds'} left, starting with {EXERCISE_BY_ID[remaining.blocks[0].exerciseId].name}.
       </p>
       {personal && places.length > 1 && <label className="mt-3 block text-footnote font-semibold text-ink2">

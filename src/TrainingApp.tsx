@@ -15,7 +15,7 @@ import { Icon, type IconName } from './components/Icon'
 import type { CheckInContext } from './views/SessionPlayer'
 import { APP_NAME } from './data/app'
 import { legacyOpenerLifts, readDayMarks } from './lib/plan/nextBlock'
-import { dayStage, type GymEntry } from './lib/plan/screens'
+import { pendingRoutineOpener, type GymEntry } from './lib/plan/screens'
 import { Dashboard } from './views/Dashboard'
 
 /**
@@ -196,11 +196,10 @@ export default function TrainingApp({ bench, onWorkoutChange }: { bench: ReactNo
     }
     const { workout, plan } = session
     if (workout.request?.gymAfter) {
-      const marks = readDayMarks(now)
-      if (marks.personalOpener && dayStage(state, { kind: 'gym' }, now, marks) === 'lifts-next') {
-        const title = state.sessions.find((s) => s.id === marks.openerSessionId)?.workoutName ?? 'your routine'
+      const pending = pendingRoutineOpener(state, now)
+      if (pending) {
         setTab('train')
-        pushToast('Finish or skip the saved lifts for ' + title + ' before starting another mixed workout.', 'info')
+        pushToast('Finish or skip the saved lifts for ' + pending.workoutName + ' before starting another mixed workout.', 'info')
         return
       }
     }

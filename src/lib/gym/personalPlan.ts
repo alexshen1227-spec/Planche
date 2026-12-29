@@ -83,7 +83,9 @@ export function personalDraftItems(plan: GymPlan, location: GymLocation, gym: Gy
 
 /** Use normal gym restrictions and history, without filling spare time with unrequested movements. */
 export function personalGymPlan(raw: PersonalLifts, gym: GymState, location: GymLocation, youth: boolean,
-  avoidJoints: Joint[], musclesOff: Muscle[], light: boolean, warmUpMin: number | undefined, now: number): GymPlan {
+  avoidJoints: Joint[], musclesOff: Muscle[], light: boolean, warmUpMin: number | undefined, now: number, volumeFactor = 1): GymPlan {
+  // A lighter day can reduce the workload. A high-readiness day never adds to an exact routine.
+  const factor = Math.min(light ? 0.6 : 1, volumeFactor)
   const personal = readPersonalLifts(raw)
   const focus = personal ? trainedFocus(personal.lifts) ?? 'full' : 'full'
   const notes: string[] = []
@@ -96,7 +98,7 @@ export function personalGymPlan(raw: PersonalLifts, gym: GymState, location: Gym
     const gate = plyoGate(ex, gym.sessions, youth, now)
     const reason = !canDoHere(ex.id, location) ? 'needs ' + missingEquipment(ex, location)
       : joint ? 'keeps load off your ' + joint.replace('-', ' ')
-      : ex.primary.some((m) => musclesOff.includes(m)) ? 'a target muscle is switched off'
+      : ex.primary.some((m) => musclesOff.includes(m)) ? 'a target muscle is resting today'
       : !gate.allowed ? gate.reason ?? 'progression unavailable'
       : it.target < minLiftTarget(ex, youth, it.kg) ? 'check the rep target in careful mode'
       : loadIssue(it, location)
@@ -105,12 +107,12 @@ export function personalGymPlan(raw: PersonalLifts, gym: GymState, location: Gym
       continue
     }
     const base = repPlanFor(ex, 'muscle', youth)
-    const plan = { ...base, range: [it.target, it.target] as [number, number], targetRpe: light ? Math.min(7, base.targetRpe) : base.targetRpe }
-    const sets = light ? Math.max(1, Math.round(it.sets * 0.6)) : it.sets
+    const plan = { ...base, range: [it.target, it.target] as [number, number], targetRpe: factor < 1 ? Math.min(7, base.targetRpe) : base.targetRpe }
+    const sets = Math.max(1, Math.round(it.sets * factor))
     const kg = light && !ex.assisted ? undefined : it.kg
     items.push({ exerciseId: it.exerciseId, plan, sets, restSec: it.restSec,
       suggestion: { kind: 'repeat', reps: plan.range, targetRpe: plan.targetRpe, ...(kg !== undefined ? { kg } : {}),
-        why: light ? 'Lighter work after your check-in.' : 'From your routine · ' + it.restSec + 's rest' } })
+        why: factor < 1 ? 'Lighter today · ' + sets + ' of ' + it.sets + ' sets' : 'From your routine · ' + it.restSec + 's rest' } })
     lifts.push({ ...it, sets })
   }
   return { name: personal?.name ?? 'My routine', focus, items, notes, dropped: [], fits: items.length > 0,

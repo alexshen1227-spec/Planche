@@ -159,6 +159,7 @@ export function GymHub({
     return gymToday(state, { now: Date.now(), minutes, focus: resolvedFocus, location }).catchUp
   }, [gym, location, resolvedFocus, sore, coach, state, minutes, todayKey, clock])
   const limits = block ?? coach
+  const personalFactor = Math.min(1, coach?.volumeFactor ?? 1)
   const offeredOpener = startWorkout && !liftsNext && !block ? withOpener?.opener : undefined
   const opener = skipOpener ? undefined : offeredOpener
   const liftMinutes = block?.minutes ?? minutes - (opener?.minutes ?? 0)
@@ -168,7 +169,8 @@ export function GymHub({
   const plan = useMemo(
     () =>
       block?.personal && gym && location
-        ? personalGymPlan(block.personal, gym, location, youth, sore.joints, gym.prefs?.musclesOff ?? [], sore.pain, warmUpMin, Date.now())
+        ? personalGymPlan(block.personal, gym, location, youth, sore.joints, coach?.musclesOff ?? gym.prefs?.musclesOff ?? [],
+          sore.pain, warmUpMin, Date.now(), personalFactor)
         : gym && location && limits && resolvedFocus
         ? buildGymSession({
             location,
@@ -194,7 +196,7 @@ export function GymHub({
           })
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [gym, location, liftMinutes, resolvedFocus, routine, youth, limits, warmUpMin, capacity, sore, regenerated, currentCatchUp, block?.personal],
+    [gym, location, liftMinutes, resolvedFocus, routine, youth, limits, warmUpMin, capacity, sore, regenerated, currentCatchUp, block?.personal, coach, personalFactor],
   )
   const records = useMemo(() => (gym ? gymRecords(gym.sessions, location?.id) : {}), [gym, location?.id])
   const ratedCount = gym ? Object.keys(gym.ratings).filter((id) => GYM_EXERCISE_BY_ID[id]).length : 0
@@ -348,15 +350,15 @@ export function GymHub({
         return
       }
       const avoidJoints = [...new Set([...sore.joints, ...joints])]
-      const musclesOff = gym.prefs?.musclesOff ?? []
+      const musclesOff = coach?.musclesOff ?? gym.prefs?.musclesOff ?? []
       const built = personalGymPlan(pending.preset.personal, gym, location, youth, avoidJoints, musclesOff,
-        light, pending.preset.warmUpMin, Date.now())
+        light, pending.preset.warmUpMin, Date.now(), personalFactor)
       if (built.notes.length) pushToast(built.notes.join(' '), 'info')
       if (!built.fits) return
       setRunning({ id: newGymSessionId(), startedAt: Date.now(), locationId: location.id, name: built.name,
         openerSessionId: pending.preset.openerSessionId,
         items: personalDraftItems(built, location, gym), warmUpMin: pending.preset.warmUpMin, edited: true,
-        avoidJoints, musclesOff, volumeFactor: light ? 0.6 : 1, goals: gym.prefs?.goals })
+        avoidJoints, musclesOff, volumeFactor: Math.min(light ? 0.6 : 1, personalFactor), goals: gym.prefs?.goals })
       return
     }
     if (pending.openDraftId && open?.id !== pending.openDraftId) {
@@ -865,7 +867,10 @@ export function GymHub({
         {pending?.preset?.personal && <div className="mb-3 rounded-inner bg-raised p-3 text-footnote">
           <p className="font-semibold">{pending.preset.personal.name} · {location.name}</p>
           {resumable ? <p>Finish or discard the open {resumable.name} workout first. Your routine is saved.</p> : <>
-            <p>{plan?.items.map((it) => GYM_EXERCISE_BY_ID[it.exerciseId].name).join(' · ')}</p>
+            {personalFactor < 1 && <p className="mt-2 text-ink2">Lighter today. {coach?.limits.join(' ')} Your saved routine stays the same.</p>}
+            {plan?.items.map((it, i) => <p key={i} className="mt-1">
+              {GYM_EXERCISE_BY_ID[it.exerciseId].name} · {it.sets} × {countWord(GYM_EXERCISE_BY_ID[it.exerciseId], it.plan.range[0])}
+            </p>)}
             {plan?.notes.map((note, i) => <p key={i} className="mt-1 text-ink2">{note}</p>)}
           </>}
         </div>}

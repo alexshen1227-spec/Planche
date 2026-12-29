@@ -12,7 +12,7 @@ import { nextTimeLines } from '../lib/gym/sessionLines'
 import { resumeSkillWorkout } from '../lib/resumeSkillWorkout'
 import { entryLoad } from '../lib/gym/units'
 import { movePersonalLifts, peekNextBlock, rememberNextBlock } from '../lib/plan/nextBlock'
-import { dayStage } from '../lib/plan/screens'
+import { dayStage, pendingRoutineOpener } from '../lib/plan/screens'
 import { GYM_PLACE, makeAthlete } from '../lib/plan/wholeAthleteLoop'
 import { readSkillRoutine } from '../lib/skillRoutine'
 import { countsSkillDay, readSkillRemainder, remainingSkillWork } from '../lib/skillSession'
@@ -107,6 +107,18 @@ it('keeps a different unfinished editor draft safe when editing through a saved 
   expect(stored().stored).toEqual(mixed)
 })
 
+it.each([0, 1, 6])('scales the editable Back day starter to %i reported pull-ups', (reps) => {
+  const state = athlete()
+  state.gym!.prefs!.pullupStartingSet = { at: now - 1000, reps }
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+  mount()
+  click('Use Back day template')
+  click('Save routine')
+  expect(Object.values(stored())[0].items[0]).toMatchObject({
+    exerciseId: reps === 0 ? 'partial-pull-up' : 'pullup', sets: reps === 1 ? 1 : 2, target: reps === 6 ? 3 : 1,
+  })
+})
+
 it('starts calisthenics first and keeps the exact gym prescription through saving an incomplete first block', () => {
   const { startWorkout, startGym } = mount()
   click('Start Back day')
@@ -169,6 +181,12 @@ it('retains exact sets, local units and rests without adding lifts, and respects
   const easy = personalGymPlan(p.personal!, gym, place, true, [], [], true, 2, now)
   expect(easy.items[0].sets).toBe(1)
   expect(easy.items[0].suggestion.kg).toBeUndefined()
+  const lighter = personalGymPlan(p.personal!, gym, place, true, [], [], false, 2, now, 0.7)
+  expect(lighter.items.map((it) => it.sets)).toEqual([1, 2])
+  expect(lighter.items.every((it) => it.plan.targetRpe <= 7)).toBe(true)
+  const fresh = personalGymPlan(p.personal!, gym, place, true, [], [], false, 2, now, 1.3)
+  expect(fresh.items.map((it) => it.sets)).toEqual([2, 3])
+  expect(p.personal!.lifts).toEqual(mixed.lifts)
 })
 
 it('matches previous weights to repeated lift blocks only when their sets line up', () => {
@@ -237,6 +255,13 @@ it('keeps deferred lifts after other training, then recognizes the matching gym 
     exercises: [{ exerciseId: 'db-row', sets: [{ kg: 10, reps: 8, at: now - 3350000 }] }] }
   gym.sessions.push(unrelated)
   expect(dayStage(state, { kind: 'gym' }, now)).toBe('lifts-next')
+  state.sessions.push({ ...state.sessions[0], id: 'partial', workoutName: 'Other work', startedAt: now - 600000,
+    endedAt: now - 300000, completion: 'partial', remaining: {
+      blocks: [{ exerciseId: 'pushup', sets: 1, target: { kind: 'reps', reps: 6 }, section: 'strength', restSec: 90 }],
+    } })
+  expect(dayStage(state, { kind: 'gym' }, now)).toBe('skill-partial')
+  expect(pendingRoutineOpener(state, now)?.id).toBe('opening')
+  state.sessions.pop()
   const plan = personalGymPlan(preset.personal!, gym, GYM_PLACE, true, [], [], false, 2, now)
   const items = personalDraftItems(plan, GYM_PLACE, gym)
   for (const item of items) for (const set of item.sets) { set.done = true; set.at = now - 1000 }
@@ -244,6 +269,7 @@ it('keeps deferred lifts after other training, then recognizes the matching gym 
     startedAt: now - 100000, locationId: 'gym', items }, now))
   state.gym = sanitizeGym(JSON.parse(JSON.stringify(gym)))
   expect(dayStage(state, { kind: 'gym' }, now)).toBe('done')
+  expect(pendingRoutineOpener(state, now)).toBeUndefined()
   expect(progressTotals(state)).toMatchObject({ sessions: 2, mixedSessions: 1, skillSets: 1, gymSets: 6, sets: 7 })
   const history = historyEntries(state.sessions, state.gym!.sessions)
   expect(history).toHaveLength(2)

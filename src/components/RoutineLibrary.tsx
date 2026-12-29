@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { EXERCISE_BY_ID } from '../data/exercises'
 import { GYM_EXERCISE_BY_ID } from '../data/gym/exercises'
 import { conservative } from '../lib/gym/draft'
+import { bodyweightCapacity, strictPracticeDose } from '../lib/gym/bodyweight'
 import { newLift } from '../lib/gym/personalPlan'
 import { FOCUS_LABEL } from '../lib/gym/focus'
 import { chooseGymRoutine, useTodayChoice } from '../lib/plan/todayChoice'
@@ -33,7 +34,18 @@ export default function RoutineLibrary({ startWorkout, startGym, showGym }: {
   showGym: () => void
 }) {
   const { state, dispatch } = useStore()
-  const [choice, setChoice] = useTodayChoice(useToday())
+  const today = useToday()
+  const [choice, setChoice] = useTodayChoice(today)
+  const starterPull = useMemo(() => {
+    const capacity = bodyweightCapacity(state, Date.now())
+    if (capacity.reportedPullups === 0 || capacity.base.pullups === 0)
+      return { exerciseId: 'partial-pull-up', sets: 2, target: 1, restSec: 120 }
+    const dose = strictPracticeDose('pull-up', capacity, 2, [1, 3])
+    const known = capacity.base.pullups
+    const target = dose?.reps ?? (known === undefined ? 3 : Math.max(1, Math.floor(known * 2 / 3)))
+    return { exerciseId: 'pullup', sets: dose?.sets ?? (known !== undefined && known < 3 ? 1 : 2),
+      target: Math.min(3, target), restSec: 120 }
+  }, [state, today])
   const [editor, setEditor] = useState<Open>()
   const [replace, setReplace] = useState<Open>()
   const [remove, setRemove] = useState<string>()
@@ -65,7 +77,7 @@ export default function RoutineLibrary({ startWorkout, startGym, showGym }: {
     const row = canDoHere('db-row', place) ? 'db-row' : canDoHere('cable-row', place) ? 'cable-row' : 'thigh-braced-db-row'
     const youth = conservative(state.profile)
     open({ initial: { routine: { name: 'Back day', warmup: true, placeId: place?.id,
-      items: [{ exerciseId: 'pullup', sets: 2, target: 3, restSec: 120 }],
+      items: [starterPull],
       lifts: [newLift(row, youth), newLift('db-curl', youth)] } } })
   }
 
@@ -90,7 +102,7 @@ export default function RoutineLibrary({ startWorkout, startGym, showGym }: {
       <h2 className="mt-3 font-display text-[23px] font-bold">Back day</h2>
       <p className="mt-1 text-footnote text-ink2">Try a mix of calisthenics and gym work. Change any exercise or set before you save it.</p>
       <div className="my-4 divide-y divide-line rounded-inner border border-line bg-surface px-3 text-footnote">
-        <div className="flex items-center gap-3 py-3"><span className="text-accent-text">01</span><span className="flex-1 font-semibold">Pull-Up</span><span className="text-ink2">Calisthenics</span></div>
+        <div className="flex items-center gap-3 py-3"><span className="text-accent-text">01</span><span className="flex-1 font-semibold">{EXERCISE_BY_ID[starterPull.exerciseId].name}</span><span className="text-ink2">Calisthenics</span></div>
         <div className="flex items-center gap-3 py-3"><span className="text-accent-text">02</span><span className="flex-1 font-semibold">Row · Dumbbell curl</span><span className="text-ink2">Gym</span></div>
       </div>
       <Button variant="secondary" full onClick={backDay}>Use Back day template <Icon name="chevronR" size={16} /></Button>
